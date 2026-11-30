@@ -43,9 +43,11 @@ long the chat gets:
                                                                     version: model, tokens, cost, thinking
                                                                     (replies.py)
 
-and a chat's memories, with what's needed to undo them (memory.py):
+and a chat's memories, with what's needed to undo them (memory.py), and the summaries of its older messages
+(compaction.py):
 
     data/conversations/memories/<conversation id>.json
+    data/conversations/summaries/<conversation id>.json
 
 A chat can be forked at one of the AI's replies (ConversationStore.fork): copied up to and including that
 reply, as a chat of its own titled "<title> (fork)", with the files of its messages, its own connection, prompt
@@ -270,9 +272,11 @@ class ConversationStore(JsonStore[Conversation]):
         from .prompts import Prompt  # here to avoid circular imports
         from .replies import ReplyRecord
         from .memory import MemoryStore
+        from .compaction import SummaryStore
         self.prompts: MessageFiles[Prompt] = MessageFiles(self.folder / 'prompts', Prompt.model_validate)
         self.replies: MessageFiles[ReplyRecord] = MessageFiles(self.folder / 'replies', ReplyRecord.model_validate)
         self.memories = MemoryStore(self.folder / 'memories')
+        self.summaries = SummaryStore(self.folder / 'summaries')
 
     def delete_message_files(self, conversation_id: str, message_ids: list[str]) -> None:
         """After deleting messages: delete their prompts and reply details, and undo what the memories learnt
@@ -309,6 +313,7 @@ class ConversationStore(JsonStore[Conversation]):
         self.prompts.delete_conversation(item_id)
         self.replies.delete_conversation(item_id)
         self.memories.delete(item_id)
+        self.summaries.delete(item_id)
         delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search: vector_files.py)
 
     def fork(self, conversation_id: str, message_id: str) -> Conversation:
@@ -333,6 +338,7 @@ class ConversationStore(JsonStore[Conversation]):
         ids = [m.id for m in messages]
         self.prompts.copy(original.id, fork.id, ids)
         self.replies.copy(original.id, fork.id, ids)
+        self.summaries.copy(original.id, fork.id)  # (by their exchanges' text: those it has are good)
         if self.memories.exists(original.id):
             self.memories.flush()
             memories = self.memories.get(original.id).as_of(message_id, original.messages, new_id=fork.id)

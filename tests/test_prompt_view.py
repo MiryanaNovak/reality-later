@@ -36,7 +36,8 @@ def test_the_kinds_of_parts_in_the_order_sent():
     prompt = everything()
     shares = shares_of(prompt)
     assert [s.key for s in shares] == ALL
-    assert [k for k in SHARES if k != 'memories-chat'] == ALL + ['other']  # (memories here: before the chat)
+    assert [k for k in SHARES if k not in ('memories-chat', 'summaries')] == ALL + ['other']  # (memories here:
+    #                                                   before the chat; summaries: test_compaction.py)
     assert set(SHARE_COLORS) == set(SHARES)  # (each has its colors)
     assert sum(s.tokens for s in shares) == prompt.report.tokens  # (every part counted, once)
     by_key = {s.key: [p.source for _, p in s.parts] for s in shares}

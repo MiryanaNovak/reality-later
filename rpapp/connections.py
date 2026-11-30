@@ -459,6 +459,24 @@ class OpenRouterConnection(OpenAIStyleConnection):
 # Helpers
 # ---------------------------------------------------------------------------
 
+async def generate_plainly(connection: Connection, messages: Sequence[Message],
+                           params: GenerationParams | None = None) -> Reply:
+    """A reply for background work (reformatting, summaries), with thinking turned off where it can be (OpenRouter):
+    it only takes time, and the room of the answer (a reply's maximum length counts both). Models that must think
+    refuse that: they're asked to think as little as they can, then as they like. `connection` is changed: give a
+    copy."""
+    efforts: list[str | None] = ['none', 'minimal', None] if isinstance(connection, OpenRouterConnection) else [None]
+    for effort in efforts:
+        if isinstance(connection, OpenRouterConnection):
+            connection.reasoning_effort = effort
+        try:
+            return await connection.generate(messages, params)
+        except ModelError as e:
+            if e.status != 400 or effort == efforts[-1]:
+                raise
+    raise AssertionError('unreachable')
+
+
 @asynccontextmanager
 async def _http_client(client: httpx.AsyncClient | None) -> AsyncIterator[httpx.AsyncClient]:
     """Use the caller's client (connection reuse, tests) or a short-lived one."""

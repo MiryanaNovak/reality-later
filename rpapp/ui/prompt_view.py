@@ -40,6 +40,7 @@ SHARES: dict[str, str] = {
     'examples': 'Example dialogues',
     'lore': 'Lore',
     'memories': 'Memories',
+    'summaries': 'Summaries',  # (the older messages in short: Settings › Compaction)
     'messages': 'Messages',
     'lore-chat': 'Lore among the messages',  # (at a depth, or just before the last message: Settings › Lore books)
     'memories-chat': 'Memories among the messages',
@@ -49,8 +50,8 @@ SHARES: dict[str, str] = {
     'other': 'Other parts',  # (the first saved prompts didn't say what their parts were)
 }
 BY_KIND = {'instructions': 'instructions', 'scenario': 'character', 'persona': 'persona', 'examples': 'examples',
-           'lore': 'lore', 'memory': 'memories', 'message': 'messages', 'start': 'messages', 'final': 'final',
-           'extend': 'hidden', 'continue': 'hidden'}
+           'lore': 'lore', 'memory': 'memories', 'summary': 'summaries', 'message': 'messages', 'start': 'messages',
+           'final': 'final', 'extend': 'hidden', 'continue': 'hidden'}
 OF_MODULES = {'instructions': 'modules', 'final': 'final-modules'}
 
 
@@ -163,6 +164,18 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
         if r.modules:
             ui.label(f'With the {"module" if len(r.modules) == 1 else "modules"} of the prompt on in this chat: '
                      + ', '.join(f'"{name}"' for name in r.modules) + '.').classes('text-sm').mark('prompt-modules')
+        if r.summaries_sent:
+            ui.label(f'{plural(r.summarized_messages, "older message")} sent in short, as '
+                     f'{plural(r.summaries_sent, "summary")} (Settings › Compaction).').classes('text-sm') \
+                .mark('summarized')
+        if r.summaries_missing:
+            ui.label(f'{plural(r.summaries_missing, "older exchange")} not summarized yet: '
+                     f'{"it goes" if r.summaries_missing == 1 else "they go"} in short once written, in the '
+                     f'background.').classes('text-sm') \
+                .mark('summaries-missing')
+        if r.compaction and r.summaries_problem:
+            ui.label(f'Summaries couldn\'t be written: {r.summaries_problem}').classes('text-sm text-negative') \
+                .mark('summaries-problem')
         if r.messages_left_out:
             kept = f' The room for lore and memories, {r.reserved:,} tokens, counts in full, used or not, so this ' \
                    'changes only as the chat grows.' if r.reserved else ''
@@ -282,7 +295,7 @@ def _sections(prompt: Prompt, shares: list[Share], sections: dict[str, _Section]
     listed = list(shares)
     if r is not None:  # lore and memories have a section even with nothing in: to say why
         rank = list(SHARES)
-        for key, shown in (('lore', True), ('memories', bool(r.memory_budget))):
+        for key, shown in (('lore', True), ('memories', bool(r.memory_budget)), ('summaries', r.compaction)):
             if shown and all(share.key != key for share in listed):
                 later = [i for i, share in enumerate(listed) if rank.index(share.key) > rank.index(key)]
                 listed.insert(later[0] if later else len(listed), Share(key))
@@ -322,6 +335,10 @@ def _sections(prompt: Prompt, shares: list[Share], sections: dict[str, _Section]
         elif share.key == 'memories-chat' and r is not None:
             caption = f'{len(share.parts)} used, {amount(share)}'
             draw = lambda s=share: _placed_late(r, r.memories, s, 'memory')  # noqa: E731
+        elif share.key == 'summaries' and r is not None:
+            caption = f'{plural(r.summaries_sent, "summary")} of {plural(r.summarized_messages, "message")}, ' \
+                      f'{amount(share)}' if r.summaries_sent else 'None yet'
+            draw = lambda s=share: _summaries(r, s)  # noqa: E731
         elif share.key == 'messages':
             count = sum(part.kind == 'message' for _, part in share.parts)
             caption = f'{plural(count, "message")}, {amount(share)}'
@@ -487,6 +504,24 @@ def _messages(prompt: Prompt, share: Share) -> None:
 def _listed(names: list[str]) -> str:
     """'"A"', '"A" and "B"', '"A", "B" and "C"'."""
     return names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+
+
+def _summaries(r: PromptReport, share: Share) -> None:
+    """The older exchanges in short (compaction.py): why there are none, or what's still in full."""
+    if r.summaries_sent:
+        ui.label(f'Sent instead of the older messages: one per exchange (a message of yours and what the AI '
+                 f'wrote after it). The last {r.keep_full} messages always go in full; the older ones are swapped '
+                 f'for their summaries a few exchanges at a time, so that the start of the prompt stays the same '
+                 f'in between.').classes('text-sm muted')
+    else:
+        ui.label(f'Exchanges older than the last {r.keep_full} messages are sent in short, once their summaries are '
+                 f'written (in the background, after each reply). The chat is too short for that yet, or they\'re '
+                 f'still to be written.' if not r.summaries_missing else
+                 f'The older exchanges go in short once their summaries are written: '
+                 f'{plural(r.summaries_missing, "exchange")} to go.').classes('text-sm muted')
+    if r.summaries_problem:
+        ui.label(f'Summaries couldn\'t be written: {r.summaries_problem}').classes('text-sm text-negative')
+    _blocks(share)
 
 
 def _hidden(share: Share) -> None:

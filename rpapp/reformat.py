@@ -32,7 +32,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from .connections import GenerationParams, Message, ModelError, OpenRouterConnection
+from .connections import GenerationParams, Message, ModelError, generate_plainly
 from .tokens import estimate
 
 if TYPE_CHECKING:
@@ -223,18 +223,10 @@ async def _reformat_part(text: str, kind: Kind, *, connection: Connection, rules
     connection.params.stop = []  # (stop sequences are for chat replies)
     params = GenerationParams(temperature=TEMPERATURE, max_tokens=max_tokens(text))
     messages = [Message(role='system', content=instructions(rules, kind)), Message(role='user', content=text)]
-    # Thinking only takes time, and the room of the answer (max_tokens counts both): off. Models that must think
-    # refuse that: then as little as they can, then as they like.
-    efforts = ['none', 'minimal', None] if isinstance(connection, OpenRouterConnection) else [None]
-    for effort in efforts:
-        if isinstance(connection, OpenRouterConnection):
-            connection.reasoning_effort = effort
-        try:
-            reply = await connection.generate(messages, params)
-            break
-        except ModelError as e:
-            if e.status != 400 or effort == efforts[-1]:
-                return Outcome('failed', note=str(e))
+    try:
+        reply = await generate_plainly(connection, messages, params)  # (thinking off: connections.py)
+    except ModelError as e:
+        return Outcome('failed', note=str(e))
     answer = _unwrapped(reply.text, text)
     if not answer.strip():
         return Outcome('failed', note='the model spent all its room thinking, and wrote no answer: try one that '

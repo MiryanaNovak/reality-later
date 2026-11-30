@@ -12,6 +12,8 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
                   entries placed before/after the example messages
     lore          lore entries placed before/after the character        system
     memory        the chat's memories whose keywords appear (memory.py) system
+    summaries     with Settings › Compaction on: "The story so far",    system
+                  the chat's older exchanges in short (compaction.py)
     history       the chat; the oldest messages are left out when it    user / assistant
                   doesn't fit. Lore entries placed "at a depth" go in
                   among the messages, that many messages from the end.
@@ -60,6 +62,11 @@ chat's space rather than one per reply, so the start of the prompt stays the
 same (and cached) for several replies in a row, and memories come every fifth
 of it or so.
 
+With Settings › Compaction on, the cut is reckoned as if the exchanges older than the last messages kept in
+full were summaries already, and those it keeps go as summaries, a batch of exchanges at a time (each batch swapped
+in moves only the end of the summaries: the start of the prompt stays). A summary not written yet: that exchange,
+and those after it, go in full until it is (see compaction.py).
+
 Example dialogues show the character's voice, which matters most early on: by
 default (Settings › Chat), they're sent while the whole chat fits along with
 them, and make room for it as it grows, the last ones first. Once a message has
@@ -91,11 +98,14 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .compaction import HEADER as SUMMARIES_HEADER
+from .compaction import Exchange, exchanges
 from .connections import Message
 from .lore import Activation, LoreResult, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
@@ -103,7 +113,7 @@ from .macros import fill
 from .personas import GENDERS, Persona
 from .presets import CONTINUE_INSTRUCTION, EXTEND_INSTRUCTION
 from .reformat import rules_of
-from .settings import PresetRef, Settings
+from .settings import CompactionSettings, PresetRef, Settings
 from .storage import JsonStore, StoredModel
 from .tokens import MESSAGE_OVERHEAD, estimate
 
@@ -113,7 +123,8 @@ if TYPE_CHECKING:
     from .conversations import ChatMessage, Conversation
     from .presets import PromptPreset
 
-LAYOUT = ('instructions', 'scenario', 'persona', 'examples', 'lore', 'memory', 'history', 'final', 'hidden')
+LAYOUT = ('instructions', 'scenario', 'persona', 'examples', 'lore', 'memory', 'summaries', 'history', 'final',
+          'hidden')
 ExtendMethod = Literal['', 'instruction', 'prefill']  # '' = a reply, not an extension
 
 DEFAULT_CONTEXT = 16_384  # tokens, when the connection doesn't say
@@ -188,6 +199,14 @@ class PromptReport(BaseModel):
     tokens: int                  # the prompt's estimated size
     messages_total: int
     messages_left_out: int = 0
+    compaction: bool = False      # Settings › Compaction was on: older exchanges as summaries (compaction.py)
+    summarized_messages: int = 0  # messages sent as summaries
+    summaries_sent: int = 0
+    summaries_missing: int = 0    # exchanges that would be, but their summaries aren't written yet
+    keep_full: int = 0            # the last messages always in full (Settings › Compaction)
+    summaries_from: int = 0       # where the chat starts in the prompt as if every exchange older than those was
+    #                               summarized already: summaries from there on are wanted (replies.py)
+    summaries_problem: str = ''   # why the last summaries couldn't be written
     reserved: int = 0            # the room kept for lore and memories, used or not (see the notes at the top)
     lore_budget: int = 0
     lore_tokens: int = 0
@@ -268,7 +287,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
                  books: list[LoreBook] = (), missing_books: list[str] = (),
                  memories: LoreBook | None = None, preset: PromptPreset | None = None,
                  preset_ref: PresetRef | None | object = SETTINGS_PRESET,
-                 extend: ExtendMethod = '', continue_scene: bool = False, meaning: Meaning | None = None) -> Prompt:
+                 extend: ExtendMethod = '', continue_scene: bool = False, meaning: Meaning | None = None,
+                 summaries: dict[str, str] | None = None) -> Prompt:
     """The prompt for the model's next reply in this conversation.
 
     `character` and `persona` can be None if they were deleted: their remembered titles stand in for
@@ -279,6 +299,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     `extend`: to extend the last message, a reply of the AI, rather than reply to it (see the notes at the top).
     `continue_scene`: for the AI's next message without one from you (the chat may end with the AI's, or be empty).
     `meaning`: from vector search (vectors.py), for entries close in meaning to the chat, besides their keywords.
+    `summaries`: the chat's (compaction.py: by their exchange's fingerprint), sent instead of its older messages
+    with Settings › Compaction on.
     """
     char = (character.name or character.title) if character else conversation.character.title
     user = (persona.name or persona.title) if persona else conversation.persona.title
@@ -389,18 +411,29 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     messages = conversation.messages
     costs = [estimate(m.content) + MESSAGE_OVERHEAD for m in messages]
     room = available - fixed - reserved - MESSAGE_OVERHEAD  # overhead: the placeholder
+    compact = settings.compaction.enabled and summaries is not None
+    if compact:  # (the summaries' heading: always, so that the cut doesn't move when the first ones come)
+        room -= PromptPart(role='system', content=SUMMARIES_HEADER).tokens
+    chat_costs = _as_if_summarized(messages, costs, summaries, settings.compaction.keep_full)[3] if compact \
+        else costs
     if chat.example_dialogues == 'always':
         sent = len(dialogues)
     else:  # while the whole chat fits along with them; the last ones leave first
         sent = len(dialogues)
-        while sent and _examples(dialogues[:sent], char).tokens > room - sum(costs):
+        while sent and _examples(dialogues[:sent], char).tokens > room - sum(chat_costs):
             sent -= 1
     examples = _examples(dialogues[:sent], char) if sent else None
     room -= examples.tokens if examples else 0
     blocks['examples'] = [*lore_parts(at(BEFORE_EXAMPLES)), *([examples] if examples else []),
                           *lore_parts(at(AFTER_EXAMPLES))]
-    start = first_kept(costs, room)
-    kept = messages[start:]
+    if compact:  # older exchanges as summaries (compaction.py)
+        compacted = _compacted(messages, costs, room, summaries, settings.compaction)
+    else:
+        compacted = _Compacted(left_out=first_kept(costs, room))
+        compacted.full_from = compacted.left_out
+    start = compacted.left_out
+    blocks['summaries'] = compacted.parts
+    kept = messages[compacted.full_from:]
     slots: dict[int, list[PromptPart]] = defaultdict(list)  # lore at a depth, by the message it goes before
     for a in sorted((a for a in lore.used if a.entry.position == AT_DEPTH), key=lambda a: placed(a)[2:]):
         slots[max(0, len(kept) - max(0, a.entry.depth))].append(PromptPart(
@@ -432,6 +465,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         context_size=context, context_known=context_known, reply_tokens=reply, reply_known=reply_known,
         available=available, tokens=sum(p.tokens for p in parts),
         messages_total=len(messages), messages_left_out=start,
+        compaction=compact, summarized_messages=compacted.summarized, summaries_sent=compacted.sent,
+        summaries_missing=compacted.missing, keep_full=settings.compaction.keep_full if compact else 0,
+        summaries_from=compacted.wanted_from,
         reserved=reserved, lore_budget=lore_budget, lore_tokens=lore.tokens, lore_priority=settings.lore.priority,
         books=[b.name for b in books], missing_books=list(missing_books),
         lore=[_lore_use(a, examples=bool(examples), late=moves(a)) for a in lore.activations],
@@ -450,6 +486,95 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         system_in_chat=connection.system_in_chat if connection else 'system',
         parts=parts, report=report,
     )
+
+
+@dataclass
+class _Compacted:
+    """The chat in the prompt: from which message (the cut), its summaries, and from which message in full."""
+    left_out: int = 0                  # messages left out: the first one in
+    full_from: int = 0                 # the first one sent in full
+    parts: list[PromptPart] = field(default_factory=list)  # the summaries, under their heading ([]: none)
+    summarized: int = 0                # messages sent as summaries
+    sent: int = 0                      # summaries sent
+    missing: int = 0                   # exchanges that would be in short, without their summary yet
+    wanted_from: int = 0               # the cut, as if all were summarized: the summaries wanted from there on
+
+
+def _summary_part(text: str, exchange: Exchange) -> PromptPart:
+    where = f'message {exchange.start + 1}' if exchange.size == 1 else \
+        f'messages {exchange.start + 1}–{exchange.end}'
+    return PromptPart(role='system', content=text, kind='summary', source=f'Summary of {where}')
+
+
+SUMMARY_SHARE = 0.2            # a summary not written yet, of its exchange: until a few are, to go by
+SUMMARY_SHARES = (0.02, 0.5)   # what the written ones say, within these
+
+
+def _as_if_summarized(messages, costs: list[int], summaries: dict[str, str] | None,
+                      keep_full: int) -> tuple[list[Exchange], int, list[int], list[int]]:
+    """The chat's exchanges; how many are older than the last messages kept in full; what each costs in full; and
+    as if those older ones were all summaries already, which is what the cut is reckoned on (see compaction.py).
+    A summary not written yet: the share of its exchange those written take (a fifth, until there are 3)."""
+    found = exchanges(messages)
+    window = max(0, len(messages) - keep_full)
+    older = sum(1 for e in found if e.end <= window)
+    full = [sum(costs[e.start:e.end]) for e in found]
+    texts = summaries or {}
+    short = {k: _summary_part(texts[e.fingerprint], e).tokens for k, e in enumerate(found) if e.fingerprint in texts}
+    share = SUMMARY_SHARE
+    if len(short) >= 3 and (whole := sum(full[k] for k in short)):
+        share = min(max(sum(short.values()) / whole, SUMMARY_SHARES[0]), SUMMARY_SHARES[1])
+    as_if = [(short[k] if k in short else max(MESSAGE_OVERHEAD, round(cost * share))) if k < older else cost
+             for k, cost in enumerate(full)]
+    return found, older, full, as_if
+
+
+def _compacted(messages, costs: list[int], room: int, summaries: dict[str, str],
+               settings: CompactionSettings) -> _Compacted:
+    """Where the chat starts in the prompt, which of its exchanges go as summaries, and which in full (see
+    compaction.py: the cut reckoned as if the older exchanges were all summaries; those swapped in a batch at a
+    time; more if it's too long all the same. Still too long, because summaries from the cut on aren't written
+    yet (an existing chat, when compaction is turned on): from where the summaries before the full messages begin,
+    or more left out)."""
+    found, older, full, as_if = _as_if_summarized(messages, costs, summaries, settings.keep_full)
+    if not found:
+        return _Compacted()
+    first = wanted = first_kept(as_if, room)
+    wanted_from = found[first].start
+    batches = older // settings.batch * settings.batch  # (exchanges from the chat's start: the same for a batch)
+
+    def summarized_up_to(limit: int) -> int:
+        """From the first exchange in: the first one, before `limit`, without its summary (those before: summaries)."""
+        k = first
+        while k < limit and found[k].fingerprint in summaries:
+            k += 1
+        return k
+
+    def size(start: int, to: int) -> int:
+        return sum(as_if[start:to]) + sum(full[to:])
+
+    to = summarized_up_to(batches) if batches > first else first
+    if size(first, to) > room:
+        to = max(to, summarized_up_to(older))  # (more summarized than the batches say)
+    if size(first, to) > room:  # still too long: from the summaries written just before the full messages
+        for end in dict.fromkeys((batches, older)):
+            start = end
+            while start > first and found[start - 1].fingerprint in summaries:
+                start -= 1
+            if start < end and size(start, end) <= room:
+                first, to = start, end
+                break
+        else:  # (none): more left out, of what's sent
+            first += first_kept(as_if[first:to] + full[to:], room)
+            to = max(to, first)
+    parts = [_summary_part(summaries[e.fingerprint], e) for e in found[first:to]]
+    if parts:
+        parts.insert(0, PromptPart(role='system', content=SUMMARIES_HEADER, kind='summary',
+                                   source='Summaries: their heading'))
+    return _Compacted(
+        left_out=found[first].start, full_from=found[to].start if to < len(found) else len(messages), parts=parts,
+        summarized=sum(e.size for e in found[first:to]), sent=to - first,
+        missing=sum(1 for e in found[wanted:batches] if e.fingerprint not in summaries), wanted_from=wanted_from)
 
 
 def first_kept(costs: list[int], room: int) -> int:

@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from nicegui import background_tasks, ui
 
 from ..access import Access
+from ..compaction import ANSWER as SUMMARY_ANSWER
+from ..compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from ..connections import Connection
 from ..embeddings import SOURCES, DownloadError, EmbeddingModel, catalog, download, is_installed, runtime_problem, \
     uninstall
@@ -25,7 +27,7 @@ from ..memory import ANSWER_FORMAT, DEFAULT_INSTRUCTIONS, DEFAULT_MAX_TOKENS, DE
 from ..prompts import DEFAULT_CONTEXT
 from ..reformat import DEFAULT_RULES, INSTRUCTIONS
 from ..presets import PromptPreset
-from ..settings import ConnectionRef, MemorySettings, PresetRef, Settings, SettingsStore
+from ..settings import CompactionSettings, ConnectionRef, MemorySettings, PresetRef, Settings, SettingsStore
 from ..storage import JsonStore
 from ..vector_files import delete_model_vectors
 from . import appearance, privacy, theme
@@ -147,6 +149,9 @@ class SettingsSection:
         with folding_panel('Memory', 'What the AI remembers of old messages, in each chat'):
             self._memory(settings.memory, connections, form)
 
+        with folding_panel('Compaction', 'Older messages sent in short, for smaller, cheaper prompts'):
+            self._compaction(settings.compaction, connections, form)
+
         with folding_panel('Message format', 'How messages are written: narration, dialogue, thoughts...'):
             self._format(settings, connections, form)
 
@@ -186,7 +191,7 @@ class SettingsSection:
     def _refresh_names(self, settings: Settings, connections: dict[str, Connection]) -> None:
         """Keep the remembered names of the chosen connections up to date while they exist."""
         changed = False
-        for section in (settings.chat, settings.memory, settings.format):
+        for section in (settings.chat, settings.memory, settings.compaction, settings.format):
             ref = section.connection
             if ref and ref.id in connections and connections[ref.id].name != ref.name:
                 section.connection = ConnectionRef(id=ref.id, name=connections[ref.id].name)
@@ -582,6 +587,37 @@ class SettingsSection:
                  'messages bring in (as a chat reply would get them), the memories so far, and the messages to '
                  'remember.').classes('text-sm muted').mark('memory-material')
 
+    # -- compaction (compaction.py) -------------------------------------------------------------------------
+
+    def _compaction(self, compaction: CompactionSettings, connections: dict[str, Connection], form: Form) -> None:
+        form.switch(compaction, 'enabled', 'Send older messages as summaries').mark('compaction-enabled')
+        ui.label('The last messages go in full; the older ones in short, an exchange at a time (a message of yours '
+                 'and what the AI wrote after it), summarized by a cheap model in the background after each reply. '
+                 'The prompt is smaller, so cheaper and quicker, and the AI follows the recent messages better. '
+                 'Memories still read the messages themselves.').classes('text-sm muted -mt-2')
+        ui.label('With it on, a smaller context size is enough: lower it in the chat connection (Connections › '
+                 'Model) to keep prompts small. The story so far stays in them, in short; what leaves them is '
+                 'kept by memories.').classes('text-sm muted').mark('compaction-context-hint')
+        self._connection_choice(compaction, connections, form, label='Summaries connection',
+                                none_label='Same as the chat\'s connection', marker='compaction-connection-missing',
+                                hint='A cheap, fast model does this well: each summary is a short paragraph. '
+                                     'The chat\'s: its own, its character\'s, or the one above')
+        with ui.element('div').classes('field-grid'):
+            form.number(compaction, 'keep_full', 'Last messages in full', integer=True, min=2, max=200,
+                        optional=False, hint='Those are never summarized: the AI sees the recent scene as it was '
+                                             'written').mark('compaction-keep-full')
+            form.number(compaction, 'batch', 'Exchanges swapped at a time', integer=True, min=1, max=50,
+                        optional=False, hint='Summaries replace the older messages this many at a time, so that the '
+                                             'start of the prompt stays the same (and cached) in between') \
+                .mark('compaction-batch')
+        self._instructions_editor(compaction, form, label='Summary instructions', default=SUMMARY_INSTRUCTIONS,
+                                  marker='compaction', height=10)
+        ui.label('Added after your instructions, so the answer can be used as it is:') \
+            .classes('text-sm muted mt-2')
+        ui.label(SUMMARY_ANSWER).classes('prompt-text').mark('compaction-answer')
+        ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who.') \
+            .classes('text-sm muted')
+
     # -- the message format ------------------------------------------------------------------------------
 
     def _format(self, settings: Settings, connections: dict[str, Connection], form: Form) -> None:
@@ -624,29 +660,35 @@ class SettingsSection:
             .mark('format-instructions')
 
     def _memory_instructions(self, memory: MemorySettings, form: Form) -> None:
-        """The instructions, showing the default ones until you change them ('' is saved for the default)."""
+        self._instructions_editor(memory, form, label='Memory instructions', default=DEFAULT_INSTRUCTIONS,
+                                  marker='memory', height=14)
+
+    @staticmethod
+    def _instructions_editor(section: Any, form: Form, *, label: str, default: str, marker: str,
+                             height: int) -> None:
+        """`section.instructions`, showing the default ones until you change them ('' is saved for the default)."""
         def set_value(value: str | None) -> None:
             value = value or ''
-            memory.instructions = '' if value.strip() == DEFAULT_INSTRUCTIONS.strip() else value
+            section.instructions = '' if value.strip() == default.strip() else value
             state.refresh()
 
-        editor = ui.textarea('Memory instructions') \
-            .props('autogrow stack-label input-style="min-height: 14rem"').mark('memory-instructions')
-        form.bind(editor, lambda: memory.instructions or DEFAULT_INSTRUCTIONS, set_value)
+        editor = ui.textarea(label) \
+            .props(f'autogrow stack-label input-style="min-height: {height}rem"').mark(f'{marker}-instructions')
+        form.bind(editor, lambda: section.instructions or default, set_value)
 
         @ui.refreshable
         def state() -> None:
             with ui.row().classes('w-full items-center gap-2 -mt-2 text-sm muted'):
                 ui.label(text_stats(editor.value or ''))
                 ui.space()
-                if not memory.instructions:
+                if not section.instructions:
                     ui.label('Empty: the default instructions are used.' if not (editor.value or '').strip()
-                             else 'The default instructions.').mark('memory-default')
+                             else 'The default instructions.').mark(f'{marker}-default')
                 else:
                     ui.label('Your own instructions.')
                     ui.button('Reset to default', icon='restart_alt',
-                              on_click=lambda: editor.set_value(DEFAULT_INSTRUCTIONS)) \
-                        .props('flat dense no-caps').mark('memory-reset')
+                              on_click=lambda: editor.set_value(default)) \
+                        .props('flat dense no-caps').mark(f'{marker}-reset')
 
         state()
         editor.on_value_change(lambda: state.refresh())

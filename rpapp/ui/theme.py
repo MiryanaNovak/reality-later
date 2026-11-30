@@ -48,6 +48,7 @@ SHARE_COLORS = {
     'lore-chat': ('#B5A6F1', '#5A538C'),  # (lore too, among the messages: paler)
     'memories': ('#F47230', '#E76624'),
     'memories-chat': ('#FAB998', '#814326'),  # (memories too, among the messages: paler)
+    'summaries': ('#007FA3', '#1A76A8'),  # (just before the messages, after memories)
     'messages': ('#00B894', '#00A888'),
     'final': ('#EC4647', '#EB6263'),
     'final-modules': ('#F6A3A3', '#834146'),

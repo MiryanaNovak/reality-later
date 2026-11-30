@@ -33,6 +33,11 @@ Memories (see memory.py) are written by the same kind of background job,
 right after a reply when old messages have left the prompt, or when you ask.
 Only one job runs at a time per conversation: the chat page waits for the
 reply, then for the memories.
+
+Summaries (compaction.py, with Settings › Compaction on) are written apart from
+those, quietly: after each reply, and when a chat is opened, those of the
+exchanges the prompt will want, oldest first (compact_soon()). A reply never
+waits for them: an exchange without its summary yet is sent in full.
 """
 from __future__ import annotations
 
@@ -48,6 +53,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .chat_setup import ChatSetup, chat_setup, missing_connection
+from .compaction import CONTEXT as SUMMARY_CONTEXT
+from .compaction import Summary, exchanges, summarize
 from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
 from .conversations import ChatMessage, Conversation, ConversationStore
 from .lore import Meaning, activate
@@ -68,6 +75,9 @@ if TYPE_CHECKING:
     from .vectors import Vectorizer
 
 log = logging.getLogger(__name__)
+
+SUMMARY_ROUNDS = 20  # rounds of summaries in a row at most (each wants older ones, as long as they're shorter than
+#                      reckoned: in an existing chat, when compaction is turned on)
 
 
 class ReplyError(Exception):
@@ -182,6 +192,8 @@ class Replies:
         self.settings = settings
         self.connections = connections
         self._jobs: dict[str, Job] = {}  # the latest job of each conversation, running or finished
+        self._compacting: dict[str, asyncio.Task] = {}  # summaries being written, by conversation
+        self._compact_again: set[str] = set()  # asked for again meanwhile: look again once done
 
     def running(self, conversation_id: str) -> Job | None:
         job = self._jobs.get(conversation_id)
@@ -261,6 +273,8 @@ class Replies:
         for job in list(self._jobs.values()):
             if not job.finished and job.task:
                 job.task.cancel()
+        for task in list(self._compacting.values()):
+            task.cancel()
 
     # -- the work ----------------------------------------------------------------------
 
@@ -286,6 +300,11 @@ class Replies:
                 self.start_memory(job.conversation_id, manual=False)
             except Exception:
                 log.exception('Starting memories failed')
+        if job.kind == 'reply' and job.message:
+            try:  # an exchange may have become old enough to summarize
+                self.compact_soon(job.conversation_id)
+            except Exception:
+                log.exception('Starting summaries failed')
         for listener in job._listeners:
             try:
                 listener(job)
@@ -313,11 +332,16 @@ class Replies:
         persona = self.personas.get(conversation.persona.id)
         books, missing = lore_books_for(character, persona, self.lore_books)
         setup = chat_setup(settings, character, conversation)
-        return build_prompt(conversation, character=character, persona=persona, settings=settings,
-                            connection=self._connection(setup), books=books,
-                            missing_books=missing, memories=self.conversations.memories.get(conversation.id).book,
-                            preset=chat_preset(setup.preset, self.presets) if self.presets else None,
-                            preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning)
+        summaries = self.conversations.summaries.get(conversation.id) if settings.compaction.enabled else None
+        prompt = build_prompt(conversation, character=character, persona=persona, settings=settings,
+                              connection=self._connection(setup), books=books,
+                              missing_books=missing, memories=self.conversations.memories.get(conversation.id).book,
+                              preset=chat_preset(setup.preset, self.presets) if self.presets else None,
+                              preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning,
+                              summaries=summaries.texts() if summaries is not None else None)
+        if summaries is not None:
+            prompt.report.summaries_problem = summaries.problem
+        return prompt
 
     def setup_for(self, conversation: Conversation) -> ChatSetup:
         """Which connection and prompt the conversation uses, and why (chat_setup.py)."""
@@ -500,6 +524,126 @@ class Replies:
                          texts={'scenario': character.scenario if character else '',
                                 'persona': persona.description if persona else ''})
         return [(a.entry.title, a.content) for a in found.used]
+
+    # -- summaries (compaction.py) ------------------------------------------------------
+
+    def compact_soon(self, conversation_id: str) -> asyncio.Task | None:
+        """Write the summaries the conversation's prompt will want, in the background (with Settings › Compaction
+        on): those of the exchanges older than the last messages kept in full, from where the chat starts in the
+        prompt, oldest first. Already at it: it looks again once done. None if there's nothing to do."""
+        if not self.current_settings().compaction.enabled:
+            return None
+        if (task := self._compacting.get(conversation_id)) is not None and not task.done():
+            self._compact_again.add(conversation_id)
+            return task
+        task = asyncio.create_task(self._compact(conversation_id), name=f'summaries of {conversation_id}')
+        self._compacting[conversation_id] = task
+        task.add_done_callback(lambda t: self._compacting.pop(conversation_id, None)
+                               if self._compacting.get(conversation_id) is t else None)
+        return task
+
+    def compacting(self, conversation_id: str) -> bool:
+        """Whether summaries are being written for the conversation."""
+        task = self._compacting.get(conversation_id)
+        return task is not None and not task.done()
+
+    async def _compact(self, conversation_id: str) -> None:
+        SESSION.set(session_for(conversation_id, 'summary'))  # (this task's own: see connections.py)
+        try:
+            while True:
+                self._compact_again.discard(conversation_id)
+                for _ in range(SUMMARY_ROUNDS):  # (summaries written, the cut may want older ones: in an existing
+                    if not await self._summarize_all(conversation_id):  # chat, when compaction is turned on)
+                        break
+                if conversation_id not in self._compact_again:
+                    return
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # a bug: the summaries wait, the chat goes on in full
+            log.exception('Writing summaries failed')
+
+    def to_summarize(self, conversation: Conversation, settings: Settings) -> list:
+        """The exchanges whose summaries the prompt wants and doesn't have (compaction.py), oldest first."""
+        summaries = self.conversations.summaries.get(conversation.id)
+        report = self._prompt(conversation, settings).report
+        window = max(0, len(conversation.messages) - settings.compaction.keep_full)
+        return [e for e in exchanges(conversation.messages) if e.start >= report.summaries_from
+                and e.end <= window and e.fingerprint not in summaries.items]
+
+    async def _summarize_all(self, conversation_id: str) -> int:
+        """The summaries the prompt wants, written: how many (0: none to write, or they can't be)."""
+        settings = self.current_settings()
+        conversation = self.conversations.get(conversation_id)
+        if conversation is None or not settings.compaction.enabled:
+            return 0
+        todo = self.to_summarize(conversation, settings)
+        done = 0
+        store = self.conversations.summaries
+        if todo:
+            character = self.characters.get(conversation.character.id)
+            persona = self.personas.get(conversation.persona.id)
+            char = (character.name or character.title) if character else conversation.character.title
+            user = (persona.name or persona.title) if persona else conversation.persona.title
+            names = {'user': user, 'assistant': char}
+            try:
+                connection = self._summary_connection(settings, character, conversation)
+            except ReplyError as e:
+                self._summary_problem(conversation_id, str(e))
+                return 0
+            found = exchanges(conversation.messages)
+            for exchange in todo:
+                summaries = store.get(conversation_id)
+                place = found.index(exchange)
+                before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
+                          if e.fingerprint in summaries.items]
+                lines = [f'{names.get(m.role, "System")}: {m.content}'
+                         for m in conversation.messages[exchange.start:exchange.end]]
+                try:
+                    text = await summarize(lines, before, connection=connection,
+                                           instructions=settings.compaction.instructions, char=char, user=user,
+                                           pronouns=persona.pronoun_forms if persona else None)
+                except (ModelError, ValueError) as e:
+                    self._summary_problem(conversation_id, str(e))
+                    return 0
+                if self.conversations.get(conversation_id) is None:  # (deleted meanwhile)
+                    return 0
+                summaries = store.get(conversation_id)
+                summaries.items[exchange.fingerprint] = Summary(text=text, messages=list(exchange.ids))
+                summaries.problem = ''
+                store.save(summaries)
+                done += 1
+        # those of exchanges the chat doesn't have any more (edited, deleted, another version chosen): gone
+        if (conversation := self.conversations.get(conversation_id)) is not None:
+            summaries = store.get(conversation_id)
+            current = {e.fingerprint for e in exchanges(conversation.messages)}
+            if any(key not in current for key in summaries.items):
+                summaries.items = {k: v for k, v in summaries.items.items() if k in current}
+                store.save(summaries)
+        return done
+
+    def _summary_connection(self, settings: Settings, character: Character | None,
+                            conversation: Conversation) -> Connection:
+        """Settings › Compaction's connection, or the chat's (ReplyError: none, or missing)."""
+        ref = settings.compaction.connection
+        if ref is not None:
+            if (found := self.connections.get(ref.id)) is None:
+                raise ReplyError(f'The summaries\' connection "{ref.name}" is missing: choose another one in '
+                                 'Settings › Compaction.')
+            return found
+        setup = chat_setup(settings, character, conversation)
+        if (found := self._connection(setup)) is None:
+            raise ReplyError(missing_connection(setup, character.title if character else
+                                                conversation.character.title))
+        return found
+
+    def _summary_problem(self, conversation_id: str, problem: str) -> None:
+        """Why the summaries can't be written, kept for the prompt view (until one is)."""
+        if self.conversations.get(conversation_id) is None:
+            return
+        log.warning('Summaries of %s: %s', conversation_id, problem)
+        summaries = self.conversations.summaries.get(conversation_id)
+        summaries.problem = problem
+        self.conversations.summaries.save(summaries)
 
     def details(self, conversation_id: str, message: ChatMessage) -> ReplyDetails | None:
         """The details of the version of this reply that's shown."""

@@ -308,6 +308,7 @@ class ChatPage:
         if self.replies.vectors is not None:  # what isn't vectorized yet, in the background (vectors.py)
             books, _ = self.replies.books_for(c)
             self.replies.vectors.chat_opened(c.id, [b.id for b in books])
+        self.replies.compact_soon(c.id)  # summaries not written yet (compaction.py), in the background too
 
     def _view_character(self) -> None:
         """The character's page (nothing to edit there), its back arrow coming back to this chat."""

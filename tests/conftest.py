@@ -7,6 +7,7 @@ from typing import ClassVar, Literal
 
 import pytest
 
+from rpapp.compaction import ANSWER as SUMMARY_ANSWER
 from rpapp.connections import SESSION, Connection, Message, ModelError, ModelInfo, Reply, register
 
 
@@ -26,6 +27,10 @@ class FakeModel:
         self.reformat_calls: list[list[Message]] = []
         self.reformatted: dict[str, str] = {}  # reformat calls answer these, by the text sent (else it, unchanged)
         self.reformat_error = ''              # if set, reformat calls fail with it
+        self.summary_calls: list[list[Message]] = []  # summaries (compaction.py): they answer these in order,
+        self.summaries: list[str] = []        # then "Summary 1", "Summary 2"... (by call)
+        self.summary_error = ''               # if set, summary calls fail with it
+        self.summary_gate: asyncio.Event | None = None
 
     async def generate(self, messages: Sequence[Message]) -> Reply:
         self.sessions.append(SESSION.get())
@@ -34,6 +39,13 @@ class FakeModel:
             if self.reformat_error:
                 raise ModelError(self.reformat_error)
             return Reply(text=self.reformatted.get(messages[-1].content, messages[-1].content))
+        if messages[0].content.endswith(SUMMARY_ANSWER):  # a summary (compaction.py)
+            self.summary_calls.append(list(messages))
+            if self.summary_gate is not None:
+                await self.summary_gate.wait()
+            if self.summary_error:
+                raise ModelError(self.summary_error)
+            return Reply(text=self.summaries.pop(0) if self.summaries else f'Summary {len(self.summary_calls)}')
         if 'Answer with a JSON array of changes' in messages[0].content:  # a memory call
             self.memory_calls.append(list(messages))
             if self.memory_gate is not None:
@@ -62,7 +74,8 @@ class FakeConnection(Connection):
         return []
 
     async def generate(self, messages, params=None, *, client=None, continue_last=False) -> Reply:
-        if 'Answer with a JSON array of changes' not in messages[0].content:
+        if 'Answer with a JSON array of changes' not in messages[0].content and \
+                not messages[0].content.endswith(SUMMARY_ANSWER):
             FAKE.continued.append(continue_last)
         return await FAKE.generate(messages)
 
@@ -71,7 +84,7 @@ class FakeConnection(Connection):
 def fake_model() -> FakeModel:
     FAKE.__init__()
     yield FAKE
-    for gate in (FAKE.gate, FAKE.memory_gate):
+    for gate in (FAKE.gate, FAKE.memory_gate, FAKE.summary_gate):
         if gate is not None:
             gate.set()  # let a waiting reply finish
 

@@ -12,6 +12,7 @@
       },
       "lore": {"scan_depth": 2, "budget_percent": 25, "recursive": true, ...},
       "memory": {"enabled": true, "connection": null, "instructions": "", ...},
+      "compaction": {"enabled": false, "connection": null, "keep_full": 12, "batch": 4, ...},
       "format": {"connection": null, "rules": ""},
       "appearance": {"accent": "jade"},
       "privacy": {"blur_away": true}
@@ -100,6 +101,17 @@ class MemorySettings(BaseModel):
     max_tokens: int | None = Field(None, ge=1)          # None = memory.DEFAULT_MAX_TOKENS
 
 
+class CompactionSettings(BaseModel):
+    """Older messages sent as short summaries instead of in full (see compaction.py)."""
+    model_config = ConfigDict(extra='ignore', validate_assignment=True)
+
+    enabled: bool = False
+    connection: ConnectionRef | None = None    # the model that summarizes (None = the chat connection)
+    keep_full: int = Field(12, ge=2, le=200)   # the last messages, always sent in full
+    batch: int = Field(4, ge=1, le=50)         # exchanges swapped for their summaries at a time
+    instructions: str = ''                     # '' = compaction.DEFAULT_INSTRUCTIONS
+
+
 class FormatSettings(BaseModel):
     """Your message format, and reformatting characters' texts to follow it (see reformat.py)."""
     model_config = ConfigDict(extra='ignore', validate_assignment=True)
@@ -164,6 +176,7 @@ class Settings(StoredModel):
     chat: ChatSettings = Field(default_factory=ChatSettings)
     lore: LoreSettings = Field(default_factory=LoreSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
+    compaction: CompactionSettings = Field(default_factory=CompactionSettings)
     format: FormatSettings = Field(default_factory=FormatSettings)
     vectors: VectorSettings = Field(default_factory=VectorSettings)
     sharing: SharingSettings = Field(default_factory=SharingSettings)
