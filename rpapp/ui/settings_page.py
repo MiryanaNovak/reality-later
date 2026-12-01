@@ -600,8 +600,9 @@ class SettingsSection:
                  'kept by memories.').classes('text-sm muted').mark('compaction-context-hint')
         self._connection_choice(compaction, connections, form, label='Summaries connection',
                                 none_label='Same as the chat\'s connection', marker='compaction-connection-missing',
-                                hint='A cheap, fast model does this well: each summary is a short paragraph. '
-                                     'The chat\'s: its own, its character\'s, or the one above')
+                                hint='A cheap, fast model does this well: each summary is a short paragraph. A '
+                                     'Local model connection runs one on this computer. The chat\'s: its own, its '
+                                     'character\'s, or the one above')
         with ui.element('div').classes('field-grid'):
             form.number(compaction, 'keep_full', 'Last messages in full', integer=True, min=2, max=200,
                         optional=False, hint='Those are never summarized: the AI sees the recent scene as it was '

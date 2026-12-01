@@ -22,6 +22,7 @@ from ..home import HomeStore
 from ..characters import CharacterStore
 from ..lorebooks import lore_book_store
 from ..launcher import ServerInfo
+from ..local_models import RUNTIME as local_models
 from ..personas import PersonaStore
 from ..presets import preset_store, set_up_presets
 from ..publishing import runtime_problem as sharing_problem
@@ -110,6 +111,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
             pass
     set_up_presets(data_dir, settings_store)  # the first time: the instructions from Settings become a prompt
     presets = PresetsSection(preset_store(data_dir), settings_store)
+    local_models.setup(models or Path(data_dir) / 'models')  # (Local model connections: local_models.py)
     vectors = Vectorizer(data_dir, models or Path(data_dir) / 'models', settings=settings_store,
                          lore_books=lore_books, memories=conversation_store.memories)
     # Saved (edited, imported, undone): vectorized in the background, a moment later (vectors.py)
@@ -129,6 +131,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
                     conversations=conversation_store, characters=characters, personas=personas,
                     access=access, server=server)
     app.on_shutdown(replies.stop_all)
+    app.on_shutdown(local_models.stop_all)  # (llama.cpp's servers)
     app.on_shutdown(vectors.stop)
     if shared.sharing is not None:
         app.on_startup(shared.sharing.resume_sharing)  # the files of the cards published from here, shared again

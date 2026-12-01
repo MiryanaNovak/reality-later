@@ -18,7 +18,7 @@ TEST_PROMPT = 'Say hello in five words or fewer.'
 
 def _row(conn: Connection) -> Row:
     kind_name = type(conn).display_name
-    return Row(title=conn.name, subtitle=conn.model or 'No model chosen yet',
+    return Row(title=conn.name, subtitle=getattr(conn, 'model_name', '') or conn.model or 'No model chosen yet',
                icon=kind_icon(conn), icon_tooltip=kind_name, side=kind_name)
 
 

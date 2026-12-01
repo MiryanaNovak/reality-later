@@ -8,7 +8,8 @@ JSON file so the right class is rebuilt when the file is loaded:
     Connection                         the interface the rest of the app uses
     └── OpenAIStyleConnection          shared code for /chat/completions APIs
         ├── OpenAICompatibleConnection kind="openai_compatible"  (LM Studio, Ollama, llama.cpp...)
-        └── OpenRouterConnection       kind="openrouter"
+        ├── OpenRouterConnection       kind="openrouter"
+        └── LocalConnection            kind="local"  (a model run here by llama.cpp: local_models.py)
 
 Adding a provider later:
   - if it speaks the OpenAI chat API, the existing OpenAICompatibleConnection
@@ -521,3 +522,6 @@ def _error_from_response(response: httpx.Response) -> ModelError:
     hint = _STATUS_HINTS.get(response.status_code)
     text = f'{response.status_code}: {message}' + (f' ({hint})' if hint else '')
     return ModelError(text, status=response.status_code)
+
+
+from . import local_models  # noqa: E402, F401  (registers LocalConnection)

@@ -16,13 +16,15 @@ from .. import APP_NAME
 from ..connections import (
     Connection, ModelError, ModelInfo, OpenAICompatibleConnection, OpenAIStyleConnection, OpenRouterConnection,
 )
+from ..embeddings import SOURCES
+from ..local_models import RUNTIME, Download, LocalConnection, LocalModel, platform_key, platform_name, size_text
 from .form import Form
-from .widgets import Dialog, folding_panel, panel
+from .widgets import Dialog, confirm, folding_panel, panel
 
 Editor = Callable[[Connection, Form], None]
 EDITORS: dict[type, Editor] = {}
 
-KIND_ICONS = {'openrouter': 'hub', 'openai_compatible': 'dns'}
+KIND_ICONS = {'openrouter': 'hub', 'openai_compatible': 'dns', 'local': 'computer'}
 
 
 def editor_for(cls: type[Connection]) -> Callable[[Editor], Editor]:
@@ -129,6 +131,132 @@ def compatible_editor(conn: OpenAICompatibleConnection, form: Form) -> None:
     with folding_panel('Advanced'):
         form.number(conn, 'timeout', 'Timeout (seconds)', min=1, step=10, optional=False,
                     hint='Local models can be slow on long chats')
+
+
+@editor_for(LocalConnection)
+def local_editor(conn: LocalConnection, form: Form) -> None:
+    models = {m.key: m for m in RUNTIME.catalog().models}
+    with panel('Model', 'It runs on this computer, with llama.cpp: no account, nothing sent anywhere.'):
+        form.text(conn, 'name', 'Name')
+        options = {key: m.label for key, m in models.items()}
+        if conn.model not in options:
+            options[conn.model] = f'{conn.model} (unknown)'
+        choice = form.select(conn, 'model', 'Model', options).mark('local-model')
+
+        @ui.refreshable
+        def state() -> None:
+            _local_state(models.get(conn.model), state.refresh)
+
+        choice.on_value_change(lambda: state.refresh())
+        state()
+    with panel('Running it', 'Changes apply from the next call.'):
+        with ui.element('div').classes('field-grid'):
+            form.number(conn, 'context_window', 'Context size (tokens)', integer=True, min=512, max=262_144,
+                        step=1024, optional=False,
+                        hint='What it reads at once. More takes more memory: 8192 suits summaries') \
+                .mark('local-context')
+            form.number(conn, 'threads', 'Processor threads', integer=True, min=1, max=512, placeholder='Automatic',
+                        hint='Empty: llama.cpp\'s choice').props('stack-label').mark('local-threads')
+            form.number(conn, 'idle_minutes', 'Unloaded after (minutes unused)', integer=True, min=1, max=1440,
+                        optional=False, hint='Frees its memory. Loading it again takes a few seconds') \
+                .mark('local-idle')
+        form.switch(conn, 'thinking', 'Let it think before answering').mark('local-thinking')
+        ui.label('Only for models that can. Much slower on a processor.').classes('text-sm muted -mt-3 ml-12')
+        form.select(conn, 'system_in_chat', 'Instructions inside the chat', SYSTEM_IN_CHAT)
+        form.select(conn, 'extend_method', 'Extending a reply', EXTEND_METHODS,
+                    hint='Prefill is the most seamless, and llama.cpp allows it')
+    generation_panel(conn, form)
+    with folding_panel('Advanced'):
+        form.number(conn, 'timeout', 'Timeout (seconds)', min=1, step=10, optional=False,
+                    hint='How long a call may wait: its turn (one call at a time), then the model')
+
+
+def _local_state(model: LocalModel | None, refresh: Callable[[], None]) -> None:
+    """The model chosen: downloaded or not (with the button to), loaded or not, and what went wrong."""
+    if model is None:
+        ui.label('This model isn\'t one this version of the app knows: choose another one.') \
+            .classes('text-sm text-negative').mark('local-unknown')
+        return
+    ui.label(f'{model.about} Needs about {model.memory_gb:g} GB of memory. License: {model.license}.') \
+        .classes('text-sm muted')
+    state = RUNTIME.state(model)
+    with ui.column().classes('w-full gap-1').mark('local-state', f'local-{state}'):
+        if state == 'unsupported':
+            ui.label(f'There\'s no ready-made llama.cpp for this computer ({platform_name(platform_key())}).') \
+                .classes('text-sm text-negative')
+        elif state == 'unpinned':
+            ui.label('It can\'t be downloaded yet: its files\' fingerprints aren\'t recorded in the app '
+                     '(tools/pin_local_models.py records them).').classes('text-sm text-negative')
+        elif state == 'downloading':
+            _download_progress(RUNTIME.downloads[model.key], refresh)
+        elif state == 'installed':
+            _installed(model, refresh)
+        else:
+            source = {'value': 'huggingface'}
+            with ui.row().classes('w-full items-end no-wrap gap-2'):
+                ui.select({k: src.name for k, src in SOURCES.items()}, label='Download from', value='huggingface',
+                          on_change=lambda e: source.update(value=e.value)).classes('grow').mark('local-source')
+
+                def start() -> None:
+                    RUNTIME.start_download(model, source['value'])
+                    refresh()
+
+                ui.button(f'Download ({size_text(RUNTIME.to_download(model) / 1e6)})', icon='download',
+                          on_click=start).props('unelevated no-caps').mark('local-download')
+            ui.label('With llama.cpp, the program that runs it, if it isn\'t there yet. Each file is checked before '
+                     'it\'s used: one that isn\'t exactly the expected one is refused.').classes('text-sm muted')
+        if problem := RUNTIME.problems.get(model.key):
+            ui.label(problem).classes('text-sm text-negative break-words').mark('local-problem')
+
+
+def _installed(model: LocalModel, refresh: Callable[[], None]) -> None:
+    with ui.row().classes('items-center gap-2'):
+        ui.icon('check_circle', size='sm').classes('text-positive')
+        ui.label(f'Downloaded ({size_text(model.megabytes)})').classes('text-sm').mark('local-installed')
+        loaded = ui.label().classes('text-sm muted').mark('local-loaded')
+
+        async def unload() -> None:
+            await RUNTIME.unload(model)
+            refresh()
+
+        async def delete() -> None:
+            if not await confirm(f'Delete {model.name}?', 'Connections using it then work again once it\'s '
+                                 'downloaded again.', 'Delete'):
+                return
+            await RUNTIME.uninstall(model)
+            refresh()
+
+        unload_button = ui.button('Unload', icon='eject', on_click=unload).props('flat dense no-caps') \
+            .mark('local-unload')
+        ui.button('Delete', icon='delete', on_click=delete).props('flat dense no-caps').mark('local-delete')
+
+    def show() -> None:
+        running = RUNTIME.running(model) is not None
+        loaded.text = '· loaded, ready' if running else '· loads at the first call (a few seconds)'
+        unload_button.set_visibility(running)
+
+    show()
+    ui.timer(2, show)
+
+
+def _download_progress(state: Download, refresh: Callable[[], None]) -> None:
+    bar = ui.linear_progress(value=0, show_value=False).props('rounded size=8px').mark('local-progress')
+    with ui.row().classes('w-full items-center justify-between no-wrap'):
+        text = ui.label('Downloading…').classes('text-sm muted')
+        ui.button('Stop', icon='close', on_click=lambda: RUNTIME.stop_download(state.model)) \
+            .props('flat dense no-caps').mark('local-stop')
+
+    def update() -> None:
+        if RUNTIME.downloads.get(state.model.key) is not state:  # done (or stopped): show what's next
+            timer.cancel()
+            refresh()
+            return
+        if state.total:
+            bar.value = state.done / state.total
+            what = 'llama.cpp, the program that runs it' if state.step == 'llama.cpp' else state.step
+            text.text = f'Downloading {what}… {state.done / 1e6:,.0f} / {state.total / 1e6:,.0f} MB'
+
+    timer = ui.timer(0.3, update)
 
 
 # -- shared parts -----------------------------------------------------------------

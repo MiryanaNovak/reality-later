@@ -1,0 +1,27 @@
+{
+  "_about": "The models a Local model connection can run on this computer, and llama.cpp, the program that runs them (see local_models.py). Their exact versions, and each file's size and SHA-256, are recorded by tools/pin_local_models.py: a file without them can't be downloaded.",
+  "llama_cpp": {
+    "repo": "ggml-org/llama.cpp",
+    "release": "b12870",
+    "builds": {
+      "linux-x64": {"pattern": "-bin-ubuntu-x64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-ubuntu-x64.tar.gz", "size": 23601285, "sha256": "e62c3cf9c50a2f6824e6f0eebf878a43fd78272af0c312517e672b0876a34775"},
+      "windows-x64": {"pattern": "-bin-win-cpu-x64\\.zip$", "file": "llama-b12870-bin-win-cpu-x64.zip", "size": 25420815, "sha256": "438a0cd2fb300cc5c98ca9297b7be1f28a9325580ba4aed303b26ee3dc7c1332"},
+      "macos-arm64": {"pattern": "-bin-macos-arm64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-macos-arm64.tar.gz", "size": 16968473, "sha256": "1851d7467a18c632bf720b7c99b2d32f181c51be6210e33e03ed6db8e8063660"},
+      "macos-x64": {"pattern": "-bin-macos-x64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-macos-x64.tar.gz", "size": 12700844, "sha256": "ab8b07000f395e02469dea9b842629492e839b943dd105bfe07ef49c03b2781e"}
+    }
+  },
+  "models": [
+    {
+      "key": "qwen3-4b-instruct-2507",
+      "name": "Qwen3 4B Instruct 2507",
+      "about": "Small and capable: good summaries, mature content included. About 40 seconds per summary on a modest laptop's processor.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/Qwen3-4B-Instruct-2507-GGUF",
+      "quantization": "Q4_K_M",
+      "revision": "4edb920b6f14e3b9284d4502a6485103d72cde05",
+      "file": {"path": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "size": 2497280448, "sha256": "8cdb57cbb880d313736a9bc4e3d3d2485f145b5e19cf33783746e753e82641fc"},
+      "approx_mb": 2500,
+      "memory_gb": 4
+    }
+  ]
+}
