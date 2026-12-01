@@ -78,6 +78,7 @@ from ..replies import Job, Replies
 from ..safe_html import chat_html
 from .list_view import plural, thumbnail
 from .prompt_view import show_prompt
+from .story_page import show_summary
 from .reply_view import show_reply_details
 from .chat_settings import ChatChoices, chat_settings_dialog
 from .widgets import MarkdownView, ask_name, confirm, copy_js, page_header
@@ -246,6 +247,11 @@ class ChatPage:
         if self.memory_on:
             menu = [*menu[:4], ('Generate memories now', self._remember_now, False),
                     ('Memories', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[4:]]
+        # Its summaries (compaction.py): with compaction on, or when it has some
+        self.summaries_on = settings.compaction.enabled or bool(self.store.summaries.get(c.id).items)
+        if self.summaries_on:
+            at = len(menu) - 1
+            menu = [*menu[:at], ('Story so far', lambda: ui.navigate.to(f'{self.path}/story'), False), *menu[at:]]
         with ui.column().classes('chat-page') as self.page_column:
             self.title_label = page_header(c.title, subtitle=f'{c.character.title}, with you as {c.persona.title}',
                                            back=self.back, menu=menu)
@@ -490,6 +496,9 @@ class ChatPage:
                 ui.menu_item('See prompt', lambda: self._show_prompt(message.id)).mark('menu-prompt')
             elif message.role == 'assistant' and not message.greeting:
                 ui.menu_item('Details', lambda: self._show_details(message)).mark('menu-details')
+            if self.summaries_on:
+                ui.menu_item('See summary', lambda: self._show_summary(message.id)).mark('menu-summary')
+            if message.role == 'assistant' and not message.greeting:
                 ui.menu_item('Fork from here', lambda: self._fork(message.id)).mark('menu-fork')
             if not message.greeting:
                 ui.menu_item('Delete', lambda: self._delete(message.id)) \
@@ -991,6 +1000,12 @@ class ChatPage:
         with self.list:
             show_prompt(self.store.prompts.get(self.conversation.id, message_id),
                         self.conversation.message(message_id), time=short_time, copy_js=copy_js)
+
+    def _show_summary(self, message_id: str) -> None:
+        """The summary of the exchange the message is in (story_page.py)."""
+        with self.list:
+            show_summary(self.conversation.id, message_id, store=self.store, replies=self.replies,
+                         names={'user': self.user_name, 'assistant': self.char_name})
 
     def _show_details(self, message: ChatMessage) -> None:
         details = self.replies.details(self.conversation.id, message)

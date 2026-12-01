@@ -213,6 +213,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
             '/conversations': conversations.list_page,
             '/conversations/{conversation_id}': conversations.chat_page,
             '/conversations/{conversation_id}/memories': conversations.memories_page,
+            '/conversations/{conversation_id}/story': conversations.story_page,
             '/settings': settings.page,
             '/computer': computer.page,
         }

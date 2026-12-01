@@ -54,7 +54,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
-from .compaction import Summary, exchanges, summarize
+from .compaction import Exchange, Summaries, Summary, StoryItem, exchanges, story, summarize
 from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
 from .conversations import ChatMessage, Conversation, ConversationStore
 from .lore import Meaning, activate
@@ -580,37 +580,19 @@ class Replies:
         done = 0
         store = self.conversations.summaries
         if todo:
-            character = self.characters.get(conversation.character.id)
-            persona = self.personas.get(conversation.persona.id)
-            char = (character.name or character.title) if character else conversation.character.title
-            user = (persona.name or persona.title) if persona else conversation.persona.title
-            names = {'user': user, 'assistant': char}
             try:
-                connection = self._summary_connection(settings, character, conversation)
+                writer = self._summary_writer(conversation, settings)
             except ReplyError as e:
                 self._summary_problem(conversation_id, str(e))
                 return 0
-            found = exchanges(conversation.messages)
             for exchange in todo:
-                summaries = store.get(conversation_id)
-                place = found.index(exchange)
-                before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
-                          if e.fingerprint in summaries.items]
-                lines = [f'{names.get(m.role, "System")}: {m.content}'
-                         for m in conversation.messages[exchange.start:exchange.end]]
                 try:
-                    text = await summarize(lines, before, connection=connection,
-                                           instructions=settings.compaction.instructions, char=char, user=user,
-                                           pronouns=persona.pronoun_forms if persona else None)
+                    text = await writer(exchange)
                 except (ModelError, ValueError) as e:
                     self._summary_problem(conversation_id, str(e))
                     return 0
-                if self.conversations.get(conversation_id) is None:  # (deleted meanwhile)
+                if not self._keep_summary(conversation_id, exchange, text):
                     return 0
-                summaries = store.get(conversation_id)
-                summaries.items[exchange.fingerprint] = Summary(text=text, messages=list(exchange.ids))
-                summaries.problem = ''
-                store.save(summaries)
                 done += 1
         # those of exchanges the chat doesn't have any more (edited, deleted, another version chosen): gone
         if (conversation := self.conversations.get(conversation_id)) is not None:
@@ -620,6 +602,71 @@ class Replies:
                 summaries.items = {k: v for k, v in summaries.items.items() if k in current}
                 store.save(summaries)
         return done
+
+    def _summary_writer(self, conversation: Conversation, settings: Settings):
+        """What writes the summary of one of the conversation's exchanges, with the two before it as context
+        (ReplyError: no connection for it)."""
+        character = self.characters.get(conversation.character.id)
+        persona = self.personas.get(conversation.persona.id)
+        char = (character.name or character.title) if character else conversation.character.title
+        user = (persona.name or persona.title) if persona else conversation.persona.title
+        names = {'user': user, 'assistant': char}
+        connection = self._summary_connection(settings, character, conversation)
+        found = exchanges(conversation.messages)
+
+        async def write(exchange: Exchange) -> str:
+            summaries = self.conversations.summaries.get(conversation.id)
+            place = found.index(exchange)
+            before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
+                      if e.fingerprint in summaries.items]
+            lines = [f'{names.get(m.role, "System")}: {m.content}'
+                     for m in conversation.messages[exchange.start:exchange.end]]
+            return await summarize(lines, before, connection=connection, instructions=settings.compaction.instructions,
+                                   char=char, user=user, pronouns=persona.pronoun_forms if persona else None)
+
+        return write
+
+    def _keep_summary(self, conversation_id: str, exchange: Exchange, text: str, *, edited: bool = False) -> bool:
+        """Saved (False: the conversation was deleted meanwhile)."""
+        if self.conversations.get(conversation_id) is None:
+            return False
+        summaries = self.conversations.summaries.get(conversation_id)
+        summaries.items[exchange.fingerprint] = Summary(text=text, messages=list(exchange.ids), edited=edited)
+        if not edited:
+            summaries.problem = ''
+        self.conversations.summaries.save(summaries)
+        return True
+
+    # (Story so far, See summary: ui/story_page.py)
+
+    def story(self, conversation: Conversation) -> tuple[list[StoryItem], Settings, Summaries]:
+        """Each exchange of the conversation, its summary, and where it stands in the next prompt (compaction.py)."""
+        settings = self.current_settings()
+        summaries = self.conversations.summaries.get(conversation.id)
+        report = self._prompt(conversation, settings).report if settings.compaction.enabled else None
+        items = story(conversation.messages, summaries, enabled=settings.compaction.enabled,
+                      keep_full=settings.compaction.keep_full,
+                      **(dict(left_out=report.messages_left_out, wanted_from=report.summaries_from,
+                              full_from=report.messages_left_out + report.summarized_messages) if report else {}))
+        return items, settings, summaries
+
+    def edit_summary(self, conversation_id: str, exchange: Exchange, text: str) -> None:
+        """Your summary of the exchange: kept, never written again over (unless its messages change)."""
+        if text.strip():
+            self._keep_summary(conversation_id, exchange, text.strip(), edited=True)
+
+    async def rewrite_summary(self, conversation_id: str, exchange: Exchange) -> str:
+        """The exchange summarized again now (or for the first time), replacing what there was, yours too.
+        ReplyError, ModelError or ValueError if it can't be."""
+        conversation = self.conversations.get(conversation_id)
+        if conversation is None:
+            raise ReplyError('The conversation was deleted.')
+        if exchange not in exchanges(conversation.messages):
+            raise ReplyError('Its messages changed meanwhile: look again.')
+        SESSION.set(session_for(conversation_id, 'summary'))
+        text = await self._summary_writer(conversation, self.current_settings())(exchange)
+        self._keep_summary(conversation_id, exchange, text)
+        return text
 
     def _summary_connection(self, settings: Settings, character: Character | None,
                             conversation: Conversation) -> Connection:

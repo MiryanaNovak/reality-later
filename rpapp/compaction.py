@@ -43,7 +43,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
@@ -117,6 +117,7 @@ class Summary(BaseModel):
     text: str
     messages: list[str] = Field(default_factory=list)  # the exchange's messages (their ids), when it was summarized
     made_at: datetime = Field(default_factory=_now)
+    edited: bool = False  # by you (Story so far): never written again over that, unless the messages change
 
 
 class Summaries(StoredModel):
@@ -154,6 +155,66 @@ class SummaryStore:
         """For a fork: the same summaries (those of exchanges it doesn't have are pruned at its next ones)."""
         if self._store.exists(from_id):
             self._store.save(self.get(from_id).model_copy(update={'id': to_id}, deep=True))
+
+
+# --- where each one stands (Story so far, See summary: ui/story_page.py) ------------------------------------
+
+Status = Literal['sent', 'batch', 'waiting', 'recent', 'to_write', 'left_out', 'off']
+
+
+@dataclass
+class StoryItem:
+    """An exchange, its summary, and where it stands in the next prompt."""
+    exchange: Exchange
+    status: Status
+    summary: Summary | None = None   # written for its messages as they are
+    outdated: Summary | None = None  # written for them as they were (before an edit, or another version chosen)
+
+
+def story(messages: Sequence[ChatMessage], summaries: Summaries, *, enabled: bool, keep_full: int,
+          left_out: int = 0, full_from: int = 0, wanted_from: int = 0) -> list[StoryItem]:
+    """Each exchange of the chat, with where its summary stands in the prompt the next reply gets (from its report:
+    where the chat starts, where the messages in full start, from where summaries are wanted; see prompts.py):
+
+        'sent'      in the prompt, in place of its messages
+        'batch'     written; its messages still go in full, until its batch is complete
+        'waiting'   written; in the prompt once those after it, before the ones sent, are written too
+        'recent'    among the last messages, always in full
+        'to_write'  wanted, not written yet
+        'left_out'  before where the chat starts in the prompt (memories have it)
+        'off'       compaction is off
+    """
+    window = max(0, len(messages) - keep_full)
+    by_first = {s.messages[0]: s for key, s in summaries.items.items() if s.messages}
+    items = []
+    for e in exchanges(messages):
+        summary = summaries.items.get(e.fingerprint)
+        old = by_first.get(e.ids[0]) if summary is None else None
+        if not enabled:
+            status: Status = 'off'
+        elif e.end > window:
+            status = 'recent'
+        elif left_out <= e.start < full_from:
+            status = 'sent'
+        elif e.start < wanted_from:
+            status = 'left_out'
+        elif summary is None:
+            status = 'to_write'
+        elif e.start < left_out:
+            status = 'waiting'
+        else:
+            status = 'batch'
+        items.append(StoryItem(e, status, summary, old))
+    return items
+
+
+def exchange_of(messages: Sequence[ChatMessage], message_id: str) -> Exchange | None:
+    return next((e for e in exchanges(messages) if message_id in e.ids), None)
+
+
+def messages_text(exchange: Exchange) -> str:
+    """'message 3' or 'messages 3–5' (counted from 1, as the prompt view says them)."""
+    return f'message {exchange.start + 1}' if exchange.size == 1 else f'messages {exchange.start + 1}–{exchange.end}'
 
 
 # --- writing a summary --------------------------------------------------------------------------------------

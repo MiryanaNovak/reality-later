@@ -550,6 +550,11 @@ HEAD = f'''
     white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; width: 100%;
     background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
   }}
+  .summary-text {{ white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; width: 100%; }}
+  .summary-excerpt {{ overflow-wrap: anywhere; }}
+  .summary-messages .q-item {{ padding-left: 0; padding-right: 0; }}
+  .summary-message {{ white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; line-height: 1.5; }}
+  .summary-dialog {{ width: min(620px, calc(100vw - 24px)); max-height: 88vh; overflow-y: auto; }}
 </style>
 <script>
   // Copy text, also on pages served over plain http (e.g. from a phone on the home network),

@@ -33,6 +33,7 @@ from ..personas import Persona
 from ..replies import Replies
 from .chat_page import ChatPage
 from .memories_page import MemoriesPage
+from .story_page import StoryPage
 from .list_view import Action, ListView, Row, plural
 from .opened import Chosen, Opened
 from .profile_page import ProfileSection
@@ -220,6 +221,17 @@ class ConversationsSection:
             character = self.characters.store.get(conversation.character.id)
             name = (character.name or character.title) if character else conversation.character.title
             MemoriesPage(conversation, store=self.store, replies=self.replies, char_name=name).build()
+
+    def story_page(self, conversation_id: str) -> None:
+        if conversation := self._conversation(conversation_id):
+            StoryPage(conversation, store=self.store, replies=self.replies, names=self.names(conversation)).build()
+
+    def names(self, conversation: Conversation) -> dict[str, str]:
+        """Who writes the messages, by role: your persona and the character, by their names."""
+        character = self.characters.store.get(conversation.character.id)
+        persona = self.personas.store.get(conversation.persona.id)
+        return {'assistant': (character.name or character.title) if character else conversation.character.title,
+                'user': (persona.name or persona.title) if persona else conversation.persona.title}
 
     def chat_page(self, conversation_id: str) -> None:
         conversation = self._conversation(conversation_id)

@@ -1,0 +1,154 @@
+"""Seeing the summaries (ui/story_page.py): where each exchange's summary stands in the prompt (compaction.story),
+See summary in a message's ⋯ menu, and the Story so far page; editing one (kept, marked as yours), writing one
+again."""
+
+from nicegui import ui
+from nicegui.testing import user_simulation
+from test_chat import choose
+from test_compaction import long_chat, turn_on
+from test_memory import make_chat
+
+from rpapp.compaction import Summaries, Summary, exchanges, story
+from rpapp.ui.app import build_root
+
+
+# --- where each one stands -------------------------------------------------------------------------------
+
+def test_where_each_summary_stands():
+    c = long_chat(9)  # 19 messages: the greeting, then 9 exchanges; the last 4 messages in full
+    found = exchanges(c.messages)
+    summaries = Summaries(id=c.id)
+    for e in found[:7]:
+        summaries.items[e.fingerprint] = Summary(text=f'S{e.start}', messages=list(e.ids))
+    summaries.items['old'] = Summary(text='Before the edit.', messages=list(found[7].ids))  # (its text changed)
+    # The next prompt: the chat from message 4, in short up to message 11; summaries wanted from message 2 (that
+    # one is written, but sent only once those after it, up to message 4, are: here, they are, so it waits... for
+    # the next prompt)
+    items = story(c.messages, summaries, enabled=True, keep_full=4, left_out=3, full_from=11, wanted_from=1)
+    assert [i.status for i in items] == ['left_out', 'waiting', 'sent', 'sent', 'sent', 'sent', 'batch', 'to_write',
+                                         'recent', 'recent']
+    assert items[2].summary.text == 'S3' and items[7].summary is None
+    assert items[7].outdated.text == 'Before the edit.'
+    assert [i.status for i in story(c.messages, summaries, enabled=False, keep_full=4)] == ['off'] * 10
+
+
+# --- in the app ---------------------------------------------------------------------------------------------
+
+def a_chat(tmp_path, *, pairs=3):
+    """Seraphina and Mira: the greeting and `pairs` exchanges, compaction on (the last 2 messages in full, a batch
+    of 1), and the summaries of the older exchanges written."""
+    conversations, conversation = make_chat(tmp_path, context=4_000)
+    for i in range(pairs):
+        conversation.add('user', f'Mira asks question {i + 1}.')
+        conversation.add('assistant', f'Seraphina answers {i + 1}.')
+    conversations.save(conversation)
+    turn_on(tmp_path, keep_full=2, batch=1)
+    found = exchanges(conversation.messages)
+    summaries = conversations.summaries.get(conversation.id)
+    for e in found[:-1]:  # (all but the last: among the last 2 messages)
+        summaries.items[e.fingerprint] = Summary(text=f'Summary of {e.start + 1}.', messages=list(e.ids))
+    conversations.summaries.save(summaries)
+    return conversations, conversation, found
+
+
+async def test_see_summary_edit_and_write_again(tmp_path, fake_model):
+    conversations, conversation, found = a_chat(tmp_path)
+    fake_model.summaries = ['Mira asks; Seraphina answers, again.']
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        second = conversation.messages[2]  # (Seraphina's first answer: in the exchange of messages 2–3)
+        with user.scope(marker=f'message-{second.id}'):
+            choose(user, 'menu-summary')
+        await user.should_see(marker='summary-dialog')
+        with user.scope(marker='summary-dialog'):
+            await user.should_see('Messages 2–3')
+            await user.should_see('Summary of 2.')
+            await user.should_see('In the prompt, in place of its messages.')
+            await user.should_see('Its 2 messages')
+
+            user.find(marker='summary-edit').click()
+            await user.should_see(marker='summary-editor')
+            user.find(marker='summary-editor').elements.pop().set_value('Mira asks Eri; Seraphina answers.')
+            user.find(marker='summary-save').click()
+            await user.should_see('Mira asks Eri; Seraphina answers.')
+            await user.should_see('Edited by you')
+        mine = conversations.summaries.get(conversation.id).items[found[1].fingerprint]
+        assert (mine.text, mine.edited) == ('Mira asks Eri; Seraphina answers.', True)
+
+        with user.scope(marker='summary-dialog'):
+            user.find(marker='summary-write').click()
+        await user.should_see(marker='confirm-dialog')  # (yours would be replaced)
+        with user.scope(marker='confirm-dialog'):
+            user.find(kind=ui.button, content='Write again').click()
+        with user.scope(marker='summary-dialog'):
+            await user.should_see('Mira asks; Seraphina answers, again.')
+            await user.should_not_see('Edited by you')
+        again = conversations.summaries.get(conversation.id).items[found[1].fingerprint]
+        assert (again.text, again.edited) == ('Mira asks; Seraphina answers, again.', False)
+        [call] = fake_model.summary_calls
+        assert call[1].content.endswith('Mira: Mira asks question 1.\n\nSeraphina: Seraphina answers 1.')
+        assert '- Summary of 1.' in call[1].content  # (with the one before, for context)
+
+        # The last messages always go in full.
+        last = conversation.messages[-1]
+        user.find(marker='summary-close').click()
+        await user.should_not_see(marker='summary-dialog')
+        with user.scope(marker=f'message-{last.id}'):
+            choose(user, 'menu-summary')
+        with user.scope(marker='summary-dialog'):
+            await user.should_see('Among the last 2 messages, which always go in full.')
+
+
+async def test_story_so_far(tmp_path, fake_model):
+    conversations, conversation, found = a_chat(tmp_path)
+    summaries = conversations.summaries.get(conversation.id)
+    del summaries.items[found[2].fingerprint]  # (messages 4–5: not written yet)
+    summaries.problem = 'Rate limited.'
+    conversations.summaries.save(summaries)
+    fake_model.summaries = ['Mira asks the second question; Seraphina answers it.']
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}/story')  # (not the chat: it'd write it at once)
+        await user.should_see('Story so far')
+        await user.should_see('The last summary couldn\'t be written: Rate limited.')
+        cards = [m for e in user.client.layout.descendants() for m in e._markers if m.startswith('summary-')
+                 and m[8:].isdigit()]
+        assert cards == ['summary-1', 'summary-2', 'summary-4']
+        with user.scope(marker='summary-1'):
+            await user.should_see('Summary of 1.')
+            await user.should_see('In the prompt, in place of its messages.')
+            await user.should_see('Seraphina: *Seraphina kneels beside Mira.*')  # (the start of its first message)
+        with user.scope(marker='summary-4'):
+            await user.should_see('Not written yet. The last try failed: Rate limited.')
+            user.find(marker='summary-write').click()  # (Write now)
+        await user.should_see('Mira asks the second question; Seraphina answers it.')
+        await user.should_not_see(marker='story-problem')  # (written: the problem's gone)
+        await user.should_see('Then the last 2 messages, in full (Settings › Compaction).')
+
+        # Written in the background meanwhile: the page shows it.
+        summaries = conversations.summaries.get(conversation.id)
+        summaries.items[found[0].fingerprint] = Summary(text='Seraphina tends to Mira, worried.',
+                                                        messages=list(found[0].ids))
+        conversations.summaries.save(summaries)
+        await user.should_see('Seraphina tends to Mira, worried.', retries=50)
+
+        # From the chat's menu, and a message's.
+        await user.open(f'/conversations/{conversation.id}')
+        user.find(marker='bar-menu').click()
+        await user.should_see('Story so far')
+
+
+async def test_without_compaction(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=4_000)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        user.find(marker='bar-menu').click()
+        await user.should_not_see('Story so far')
+        greeting = conversation.messages[0]
+        with user.scope(marker=f'message-{greeting.id}'):
+            user.find(marker='actions').click()
+        await user.should_see(marker='menu-copy')
+        await user.should_not_see(marker='menu-summary')  # (off, and no summaries)
+
+        await user.open(f'/conversations/{conversation.id}/story')
+        await user.should_see('Compaction is off: the messages go in full.')
+        await user.should_see('No summaries in this chat.')
