@@ -229,7 +229,7 @@ def unpack(archive: Path, folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     root = folder.resolve()
     try:
-        if archive.name.endswith('.zip'):
+        if zipfile.is_zipfile(archive):  # (by what it is, whatever its name)
             with zipfile.ZipFile(archive) as z:
                 for info in z.infolist():
                     target = (folder / info.filename).resolve()

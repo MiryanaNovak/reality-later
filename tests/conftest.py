@@ -99,3 +99,20 @@ def never_public(monkeypatch):
     except ImportError:  # (without card sharing's libraries: nothing publishes)
         return
     monkeypatch.setattr(service, 'PUBLIC_PUBLISHING', False)
+
+
+@pytest.fixture(autouse=True)
+def nicegui_stopped():
+    """A test failing inside user_simulation leaves NiceGUI started (its shutdown doesn't run): every later test
+    building the app would fail too, with "Unable to register another startup handler. NiceGUI has already been
+    started". Stopped after each test, a failure stays one failure."""
+    yield
+    import nicegui
+    from nicegui.app.app import State
+    if nicegui.app.is_started:
+        try:
+            asyncio.run(nicegui.app.stop())  # (its shutdown handlers: the app's background jobs, llama.cpp's servers)
+        except Exception:
+            pass
+        if nicegui.app.is_started:
+            nicegui.app._state = State.STOPPED

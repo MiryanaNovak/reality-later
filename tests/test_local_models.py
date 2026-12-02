@@ -6,6 +6,9 @@ import hashlib
 import io
 import json
 import os
+import platform
+import re
+import struct
 import subprocess
 import sys
 import tarfile
@@ -30,7 +33,16 @@ from rpapp.ui.app import build_root
 
 TESTS = Path(__file__).parent
 RELEASE = 'b9999'
-ARCHIVE = f'llama-{RELEASE}-bin-ubuntu-x64.tar.gz'
+FILES = {  # llama.cpp's release files, by platform: the pattern the catalog finds each with, and its name
+    'linux-x64': (r'-bin-ubuntu-x64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-ubuntu-x64.tar.gz'),
+    'windows-x64': (r'-bin-win-cpu-x64\.zip$', f'llama-{RELEASE}-bin-win-cpu-x64.zip'),
+    'macos-arm64': (r'-bin-macos-arm64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-macos-arm64.tar.gz'),
+    'macos-x64': (r'-bin-macos-x64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-macos-x64.tar.gz'),
+}
+HERE = platform_key()
+WINDOWS = sys.platform == 'win32'
+ARCHIVE = FILES.get(HERE, FILES['linux-x64'])[1]  # this computer's (a .zip on Windows, else a .tar.gz)
+INSIDE = 'llama-server.exe' if WINDOWS else f'llama-{RELEASE}/build/bin/llama-server'  # the server, in it
 REPO = 'lmstudio-community/Qwen3-4B-Instruct-2507-GGUF'
 REVISION = 'f' * 40
 GGUF = 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf'
@@ -82,8 +94,24 @@ class StandIn:
 
 
 def fake_server_program() -> bytes:
-    """The stand-in for llama-server, as an executable script."""
-    return f'#!{sys.executable}\n'.encode() + (TESTS / 'fake_llama_server.py').read_bytes()
+    """The stand-in for llama-server, as a program this computer runs: a script starting with #! (Linux, macOS);
+    on Windows, an .exe: the launcher pip makes console scripts with, then a #! line, then the script, zipped (the
+    launcher runs Python on itself; killing it stops Python too)."""
+    script = (TESTS / 'fake_llama_server.py').read_bytes()
+    if not WINDOWS:
+        return f'#!{sys.executable}\n'.encode() + script
+    try:
+        from pip._vendor.distlib import scripts
+    except ImportError:
+        pytest.skip('pip isn\'t installed: its launcher makes the stand-in for llama-server.exe')
+    bits = '64' if struct.calcsize('P') == 8 else '32'
+    arm = '-arm' if platform.machine().lower() in ('arm64', 'aarch64') else ''
+    launcher = (Path(scripts.__file__).parent / f't{bits}{arm}.exe').read_bytes()
+    python = f'"{sys.executable}"' if ' ' in sys.executable else sys.executable
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, 'w') as z:
+        z.writestr('__main__.py', script)
+    return launcher + f'#!{python}\n'.encode() + zipped.getvalue()
 
 
 def tar_gz(members: dict[str, tuple[bytes, int]]) -> bytes:
@@ -96,11 +124,29 @@ def tar_gz(members: dict[str, tuple[bytes, int]]) -> bytes:
     return out.getvalue()
 
 
+def zipped(members: dict[str, tuple[bytes, int]]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for name, (data, mode) in members.items():
+            info = zipfile.ZipInfo(name)
+            info.external_attr = mode << 16
+            z.writestr(info, data)
+    return out.getvalue()
+
+
+def archive_of(members: dict[str, tuple[bytes, int]]) -> bytes:
+    """An archive as this computer's llama.cpp comes in: a .zip on Windows, else a .tar.gz."""
+    return zipped(members) if ARCHIVE.endswith('.zip') else tar_gz(members)
+
+
 def release_archive(server: bytes | None = None) -> bytes:
-    """llama.cpp's release for Linux, as the stand-in's: the server program deep inside, with a library."""
+    """llama.cpp's release for this computer, as the stand-in's: the server program (deep inside, but on Windows),
+    with a library."""
+    program = server if server is not None else fake_server_program()
+    if WINDOWS:
+        return archive_of({'llama-server.exe': (program, 0o755), 'ggml.dll': (b'MZ fake library', 0o644)})
     folder = f'llama-{RELEASE}/build/bin'
-    return tar_gz({f'{folder}/llama-server': (server if server is not None else fake_server_program(), 0o755),
-                   f'{folder}/libggml.so': (b'\x7fELF fake library', 0o644)})
+    return archive_of({f'{folder}/llama-server': (program, 0o755), f'{folder}/libggml.so': (b'\x7fELF fake', 0o644)})
 
 
 def sha(data: bytes) -> str:
@@ -108,11 +154,10 @@ def sha(data: bytes) -> str:
 
 
 def pinned_catalog(archive: bytes, model: bytes) -> Catalog:
-    builds = {key: {'pattern': p, 'file': f, 'size': 1, 'sha256': '0' * 64} for key, p, f in (
-        ('windows-x64', r'-bin-win-cpu-x64\.zip$', f'llama-{RELEASE}-bin-win-cpu-x64.zip'),
-        ('macos-arm64', r'-bin-macos-arm64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-macos-arm64.tar.gz'))}
-    builds[platform_key()] = {'pattern': r'-bin-ubuntu-x64\.(tar\.gz|zip)$', 'file': ARCHIVE, 'size': len(archive),
-                              'sha256': sha(archive)}
+    builds = {key: {'pattern': pattern, 'file': name, 'size': 1, 'sha256': '0' * 64}
+              for key, (pattern, name) in FILES.items()}
+    builds[HERE] = {'pattern': FILES.get(HERE, FILES['linux-x64'])[0], 'file': ARCHIVE, 'size': len(archive),
+                    'sha256': sha(archive)}
     return Catalog.model_validate({
         'llama_cpp': {'repo': 'ggml-org/llama.cpp', 'release': RELEASE, 'builds': builds},
         'models': [{'key': 'qwen3-4b-instruct-2507', 'name': 'Qwen3 4B Instruct 2507', 'about': 'Small.',
@@ -248,6 +293,23 @@ def test_unpacking_keeps_inside_its_folder(tmp_path):
     assert os.access(tmp_path / 'ok' / 'bin' / 'llama-server', os.X_OK)  # (zip files keep their modes too)
 
 
+async def test_a_release_in_a_zip(local):
+    """As llama.cpp comes for Windows (and the stand-in, on Windows): unpacked, the server's mode kept."""
+    if ARCHIVE.endswith('.zip'):
+        pytest.skip('this computer\'s release is a zip already: the other tests use one')
+    folder = f'llama-{RELEASE}'
+    archive = zipped({f'{folder}/llama-server': (fake_server_program(), 0o755), f'{folder}/lib.so': (b'x', 0o644)})
+    local.stand_in.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{ARCHIVE}'] = archive
+    pinned = pinned_catalog(archive, local.stand_in.files[f'/{REPO}/resolve/{REVISION}/{GGUF}'])
+    RUNTIME.catalog = lambda: pinned
+    await RUNTIME.install(pinned.models[0])  # (named .tar.gz, but a zip: unpacked by what it is)
+    program = local.models / 'llama.cpp' / f'{RELEASE}-{HERE}'
+    assert json.loads((program / 'installed.json').read_text())['server'] == f'{folder}/llama-server'
+    assert os.access(program / folder / 'llama-server', os.X_OK)
+    reply = await LocalConnection(name='Local').generate([Message(role='user', content='Hi.')])
+    assert reply.text == 'Hello from the local model.'
+
+
 async def test_download_then_replies(local):
     model = local.model
     assert RUNTIME.state(model) == 'missing' and RUNTIME.to_download(model) == local.catalog.llama_cpp.build(
@@ -256,7 +318,7 @@ async def test_download_then_replies(local):
     assert RUNTIME.state(model) == 'installed' and RUNTIME.to_download(model) == 0
     program = local.models / 'llama.cpp' / f'{RELEASE}-{platform_key()}'
     info = json.loads((program / 'installed.json').read_text())
-    assert info['server'] == f'llama-{RELEASE}/build/bin/llama-server' and info['version'] == 'version: 9999 (fake)'
+    assert info['server'] == INSIDE and info['version'] == 'version: 9999 (fake)'
     assert info['options'] == ['--no-webui', '--alias', '--parallel']  # (it knows them: they're used)
     assert not (local.models / 'llama.cpp' / 'downloads' / ARCHIVE).exists()  # (unpacked: the archive is gone)
 
@@ -268,7 +330,7 @@ async def test_download_then_replies(local):
     args = start['args']
     assert args[args.index('-c') + 1] == '8192' and args[args.index('--host') + 1] == '127.0.0.1'
     assert args[args.index('--parallel') + 1] == '1' and '--no-webui' in args and '-t' not in args
-    assert start['cwd'] == str(program / f'llama-{RELEASE}' / 'build' / 'bin')
+    assert os.path.samefile(start['cwd'], (program / INSIDE).parent)  # (its libraries are beside it)
     [asked] = records(local.gguf, 'requests')
     assert 'model' not in asked['body'] and asked['body']['chat_template_kwargs'] == {'enable_thinking': False}
     assert asked['body']['temperature'] == 0.3
@@ -341,12 +403,12 @@ async def test_what_cant_be_used_is_refused(local, monkeypatch):
     monkeypatch.delenv('FAKE_LLAMA')
     other = release_archive(server=b'')
     path = f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{ARCHIVE}'
-    local.stand_in.files[path] = tar_gz({'readme.txt': (b'hi', 0o644)})
+    local.stand_in.files[path] = archive_of({'readme.txt': (b'hi', 0o644)})
     pinned = pinned_catalog(local.stand_in.files[path], b'')
     pinned.models = local.catalog.models
     RUNTIME.catalog = lambda: pinned
     (local.models / 'llama.cpp' / 'downloads' / f'{ARCHIVE}.partial').unlink(missing_ok=True)
-    with pytest.raises(DownloadError, match=f'{ARCHIVE} has no llama-server in it'):
+    with pytest.raises(DownloadError, match=re.escape(f'{ARCHIVE} has no {local_models.SERVER} in it')):
         await RUNTIME.install(local.model)
     local.stand_in.files[path] = other
     with pytest.raises(DownloadError, match='isn\'t the expected file'):
@@ -432,8 +494,7 @@ async def test_pinning_tool(local, tmp_path):
     quantization; with --install, installed for the app and tried (a summary)."""
     s = local.stand_in
     archive = s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{ARCHIVE}']
-    others = {'llama-b9999-bin-win-cpu-x64.zip': b'windows', 'llama-b9999-bin-macos-arm64.tar.gz': b'mac arm',
-              'llama-b9999-bin-macos-x64.tar.gz': b'mac intel'}
+    others = {name: f'for {key}'.encode() for key, (_, name) in FILES.items() if name != ARCHIVE}  # (only hashed)
     for name, data in others.items():
         s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{name}'] = data
     s.json['/repos/ggml-org/llama.cpp/releases?per_page=20'] = [
@@ -460,9 +521,11 @@ async def test_pinning_tool(local, tmp_path):
     written = json.loads(catalog.read_text())
     llama = written['llama_cpp']
     assert llama['release'] == RELEASE
-    assert llama['builds']['linux-x64'] == {'pattern': r'-bin-ubuntu-x64\.(tar\.gz|zip)$', 'file': ARCHIVE,
-                                            'size': len(archive), 'sha256': sha(archive)}
-    assert llama['builds']['windows-x64']['sha256'] == sha(b'windows')
+    assert llama['builds'][HERE] == {'pattern': FILES[HERE][0], 'file': ARCHIVE, 'size': len(archive),
+                                     'sha256': sha(archive)}  # (this computer's: unpacked, and tried)
+    for key, (_, name) in FILES.items():
+        if name != ARCHIVE:
+            assert llama['builds'][key]['sha256'] == sha(f'for {key}'.encode())
     assert written['models'][0]['revision'] == REVISION
     assert written['models'][0]['file'] == {'path': GGUF, 'size': len(model), 'sha256': sha(model)}
     assert f'"file": {{"path": "{GGUF}"' in catalog.read_text()  # (a line per file)
