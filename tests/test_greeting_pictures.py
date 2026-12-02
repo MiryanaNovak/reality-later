@@ -5,6 +5,8 @@ import base64
 import io
 import json
 import re
+import shutil
+import subprocess
 
 from nicegui import ui
 from nicegui.testing import user_simulation
@@ -245,3 +247,21 @@ def ancestors(element):
     while (element := element.parent_slot.parent if element.parent_slot else None) is not None:
         found.append(element)
     return found
+
+
+def test_lightbox():
+    """A chat picture opens over the page (theme.HEAD's script, on every page): a click or Enter on one, but not
+    on one inside a link; Escape, the close button or a click anywhere closes it."""
+    from rpapp.ui.theme import HEAD
+    assert '.chat-text img {' in HEAD and 'cursor: zoom-in' in HEAD and '.rp-lightbox {' in HEAD
+    script = HEAD[HEAD.index('<script>') + len('<script>'):HEAD.index('</script>')]
+    start = script.index("const PICTURES = '.chat-text img'")
+    lightbox = script[start:]
+    for piece in ("closest('a')", "'Escape'", "'Enter'", "aria-modal", "rp-lightbox-close", "'tabindex', '0'",
+                  'document.body.style.overflow', 'shown.from'):
+        assert piece in lightbox, piece
+    node = shutil.which('node')
+    if node:  # (the braces of an f-string, written right)
+        checked = subprocess.run([node, '--check', '--input-type=commonjs'], input=script, encoding='utf-8',
+                                 capture_output=True)
+        assert checked.returncode == 0, checked.stderr

@@ -557,6 +557,27 @@ HEAD = f'''
   .summary-messages .q-item {{ padding-left: 0; padding-right: 0; }}
   .summary-message {{ white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; line-height: 1.5; }}
   .summary-dialog {{ width: min(620px, calc(100vw - 24px)); max-height: 88vh; overflow-y: auto; }}
+  /* A picture in a chat message, opened over the page (the script below) */
+  .chat-text img {{ cursor: zoom-in; }}
+  .chat-text img:focus-visible {{ outline: 2px solid var(--q-primary); outline-offset: 2px; }}
+  .rp-lightbox {{
+    position: fixed; inset: 0; z-index: 9000; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; padding: 56px 16px 16px; background: rgba(8, 8, 12, .9);
+    cursor: zoom-out; animation: rp-lightbox-in .15s ease-out;
+  }}
+  .rp-lightbox img {{
+    max-width: 100%; max-height: calc(100vh - 120px); object-fit: contain; border-radius: 8px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .5);
+  }}
+  .rp-lightbox-caption {{ color: #f1f1f4; font-size: .9rem; text-align: center; max-width: min(720px, 92vw); }}
+  .rp-lightbox-close {{
+    position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border: none; border-radius: 50%;
+    background: rgba(255, 255, 255, .16); color: #fff; font-size: 26px; line-height: 40px; cursor: pointer;
+  }}
+  .rp-lightbox-close:hover {{ background: rgba(255, 255, 255, .28); }}
+  .rp-lightbox-close:focus-visible {{ outline: 2px solid #fff; outline-offset: 2px; }}
+  @keyframes rp-lightbox-in {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
+  @media (prefers-reduced-motion: reduce) {{ .rp-lightbox {{ animation: none; }} }}
 </style>
 <script>
   // Copy text, also on pages served over plain http (e.g. from a phone on the home network),
@@ -596,6 +617,88 @@ HEAD = f'''
     }};
     new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach(watch)))
       .observe(document.documentElement, {{ childList: true, subtree: true }});
+  }})();
+  // A picture in a chat message (a greeting's), opened over the page: a click or Enter on it; closed by a click
+  // anywhere, the close button or Escape. One inside a link is the link's.
+  (() => {{
+    const PICTURES = '.chat-text img';
+    let shown = null;
+    const close = () => {{
+      if (!shown) return;
+      shown.box.remove();
+      document.body.style.overflow = shown.overflow;
+      document.removeEventListener('keydown', shown.keys, true);
+      if (shown.from && document.contains(shown.from)) shown.from.focus({{ preventScroll: true }});
+      shown = null;
+    }};
+    const open = (picture) => {{
+      close();
+      const box = document.createElement('div');
+      box.className = 'rp-lightbox';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      const alt = (picture.getAttribute('alt') || '').trim();
+      box.setAttribute('aria-label', alt || 'Picture');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'rp-lightbox-close';
+      button.setAttribute('aria-label', 'Close');
+      button.textContent = '\u00d7';
+      const big = document.createElement('img');
+      big.src = picture.currentSrc || picture.src;
+      big.alt = alt;
+      box.append(button, big);
+      if (alt && alt.toLowerCase() !== 'image') {{
+        const caption = document.createElement('div');
+        caption.className = 'rp-lightbox-caption';
+        caption.textContent = alt;
+        box.append(caption);
+      }}
+      box.addEventListener('click', (event) => {{ event.stopPropagation(); close(); }});
+      const keys = (event) => {{
+        if (event.key === 'Escape') {{ event.preventDefault(); event.stopPropagation(); close(); }}
+        else if (event.key === 'Tab') {{ event.preventDefault(); button.focus(); }}  // (the focus stays in it)
+      }};
+      document.addEventListener('keydown', keys, true);
+      shown = {{ box, keys, from: document.activeElement, overflow: document.body.style.overflow }};
+      document.body.style.overflow = 'hidden';
+      document.body.appendChild(box);
+      button.focus({{ preventScroll: true }});
+    }};
+    const target = (event) => {{
+      const picture = event.target instanceof Element ? event.target.closest(PICTURES) : null;
+      return picture && picture.getAttribute('src') && !picture.closest('a') ? picture : null;
+    }};
+    document.addEventListener('click', (event) => {{
+      const picture = target(event);
+      if (!picture) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open(picture);
+    }}, true);
+    document.addEventListener('keydown', (event) => {{
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const picture = target(event);
+      if (!picture) return;
+      event.preventDefault();
+      open(picture);
+    }});
+    // (reachable by keyboard: each chat picture, as it's added to the page)
+    const reachable = (node) => {{
+      if (node.nodeType !== 1) return;
+      const pictures = node.matches(PICTURES) ? [node] : node.querySelectorAll(PICTURES);
+      pictures.forEach((picture) => {{
+        if (picture.closest('a') || picture.hasAttribute('tabindex')) return;
+        picture.setAttribute('tabindex', '0');
+        picture.setAttribute('role', 'button');
+        const alt = (picture.getAttribute('alt') || '').trim();
+        picture.setAttribute('aria-label', alt && alt.toLowerCase() !== 'image' ? `Open the picture: ${{alt}}`
+                                                                               : 'Open the picture');
+      }});
+    }};
+    new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach(reachable)))
+      .observe(document.documentElement, {{ childList: true, subtree: true }});
+    document.addEventListener('DOMContentLoaded', () => reachable(document.body));
   }})();
 </script>
 '''
