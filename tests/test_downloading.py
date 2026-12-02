@@ -3,6 +3,7 @@ computer (no DHT, no trackers reached), with a relay of the tests' own for the a
 import asyncio
 import hashlib
 import os
+import time
 from dataclasses import replace
 
 import pytest
@@ -23,9 +24,24 @@ from rpapp.publishing.service import Sharing  # noqa: E402
 DRAFT = PublicationDraft(publisher_name='Marie', card_name='Aria the Wanderer', card_tags=('fantasy',))
 
 
+def port_of(s: TorrentSession, seconds: float = 20) -> int:
+    """The port a started session listens on, once libtorrent says it does: on a slow computer (GitHub's Windows
+    machines), a moment after it starts, and until then there's none to give the other session, which then finds
+    nobody. If it can't listen, the test fails saying why, rather than "Nobody sharing it was found"."""
+    deadline = time.monotonic() + seconds
+    while True:
+        status = s.network()
+        if status.port:
+            return status.port
+        if status.listen_error or time.monotonic() > deadline:
+            pytest.fail(f'libtorrent doesn\'t listen on 127.0.0.1: {status.listen_error or "it said nothing"} '
+                        f'(listen_port(): {s.port})')
+        time.sleep(0.05)
+
+
 def session(*peers: Sharing) -> TorrentSession:
     s = TorrentSession(listen='127.0.0.1:0', dht=False, local_discovery=False, port_mapping=False, trackers=(),
-                       peers=tuple(('127.0.0.1', p.session.port) for p in peers))
+                       peers=tuple(('127.0.0.1', port_of(p.session)) for p in peers))
     s.find_timeout = s.stall_timeout = 10
     # (TCP: on one computer, uTP to a session whose peer vanished can wait for libtorrent's 15 s timeout)
     s.settings.update(enable_outgoing_utp=False, enable_incoming_utp=False)
@@ -269,7 +285,7 @@ async def test_who_was_found(tmp_path):
     other = TorrentSession(listen='127.0.0.1:0', dht=False, local_discovery=False, port_mapping=False, trackers=())
     other.start()  # (it shares nothing)
     s = TorrentSession(listen='127.0.0.1:0', dht=False, local_discovery=False, port_mapping=False, trackers=(),
-                       peers=(('127.0.0.1', other.port),))
+                       peers=(('127.0.0.1', port_of(other)),))
     s.settings.update(enable_outgoing_utp=False, enable_incoming_utp=False)
     notes = []
     try:

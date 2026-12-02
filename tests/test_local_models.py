@@ -360,9 +360,9 @@ async def test_unloaded_when_idle(local, monkeypatch):
     server = RUNTIME.running(local.model)
     assert server is not None and server.idle_seconds == 60
     server.idle_seconds = 0.2
-    for _ in range(100):
+    for _ in range(200):  # (unloaded at once; the program takes a moment to end: longer on Windows)
         await asyncio.sleep(0.05)
-        if RUNTIME.running(local.model) is None:
+        if RUNTIME.running(local.model) is None and server.process.poll() is not None:
             break
     assert RUNTIME.running(local.model) is None and server.process.poll() is not None  # (stopped: memory freed)
 
