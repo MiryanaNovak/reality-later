@@ -55,6 +55,7 @@ from pydantic import BaseModel, Field, model_validator
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
 from .compaction import Exchange, Summaries, Summary, StoryItem, exchanges, story, summarize
+from .descriptions import without_pictures
 from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
 from .conversations import ChatMessage, Conversation, ConversationStore
 from .lore import Meaning, activate
@@ -467,7 +468,7 @@ class Replies:
         memories = self.conversations.memories.get(conversation.id)
         last_read = memories.last_read
         working = memories.editable.model_copy(deep=True)
-        groups = batches([(m, f'{names.get(m.role, "System")}: {m.content}') for m in to_read])
+        groups = batches([(m, f'{names.get(m.role, "System")}: {without_pictures(m.content)}') for m in to_read])
         books, _ = lore_books_for(character, persona, self.lore_books)
         for number, group in enumerate(groups, start=1):
             if len(groups) > 1:
@@ -509,14 +510,15 @@ class Replies:
         if not books:
             return []
         char, user = names['assistant'], names['user']
-        chat = [(names.get(m.role, 'System'), m.content) for m in messages]
+        chat = [(names.get(m.role, 'System'), without_pictures(m.content)) for m in messages]
         context = connection.context_window or DEFAULT_CONTEXT
         available = max(0, context - (params.max_tokens or 0) - math.ceil(context * MARGIN))
         closeness = None
         if self.vectors is not None:
             leave_out = {char, user} | {p.name for p in (character, persona) if p} | \
                         {p.title for p in (character, persona) if p}
-            closeness = await self.vectors.lore_closeness(books, [m.content for m in messages], settings=settings,
+            closeness = await self.vectors.lore_closeness(books, [without_pictures(m.content) for m in messages],
+                                                          settings=settings,
                                                           names=leave_out)
         budget = available * settings.lore.budget_percent // 100
         found = activate(books, chat=chat, settings=settings.lore, budget=budget, char=char, user=user,
@@ -619,7 +621,7 @@ class Replies:
             place = found.index(exchange)
             before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
                       if e.fingerprint in summaries.items]
-            lines = [f'{names.get(m.role, "System")}: {m.content}'
+            lines = [f'{names.get(m.role, "System")}: {without_pictures(m.content)}'
                      for m in conversation.messages[exchange.start:exchange.end]]
             return await summarize(lines, before, connection=connection, instructions=settings.compaction.instructions,
                                    char=char, user=user, pronouns=persona.pronoun_forms if persona else None)

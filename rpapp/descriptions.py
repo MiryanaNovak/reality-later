@@ -1,4 +1,4 @@
-"""A character's two texts for people (the AI never gets either):
+"""A character's two texts for people (the AI never gets either), and the pictures of its greetings:
 
     summary       a sentence or two, plain text: on its card in the list of characters, and in the announcement
                   when it's published (the format's description: MAX_SUMMARY_BYTES at most)
@@ -12,6 +12,11 @@ Shown, they're the app's own (/media/characters/...: with_picture_urls); exporte
 (data: URIs: with_inlined_pictures); imported, the card's become files again (with_stored_pictures). Nothing
 comes from anywhere else: pictures from websites are taken out on import (cards.without_outside_pictures) and
 never shown (safe_html.description_html).
+
+A card's greetings (first messages) can have pictures too, written the same way: they're stored as the
+character's, and shown in the chat, in the greeting (ui/chat_page.py). They're for you: an AI model never gets
+them, nor anything of them, their alt text included (without_pictures(), wherever a message goes to one: the
+prompt, memories, summaries, vector search; Reformat reworks the text between them, and puts them back).
 """
 from __future__ import annotations
 
@@ -85,6 +90,52 @@ def with_stored_pictures(text: str, store: Callable[[bytes], str]) -> str:
         except (binascii.Error, ValueError):
             return ''
     return DATA_PICTURE.sub(stored, text or '')
+
+
+# -- pictures are for you: what goes to an AI model has none ---------------------------------------------------
+
+# ![alt](address "title"): the address may hold balanced parentheses, and be written <...>
+_MD_IMAGE = re.compile(r'!\[[^\]\n]*\]\(\s*(?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+(?:"[^"\n]*"|\'[^\'\n]*\'))?\s*\)')
+_HTML_IMAGE = re.compile(r'<(?:img|image|source)\b[^>]*>', re.IGNORECASE)
+_HTML_MEDIA = re.compile(r'<(picture|video|audio)\b[^>]*>.*?</\1\s*>', re.IGNORECASE | re.DOTALL)
+_LINK_LEFT_EMPTY = re.compile(r'\[\s*\]\([^)\n]*\)')
+PICTURE_SPAN = re.compile(f'{_MD_IMAGE.pattern}|{_HTML_MEDIA.pattern}|{_HTML_IMAGE.pattern}',
+                          re.IGNORECASE | re.DOTALL)
+_GONE = re.compile(f'^[ \\t]*(?:{PICTURE_SPAN.pattern})[ \\t]*|[ \\t]*(?:{PICTURE_SPAN.pattern})',
+                   re.IGNORECASE | re.DOTALL | re.MULTILINE)
+
+
+def has_pictures(text: str) -> bool:
+    lowered = (text or '').lower()
+    return '![' in lowered or '<img' in lowered or '<image' in lowered or '<picture' in lowered \
+        or '<source' in lowered or '<video' in lowered or '<audio' in lowered
+
+
+def without_pictures(text: str) -> str:
+    """The text as an AI model gets it: without its pictures (a greeting's, from its card: they're for you), nor
+    anything of them: their address, their file's name, their alt text. A link left empty goes too, and the
+    blank lines a picture leaves. A text without pictures comes back as it is (the same string)."""
+    if not text or not has_pictures(text):
+        return text
+    result = _GONE.sub('', text)  # (with the spaces it leaves: after it at a line's start, else before it)
+    result = _LINK_LEFT_EMPTY.sub('', result)
+    if result == text:
+        return text
+    result = re.sub(r'[ \t]+\n', '\n', result)
+    return re.sub(r'\n{3,}', '\n\n', result).strip()
+
+
+def picture_pieces(text: str) -> list[tuple[str, bool]]:
+    """The text cut at its pictures: (piece, is it a picture), in order; put back together, it's the text."""
+    pieces, at = [], 0
+    for m in PICTURE_SPAN.finditer(text or ''):
+        if m.start() > at:
+            pieces.append((text[at:m.start()], False))
+        pieces.append((m.group(0), True))
+        at = m.end()
+    if at < len(text or ''):
+        pieces.append((text[at:], False))
+    return pieces
 
 
 def utf8_size(text: str) -> int:

@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from .connections import GenerationParams, Message, generate_plainly
+from .descriptions import without_pictures
 from .macros import fill
 from .storage import JsonStore, StoredModel
 
@@ -103,7 +104,8 @@ def exchanges(messages: Sequence[ChatMessage]) -> list[Exchange]:
 
 
 def fingerprint(messages: Sequence[ChatMessage]) -> str:
-    text = '\n\x1e'.join(f'{m.role}\x1f{m.content}' for m in messages)
+    """Of the exchange's text as the AI gets it (without pictures: the same, pictures there or not)."""
+    text = '\n\x1e'.join(f'{m.role}\x1f{without_pictures(m.content)}' for m in messages)
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:32]
 
 

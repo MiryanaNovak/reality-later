@@ -107,6 +107,7 @@ from pydantic import BaseModel, Field, model_validator
 from .compaction import HEADER as SUMMARIES_HEADER
 from .compaction import Exchange, exchanges
 from .connections import Message
+from .descriptions import has_pictures, without_pictures
 from .lore import Activation, LoreResult, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
@@ -302,6 +303,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     `summaries`: the chat's (compaction.py: by their exchange's fingerprint), sent instead of its older messages
     with Settings › Compaction on.
     """
+    conversation = for_model(conversation)  # (a greeting's pictures are for you: descriptions.py)
     char = (character.name or character.title) if character else conversation.character.title
     user = (persona.name or persona.title) if persona else conversation.persona.title
     pronouns = persona.pronoun_forms if persona else None  # (for {{sub}}, {{obj}}...: macros.py)
@@ -444,8 +446,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         history += slots.get(index, [])
         if index == len(kept) - 1:
             history += near_the_end
-        history.append(PromptPart(role=message.role, content=message.content, kind='message',
-                                  source=speaker(message)))
+        if message.content.strip():  # (a greeting that was only pictures: nothing left to send)
+            history.append(PromptPart(role=message.role, content=message.content, kind='message',
+                                      source=speaker(message)))
     if not kept:
         history += near_the_end
     history += slots.get(len(kept), [])
@@ -575,6 +578,16 @@ def _compacted(messages, costs: list[int], room: int, summaries: dict[str, str],
         left_out=found[first].start, full_from=found[to].start if to < len(found) else len(messages), parts=parts,
         summarized=sum(e.size for e in found[first:to]), sent=to - first,
         missing=sum(1 for e in found[wanted:batches] if e.fingerprint not in summaries), wanted_from=wanted_from)
+
+
+def for_model(conversation: Conversation) -> Conversation:
+    """The conversation as an AI model gets it: its messages without pictures (a greeting's, from its card: they're
+    for you, and nothing of them is sent, their alt text included). The same one when it has none."""
+    if not any(has_pictures(m.content) for m in conversation.messages):
+        return conversation
+    messages = [m.model_copy(update={'content': without_pictures(m.content)}) if has_pictures(m.content) else m
+                for m in conversation.messages]
+    return conversation.model_copy(update={'messages': messages})
 
 
 def first_kept(costs: list[int], room: int) -> int:

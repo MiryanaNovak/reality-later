@@ -11,9 +11,11 @@ A lore book is referenced by its id, and its name is remembered too: if the
 book is deleted later, the profile can still say which one is missing.
 
 A picture file goes when no profile uses it any more (pictures(): a
-character's description has some too). Those a description stops showing,
-when its text is edited, go the next time the app starts (sweep_pictures):
-until then, undoing the edit brings them back.
+character's description and greetings have some too), nor anything else
+(`elsewhere`: a conversation started with a greeting that shows it keeps it,
+even once the greeting is edited or the character deleted). Those a
+description stops showing, when its text is edited, go the next time the app
+starts (sweep_pictures): until then, undoing the edit brings them back.
 """
 from __future__ import annotations
 
@@ -104,6 +106,8 @@ class ProfileStore(JsonStore[P]):
     def __init__(self, folder: str | Path, model: type[P]) -> None:
         super().__init__(folder, model.model_validate)
         self.images = ImageStore(self.folder / 'images')
+        # Of these picture files, those something else uses (conversations: ConversationStore.pictures_used)
+        self.elsewhere: Callable[[set[str]], set[str]] | None = None
 
     def added_at(self, item: P) -> datetime:
         """When a profile was added: its created_at, or for files from before that, when its file was last saved."""
@@ -156,9 +160,18 @@ class ProfileStore(JsonStore[P]):
         return path
 
     def release_image(self, name: str) -> None:
-        """Delete a picture file unless a profile of this store still uses it."""
-        if name and not any(name in p.pictures() for p in self.list()):
+        """Delete a picture file unless a profile of this store still uses it, or something else does."""
+        if name and not any(name in p.pictures() for p in self.list()) and not self._used_elsewhere({name}):
             self.images.delete(name)
+
+    def _used_elsewhere(self, names: set[str]) -> set[str]:
+        if not names or self.elsewhere is None:
+            return set()
+        try:
+            return self.elsewhere(names)
+        except Exception:  # (what uses them can't be told: all kept)
+            log.exception('Pictures kept: what uses them can\'t be told')
+            return set(names)
 
     def sweep_pictures(self) -> int:
         """Delete the picture files no profile uses (one a description stopped showing): none if a profile's file
@@ -171,12 +184,12 @@ class ProfileStore(JsonStore[P]):
             except (OSError, ValueError):
                 log.warning('Pictures not swept: %s can\'t be read', path)
                 return 0
-        removed = 0
-        for path in self.images.folder.iterdir():
-            if path.name not in used and self.images.path(path.name) is not None:
-                path.unlink(missing_ok=True)
-                removed += 1
-        return removed
+        unused = {path.name for path in self.images.folder.iterdir()
+                  if path.name not in used and self.images.path(path.name) is not None}
+        unused -= self._used_elsewhere(unused)
+        for name in unused:
+            (self.images.folder / name).unlink(missing_ok=True)
+        return len(unused)
 
     def using_lorebook(self, book_id: str) -> list[P]:
         """The profiles that link to this lore book, sorted by title."""

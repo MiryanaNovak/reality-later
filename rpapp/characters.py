@@ -87,8 +87,9 @@ class Character(Profile):
         return list(normalize_tags(tags))
 
     def pictures(self) -> set[str]:
-        """Its picture's files, and those its description shows."""
-        return super().pictures() | pictures_in(self.description)
+        """Its picture's files, and those its description and its greetings show."""
+        return super().pictures() | pictures_in(self.description) | \
+            {name for g in self.first_messages for name in pictures_in(g)}
 
 
 def new_character(title: str) -> Character:

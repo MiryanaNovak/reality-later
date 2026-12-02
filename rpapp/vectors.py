@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .descriptions import without_pictures
 from .embeddings import Embedder, EmbeddingModel, catalog, is_installed, load, model_folder, runtime_problem
 from .lore import Closeness, Meaning
 from .vector_files import fingerprint, vector_file
@@ -267,7 +268,8 @@ class Vectorizer:
         entries = [e for b in books for e in b.entries.values()] + list(memories.book.entries.values())
         depth = max([settings.lore.scan_depth] + [e.scanDepth for e in entries if e.scanDepth is not None])
         names = list(names)
-        messages = [topic_text(m.content, names) for m in conversation.messages[-depth:]] if depth > 0 else []
+        messages = [topic_text(without_pictures(m.content), names) for m in conversation.messages[-depth:]] \
+            if depth > 0 else []
         if not messages:
             return None
         now, ahead, kept = memory_texts(memories)

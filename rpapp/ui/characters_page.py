@@ -146,7 +146,7 @@ class CharactersSection(ProfileSection[Character]):
 
     def export_card(self, character: Character) -> tuple[bytes, str, str]:
         """The character as a V2 character card in a PNG, with their picture, lore books, and their description's
-        pictures written into it (see cards.py)."""
+        and greetings' pictures written into it (see cards.py)."""
         content = card_png(self._card(character), self._picture(character), initials=initials(character.title))
         return content, f'{safe_file_name(character.title)}.png', 'image/png'
 
@@ -161,7 +161,8 @@ class CharactersSection(ProfileSection[Character]):
                 return None
         return card_png_size(self._card(character, inlined=False), self._picture(character),
                              initials=initials(character.title),
-                             growth=inlining_growth(character.description.strip(), size))
+                             growth=sum(inlining_growth(text.strip(), size)
+                                        for text in (character.description, *character.first_messages)))
 
     def _card(self, character: Character, *, inlined: bool = True) -> dict:
         books = [book for ref in character.lorebooks if (book := self._lore_book(ref.id)) is not None]

@@ -316,6 +316,22 @@ class ConversationStore(JsonStore[Conversation]):
         self.summaries.delete(item_id)
         delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search: vector_files.py)
 
+    def pictures_used(self, names: set[str]) -> set[str]:
+        """Of these picture files (a character's), those a conversation shows: its greeting's, from the
+        character's when it started. They're kept for it, even once the greeting is edited or the character
+        deleted (profiles.py). A conversation's file that can't be read: all of them kept."""
+        self.flush()
+        found: set[str] = set()
+        for path in self.folder.glob('*.json'):
+            try:
+                text = path.read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError):
+                return set(names)
+            found |= {name for name in names - found if f'picture:{name}' in text}
+            if found == names:
+                break
+        return found
+
     def fork(self, conversation_id: str, message_id: str) -> Conversation:
         """Copy the conversation up to and including one of the AI's replies (not the greeting) as a new one, saved
         and returned: with its messages' files, and its memories as they were right after that reply (memory.py).

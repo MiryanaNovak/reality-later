@@ -72,6 +72,7 @@ from nicegui import ui
 from nicegui.events import GenericEventArguments
 
 from .. import APP_NAME
+from ..descriptions import PICTURE_SPAN, with_picture_urls
 from ..conversations import TITLE_MAX, ChatMessage, Conversation, ConversationStore, now
 from ..dialogue import mark_dialogue
 from ..replies import Job, Replies
@@ -449,7 +450,7 @@ class ChatPage:
                     self._replying_text()
                 else:
                     # Cleaned here (message_html), and again in the browser (DOMPurify)
-                    MarkdownView(message.content, extras=MARKDOWN, clean=message_html).classes('chat-text')
+                    MarkdownView(self._shown(message), extras=MARKDOWN, clean=message_html).classes('chat-text')
                     if self.rewriting == message.id:  # extending it
                         self._replying_text('Extending').classes('mt-1').mark('extending')
                 if editing or self.rewriting == message.id:
@@ -1000,6 +1001,18 @@ class ChatPage:
         with self.list:
             show_prompt(self.store.prompts.get(self.conversation.id, message_id),
                         self.conversation.message(message_id), time=short_time, copy_js=copy_js)
+
+    def _shown(self, message: ChatMessage) -> str:
+        """What a message shows: the greeting, its pictures (the character's files, from its card: the AI never
+        gets them, see descriptions.py), those whose file is gone left out. Others, as they are."""
+        if not message.greeting or 'picture:' not in message.content:
+            return message.content
+        images = self.characters.store.images
+        shown = with_picture_urls(message.content, lambda name: self.characters.image_url(name)
+                                  if images.path(name) is not None else None)
+        if 'picture:' in shown:
+            shown = PICTURE_SPAN.sub(lambda m: '' if 'picture:' in m.group(0) else m.group(0), shown)
+        return shown
 
     def _show_summary(self, message_id: str) -> None:
         """The summary of the exchange the message is in (story_page.py)."""

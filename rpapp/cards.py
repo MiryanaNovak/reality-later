@@ -29,7 +29,8 @@ What goes where in this app:
     tags                tags, normalized as shared cards' are (lowercase, 20 at most)
     scenario            description, personality and scenario, as SillyTavern puts them in a prompt:
                         the description, then "{{char}}'s personality: ...", then "Scenario: ..."
-    first_messages      first_mes, then alternate_greetings
+    first_messages      first_mes, then alternate_greetings, with their pictures stored as the character's, as
+                        the description's are (shown in the chat, never sent to the AI: descriptions.py)
     example_dialogues   mes_example, split at each <START>
     picture             the PNG itself; in a CharX or a V3 JSON, the "main" icon
     lore books          character_book, converted to a lore book (see convert_book)
@@ -243,7 +244,7 @@ def save_card(card: Card, characters: CharacterStore, lore_books: JsonStore[Lore
 
 def store_pictures(card: Card, characters: CharacterStore) -> None:
     """Store the card's pictures as files: its own (the character's picture, kept whole and framed from the top:
-    see profiles.py) and its description's. Only files: it can run in a worker thread, before save_card (which
+    see profiles.py), its description's and its greetings'. Only files: it can run in a worker thread, before save_card (which
     does it, when it wasn't done). A picture this app can't read goes: the character comes without it."""
     if card.pictures_stored:
         return
@@ -254,6 +255,7 @@ def store_pictures(card: Card, characters: CharacterStore) -> None:
         except ValueError:  # not a picture this app can read
             pass
     character.description = with_stored_pictures(character.description, characters.images.add)
+    character.first_messages = [with_stored_pictures(g, characters.images.add) for g in character.first_messages]
     card.pictures_stored = True
 
 
@@ -594,9 +596,12 @@ def same_book(a: LoreBook, b: LoreBook) -> bool:
 def card_data(character: Character, books: list[LoreBook] = (), *,
               pictures: Callable[[str], str] | None = None) -> dict:
     """The character as a V2 card (see the module's notes), with its lore books merged into one. `pictures`:
-    writes its description's pictures into it (descriptions.with_inlined_pictures); without, they're left as
-    they are, by their file's name (made from its content: enough to tell whether a card changed)."""
+    writes its description's and greetings' pictures into it (descriptions.with_inlined_pictures); without,
+    they're left as they are, by their file's name (made from its content: enough to tell whether a card
+    changed)."""
     greetings = [g.strip() for g in character.first_messages if g.strip()]
+    if pictures is not None:
+        greetings = [pictures(g) for g in greetings]
     description = character.description.strip()
     if description and pictures is not None:
         description = pictures(description)

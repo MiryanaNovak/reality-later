@@ -19,6 +19,8 @@ How
   Otherwise it isn't used, and the review says what changed: cheap models like to "improve" the prose,
   shorten it, or tone it down.
 - With the default rules, a text that already follows them (follows()) isn't sent: there's nothing to do.
+- A greeting's pictures (from its card: descriptions.py) are never sent: only the text between them, each piece
+  on its own, and they're put back where they were.
 - Nothing changes until you apply it, in the review (ui/reformat_view.py); what the texts were is kept in the
   character, to undo it (Character.reformatted).
 
@@ -33,6 +35,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from .connections import GenerationParams, Message, ModelError, generate_plainly
+from .descriptions import picture_pieces, without_pictures
 from .tokens import estimate
 
 if TYPE_CHECKING:
@@ -129,7 +132,7 @@ def to_reformat(texts: list[str], settings: Settings) -> list[int]:
     """Which of these texts need reformatting (by index): with the default rules, those that don't follow them;
     with yours, all of them (only the model can tell). Empty ones never."""
     check = default_rules(settings)
-    return [i for i, text in enumerate(texts) if text.strip() and not (check and follows(text))]
+    return [i for i, text in enumerate(texts) if text.strip() and not (check and follows(without_pictures(text)))]
 
 
 # --- checking an answer -------------------------------------------------------------------------------------
@@ -199,9 +202,31 @@ def format_connection(settings: Settings, character: Character | None,
 
 async def reformat(text: str, kind: Kind, *, connection: Connection, rules: str) -> Outcome:
     """One text, reformatted by the model and checked: in parts, if it's long (parts()), each checked, all of
-    them needed."""
-    pieces = parts(text)
+    them needed. Its pictures (a greeting's, from its card) aren't sent, nor anything of them: the text between
+    them is reformatted, and they're put back where they were."""
     limit = asyncio.Semaphore(AT_ONCE)
+    pieces = picture_pieces(text)
+    if not any(picture for _, picture in pieces):
+        return await _reformat_text(text, kind, connection=connection, rules=rules, limit=limit)
+    between = [(i, piece) for i, (piece, picture) in enumerate(pieces) if not picture and piece.strip()]
+    outcomes = await asyncio.gather(*(_reformat_text(piece.strip(), kind, connection=connection, rules=rules,
+                                                     limit=limit) for _, piece in between))
+    for outcome in outcomes:
+        if outcome.status in ('failed', 'refused'):
+            return outcome
+    if all(o.status == 'same' for o in outcomes):
+        return Outcome('same', text=text)
+    rebuilt = [piece for piece, _ in pieces]
+    for (i, piece), outcome in zip(between, outcomes):
+        if outcome.status == 'changed':
+            lead, trail = piece[:len(piece) - len(piece.lstrip())], piece[len(piece.rstrip()):]
+            rebuilt[i] = lead + outcome.text + trail
+    return Outcome('changed', text=''.join(rebuilt).strip())
+
+
+async def _reformat_text(text: str, kind: Kind, *, connection: Connection, rules: str,
+                         limit: asyncio.Semaphore) -> Outcome:
+    pieces = parts(text)
 
     async def one(piece: str) -> Outcome:
         async with limit:
