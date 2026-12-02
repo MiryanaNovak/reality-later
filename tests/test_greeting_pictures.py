@@ -6,6 +6,7 @@ import io
 import json
 import re
 
+from nicegui import ui
 from nicegui.testing import user_simulation
 from PIL import Image
 from test_compaction import turn_on, written
@@ -13,7 +14,7 @@ from test_memory import LONG, make_chat, send, settled
 from test_prompts import cast
 
 from rpapp.cards import card_data, read_card, save_card
-from rpapp.characters import CharacterStore
+from rpapp.characters import CharacterStore, new_character
 from rpapp.conversations import ChatMessage, Conversation, ProfileRef
 from rpapp.descriptions import has_pictures, picture_pieces, pictures_in, with_inlined_pictures, without_pictures
 from rpapp.lorebooks import lore_book_store
@@ -195,3 +196,52 @@ async def test_conversations_keep_them(tmp_path, fake_model):
     assert characters.images.path(name) is not None  # (the character gone too: still the chat's)
     conversations.delete(conversation.id)
     assert characters.sweep_pictures() == 1 and characters.images.path(name) is None  # (no chat shows it now)
+
+
+# --- the character's page: Write and Preview ------------------------------------------------------------------
+
+async def test_write_and_preview(tmp_path):
+    characters = CharacterStore(tmp_path)
+    name = characters.images.add(png())
+    character = new_character('Fuyu')
+    character.first_messages = [f'*Fuyu sits in the rain.*\n\n![Fuyu in the rain](picture:{name})',
+                                '*She looks up.* "Hello?"', '']
+    characters.save(character)
+
+    def inside(user, marker, kind):
+        return [e for e in user.client.layout.descendants() if isinstance(e, kind)
+                and any(marker in a._markers for a in [e, *ancestors(e)])]
+
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/characters/{character.id}/edit')
+        await user.should_see('First messages')
+        # With pictures: in Preview, as the chat shows it; without, in Write.
+        [view] = inside(user, 'message-0', MarkdownView)
+        assert view.visible and f'<img src="/media/characters/{name}" alt="Fuyu in the rain"' in view._props['innerHTML']
+        [area] = inside(user, 'message-0', ui.textarea)
+        assert not area.visible
+        [area] = inside(user, 'message-1', ui.textarea)
+        assert area.visible
+
+        [mode] = inside(user, 'message-1', ui.toggle)
+        mode.set_value('preview')
+        [view] = inside(user, 'message-1', MarkdownView)
+        assert view.visible and '<em>She looks up.</em>' in view._props['innerHTML'] and not area.visible
+        assert 'dialogue' in view._props['innerHTML']  # (its dialogue marked, as in the chat)
+
+        [mode] = inside(user, 'message-2', ui.toggle)
+        mode.set_value('preview')
+        with user.scope(marker='message-2'):
+            await user.should_see('Nothing yet: write it in Write.')
+
+        [mode] = inside(user, 'message-0', ui.toggle)
+        mode.set_value('write')
+        [area] = inside(user, 'message-0', ui.textarea)
+        assert area.visible and area.value.endswith(f'(picture:{name})')  # (the text, as it is written)
+
+
+def ancestors(element):
+    found = []
+    while (element := element.parent_slot.parent if element.parent_slot else None) is not None:
+        found.append(element)
+    return found

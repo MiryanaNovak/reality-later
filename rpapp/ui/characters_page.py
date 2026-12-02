@@ -42,8 +42,8 @@ from ..cards import (IMPORT_MAX_BYTES, Card, card_data, card_png, card_png_size,
                      store_pictures)
 from ..characters import Character, CharacterStore, new_character
 from ..conversations import ConversationStore
-from ..descriptions import (MAX_SUMMARY_BYTES, inlining_growth, pictures_in, utf8_size, with_inlined_pictures,
-                            with_picture_urls)
+from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, has_pictures, inlining_growth, pictures_in,
+                            utf8_size, with_inlined_pictures, with_picture_urls)
 from ..folders import FolderStore
 from ..lorebooks import LoreBook
 from ..personas import Persona
@@ -54,6 +54,8 @@ from ..storage import JsonStore
 from .collection_page import safe_file_name
 from .form import Form, keep_typed, merged_values, text_stats
 from .list_view import Link, Row, initials, plural
+from .chat_page import MARKDOWN as CHAT_MARKDOWN
+from .chat_page import message_html
 from .chat_settings import ChatChoices, character_panel, new_chat_settings
 from .folders_page import folder_links
 from .profile_page import ProfileSection
@@ -459,10 +461,11 @@ class CharactersSection(ProfileSection[Character]):
         with self.part('first-messages', 'First messages', short='How {{char}} opens a chat', audience='ai',
                        about='How {{char}} opens a chat: the first message, written as the character. It '
                              'becomes part of the chat, which the AI reads like the rest. With several, '
-                             f'you can switch between them at the start of a chat. {MACROS_HINT}'):
+                             'you can switch between them at the start of a chat. Pictures in them (from a card) '
+                             f'show in the chat, but are only for you: the AI never gets them. {MACROS_HINT}'):
             redraw = self._text_list(character, form, 'first_messages', item='Message', marker='message', minimum=1,
                                      placeholder='*She looks up as you step into the glade.* ...',
-                                     add_label='Add a first message')
+                                     add_label='Add a first message', preview=self._greeting_shown)
             self._reformat_row(character, 'first_messages', redraw)
 
         with self.part('example-dialogues', 'Example dialogues', short='How {{char}} speaks and acts',
@@ -564,6 +567,13 @@ class CharactersSection(ProfileSection[Character]):
     def _picture_url(self, name: str) -> str | None:
         return self.image_url(name) if self.store.images.path(name) is not None else None
 
+    def _greeting_shown(self, text: str) -> str:
+        """A first message as the chat shows it: with its pictures (those whose file is gone left out)."""
+        shown = with_picture_urls(text, self._picture_url)
+        if 'picture:' in shown:
+            shown = PICTURE_SPAN.sub(lambda m: '' if 'picture:' in m.group(0) else m.group(0), shown)
+        return shown
+
     def _description_html(self, html: str) -> str:
         return description_html(html, pictures=self.image_path)
 
@@ -608,13 +618,17 @@ class CharactersSection(ProfileSection[Character]):
         return self.card_size(character), pictures
 
     def _text_list(self, character: Character, form: Form, attr: str, *, item: str, marker: str, minimum: int,
-                   placeholder: str, add_label: str, min_height: str = '7rem') -> Callable[[], None]:
+                   placeholder: str, add_label: str, min_height: str = '7rem',
+                   preview: Callable[[str], str] | None = None) -> Callable[[], None]:
         """An editable list of texts (first messages, example dialogues): add, move up, delete. Returns what to
         call once they changed elsewhere (saves, and redraws them).
 
         `item` names one ('Message'), `marker` marks them ('message' -> message-0, delete-message),
-        `minimum` is how many must stay.
+        `minimum` is how many must stay. `preview`: each with Write and Preview, as the description, shown as the
+        chat shows a message (`preview` gives its Markdown: the first messages', with their pictures); in Preview
+        at first if it has pictures.
         """
+        modes: dict[int, str] = {}  # (Write or Preview, by text: a new one's in Write; the others' as they open)
         def texts() -> list[str]:
             return getattr(character, attr)
 
@@ -633,43 +647,78 @@ class CharactersSection(ProfileSection[Character]):
 
         def add() -> None:
             put([*texts(), ''])
+            modes[len(texts()) - 1] = 'write'
             changed()
 
         def move_up(index: int) -> None:
+            above, this = mode_of(index - 1), mode_of(index)
             values = list(texts())
             values[index - 1], values[index] = values[index], values[index - 1]
             put(values)
+            modes[index - 1], modes[index] = this, above
             changed()
+
+        def mode_of(index: int) -> str:  # (opened in Preview when it has pictures, to see them; else in Write)
+            return modes.get(index) or ('preview' if preview and has_pictures(texts()[index]) else 'write')
 
         async def remove(index: int) -> None:
             if texts()[index].strip() and not await confirm(
                     f'Delete {item.lower()} {index + 1}?', 'Its text will be lost.', 'Delete'):
                 return
             put([t for i, t in enumerate(texts()) if i != index])
+            shifted = {i - (i > index): m for i, m in modes.items() if i != index}
+            modes.clear()
+            modes.update(shifted)
             changed()
+
+        def entry(index: int, count: int) -> None:
+            with ui.column().classes('w-full gap-1').mark(f'{marker}-{index}'):
+                with ui.row().classes('w-full items-center justify-between no-wrap gap-2'):
+                    with ui.row().classes('items-center gap-3 no-wrap'):
+                        ui.label(f'{item} {index + 1}' if count > 1 else item).classes('text-sm font-medium')
+                        if preview:
+                            mode = ui.toggle({'write': 'Write', 'preview': 'Preview'}, value=mode_of(index),
+                                             on_change=lambda: show()) \
+                                .props('dense no-caps unelevated toggle-color=primary').mark(f'{marker}-mode')
+                    with ui.row().classes('gap-0 no-wrap'):
+                        if index > 0:
+                            ui.button(icon='arrow_upward', on_click=lambda: move_up(index)) \
+                                .props('flat round dense aria-label="Move up"').tooltip('Move up') \
+                                .mark('move-up')
+                        if count > minimum:
+                            ui.button(icon='delete_outline', on_click=lambda: remove(index)) \
+                                .props(f'flat round dense aria-label="Delete {item.lower()}"') \
+                                .tooltip(f'Delete {item.lower()}').mark(f'delete-{marker}')
+                text = form.bind(ui.textarea(placeholder=placeholder)
+                                 .props(f'autogrow outlined input-style="min-height: {min_height}"'),
+                                 get=lambda: texts()[index],
+                                 set=lambda value: set_text(index, value))
+                stats = ui.label(text_stats(texts()[index])).classes('muted text-sm')
+                text.on_value_change(lambda e: stats.set_text(text_stats(e.value or '')))
+                if not preview:
+                    return
+                view = MarkdownView('', extras=CHAT_MARKDOWN, clean=message_html) \
+                    .classes('chat-text text-preview').mark(f'{marker}-preview')
+                empty = ui.label('Nothing yet: write it in Write.').classes('muted').mark(f'{marker}-empty')
+
+                def show() -> None:
+                    modes[index] = mode.value
+                    writing = mode.value == 'write'
+                    written = texts()[index].strip()
+                    text.set_visibility(writing)
+                    stats.set_visibility(writing)
+                    view.set_visibility(not writing and bool(written))
+                    empty.set_visibility(not writing and not written)
+                    if not writing:
+                        view.set_content(preview(texts()[index]))
+
+                show()
 
         @ui.refreshable
         def entries() -> None:
             count = len(texts())
             for index in range(count):
-                with ui.column().classes('w-full gap-1').mark(f'{marker}-{index}'):
-                    with ui.row().classes('w-full items-center justify-between no-wrap'):
-                        ui.label(f'{item} {index + 1}' if count > 1 else item).classes('text-sm font-medium')
-                        with ui.row().classes('gap-0 no-wrap'):
-                            if index > 0:
-                                ui.button(icon='arrow_upward', on_click=lambda i=index: move_up(i)) \
-                                    .props('flat round dense aria-label="Move up"').tooltip('Move up') \
-                                    .mark('move-up')
-                            if count > minimum:
-                                ui.button(icon='delete_outline', on_click=lambda i=index: remove(i)) \
-                                    .props(f'flat round dense aria-label="Delete {item.lower()}"') \
-                                    .tooltip(f'Delete {item.lower()}').mark(f'delete-{marker}')
-                    text = form.bind(ui.textarea(placeholder=placeholder)
-                                     .props(f'autogrow outlined input-style="min-height: {min_height}"'),
-                                     get=lambda i=index: texts()[i],
-                                     set=lambda value, i=index: set_text(i, value))
-                    stats = ui.label(text_stats(texts()[index])).classes('muted text-sm')
-                    text.on_value_change(lambda e, s=stats: s.set_text(text_stats(e.value or '')))
+                entry(index, count)
             ui.button(add_label, icon='add', on_click=add).props('outline').mark(f'add-{marker}')
 
         entries()

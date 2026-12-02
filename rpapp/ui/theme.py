@@ -444,6 +444,7 @@ HEAD = f'''
   .description-view ol {{ list-style: decimal; }}
   .description-view img {{ max-width: 100%; height: auto; border-radius: 10px; vertical-align: middle; }}
   .chat-text img {{ max-width: 100%; height: auto; border-radius: 10px; vertical-align: middle; }}
+  .text-preview {{ width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }}
   .description-view blockquote {{ border-left: 3px solid var(--line); padding-left: 12px; color: var(--muted); }}
   .description-view hr {{ border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }}
   .description-view table {{ border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }}
