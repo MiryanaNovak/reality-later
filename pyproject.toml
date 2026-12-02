@@ -53,10 +53,11 @@ version = {attr = "rpapp.__version__"}
 
 # Files the app needs besides its Python code (setuptools only takes .py files unless told):
 # the picture framing tool, the fonts, the icons (the browser's and the tray's), the starter set
-# (see rpapp/starter.py), and the models vector search can download (embedding_models.json). The
-# programs' icons are in packaging/icons, for the builds.
+# (see rpapp/starter.py), the models vector search can download (embedding_models.json), and those a Local
+# model connection can, with llama.cpp (local_models.json). The programs' icons are in packaging/icons, for the
+# builds.
 [tool.setuptools.package-data]
-rpapp = ["ui/*.js", "ui/fonts/*", "icons/**/*", "starter/**/*", "embedding_models.json"]
+rpapp = ["ui/*.js", "ui/fonts/*", "icons/**/*", "starter/**/*", "embedding_models.json", "local_models.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
