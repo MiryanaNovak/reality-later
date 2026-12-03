@@ -6,6 +6,28 @@ from typing import Any
 from nicegui import ui
 
 from ..profiles import Frame
+from .widgets import Dialog
+
+MOVE_HINT = 'Drag to move it; zoom with the slider, the mouse wheel or two fingers.'
+
+
+async def ask_frame(src: str, frame: Frame, *, title: str, hint: str, cancel: str = 'Cancel') -> Frame | None:
+    """Which square of the picture at `src` to show, starting from `frame`, in a dialog: the frame chosen, or None
+    (closed with `cancel`). `hint`: what the square is for, after MOVE_HINT."""
+    with ui.context.client.layout, Dialog() as dialog, \
+            ui.card().classes('dialog-card items-center').mark('frame-dialog'):
+        ui.label(title).classes('panel-title self-start')
+        ui.label(f'{MOVE_HINT} {hint}').classes('text-sm muted self-start')
+        editor = FrameEditor(src, frame).mark('frame-editor')
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button(cancel, on_click=lambda: dialog.submit(None)).props('flat').mark('frame-cancel')
+            ui.button('Save', icon='check', on_click=lambda: dialog.submit(editor.frame)).mark('frame-save')
+    result = await dialog
+    try:
+        dialog.delete()
+    except (ValueError, KeyError):  # the browser tab was closed meanwhile
+        pass
+    return result
 
 
 class FrameEditor(ui.element, component='frame_editor.js'):

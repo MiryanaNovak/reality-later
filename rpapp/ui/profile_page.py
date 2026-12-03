@@ -38,11 +38,11 @@ from ..profiles import Frame, P, ProfileStore, default_frame
 from ..storage import JsonStore
 from .collection_page import Collection, CollectionPage
 from .form import Form
-from .frame_editor import FrameEditor
+from .frame_editor import ask_frame
 from .list_view import Row, initials, plural
 from .media import serve_images
 from .opened import Opened
-from .widgets import Audience, Dialog, MenuItems, file_picker, folding_panel, not_found, panel
+from .widgets import Audience, MenuItems, file_picker, folding_panel, not_found, panel
 
 # ?back= a page accepts (came_from): the Conversations page only, with the group to open, if any
 BACK_TO_CONVERSATIONS = re.compile(r'/conversations(\?(character|persona)=[a-z0-9][a-z0-9-]{0,80})?')
@@ -318,22 +318,10 @@ class ProfileSection(Generic[P]):
         if not full or self.store.images.path(full) is None:
             return None
         frame = item.image_frame or default_frame(*self.store.images.size(full))
-        with ui.context.client.layout, Dialog() as dialog, \
-                ui.card().classes('dialog-card items-center').mark('frame-dialog'):
-            ui.label('Frame the new picture' if new else 'Reframe the picture').classes('panel-title self-start')
-            ui.label('Drag to move it; zoom with the slider, the mouse wheel or two fingers. The square is what '
-                     'shows everywhere; the whole picture is kept.').classes('text-sm muted self-start')
-            editor = FrameEditor(self.image_url(full), frame).mark('frame-editor')
-            with ui.row().classes('w-full justify-end gap-2'):
-                ui.button('Keep as it is' if new else 'Cancel', on_click=lambda: dialog.submit(None)) \
-                    .props('flat').mark('frame-cancel')
-                ui.button('Save', icon='check', on_click=lambda: dialog.submit(editor.frame)).mark('frame-save')
-        result = await dialog
-        try:
-            dialog.delete()
-        except (ValueError, KeyError):  # the browser tab was closed meanwhile
-            pass
-        return result
+        return await ask_frame(self.image_url(full), frame,
+                               title='Frame the new picture' if new else 'Reframe the picture',
+                               hint='The square is what shows everywhere; the whole picture is kept.',
+                               cancel='Keep as it is' if new else 'Cancel')
 
     def _lore_book_editor(self, item: P) -> None:
         def save() -> None:

@@ -226,6 +226,20 @@ HEAD = f'''
   .card-link:focus-visible {{ outline: 2px solid var(--q-primary); outline-offset: 2px; }}
   .tree-group-title {{ font-weight: 600; font-size: 1.05rem; }}
   .picker-folder .q-item__section--avatar .q-icon {{ color: var(--q-primary); }}  /* (personas_page.picker) */
+  /* A folder's icon (folders_page.folder_icon): a folder, an emoji or a picture, in its square */
+  .folder-icon {{ color: var(--q-primary); }}
+  .folder-icon img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+  .folder-emoji, .emoji-grid .q-btn {{
+    font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; font-weight: 400;
+    font-size: 1.45rem; line-height: 1; color: var(--ink);
+  }}
+  .folder-icon.small {{ width: 32px; height: 32px; border-radius: 8px; }}
+  .folder-icon.small .folder-emoji {{ font-size: 1.15rem; }}
+  .folder-icon.big {{ width: 64px; height: 64px; border-radius: 14px; }}
+  .folder-icon.big .folder-emoji {{ font-size: 2.2rem; }}
+  .emoji-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; width: 100%; }}
+  .emoji-grid .q-btn {{ font-size: 1.35rem; min-height: 40px; padding: 0; }}
+  .emoji-grid .q-btn.chosen {{ background: var(--tint); }}
   .tree-items {{ border-left: 2px solid var(--line); margin: 0 0 0 19px; padding-left: 4px; align-self: stretch; }}
   .tree-items .q-item {{ border-radius: 10px; }}
   .panel.tree-focus {{ border-color: var(--q-primary); box-shadow: 0 0 0 1px var(--q-primary); }}

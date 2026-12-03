@@ -25,9 +25,11 @@ _NAME_RE = re.compile(r'[0-9a-f]{16,64}\.(webp|png|jpe?g|gif)')
 
 
 class ImageStore:
-    def __init__(self, folder: str | Path) -> None:
+    def __init__(self, folder: str | Path, *, create: bool = True) -> None:
+        """`create`: the folder made now (False: with its first image)."""
         self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.folder.mkdir(parents=True, exist_ok=True)
 
     def add(self, data: bytes) -> str:
         """Store an uploaded image and return its file name. Raises ValueError if it isn't an image."""
@@ -46,6 +48,7 @@ class ImageStore:
         name = hashlib.sha256(content).hexdigest()[:16] + '.webp'
         path = self.folder / name
         if not path.exists():
+            self.folder.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self.folder, prefix='.upload.', suffix='.tmp')
             with os.fdopen(fd, 'wb') as f:
                 f.write(content)

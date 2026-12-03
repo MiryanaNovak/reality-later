@@ -5,7 +5,8 @@ AI never knows of them.
 
   - the folders, by name, each folding open onto its cards, then the cards in no folder;
   - New folder (beside Import and New) asks for its name; a folder's ⋮ menu renames or deletes it (what it
-    holds stays, in no folder);
+    holds stays, in no folder), or changes its icon: an emoji (one of EMOJI, or any other typed), a picture of
+    yours (framed: the square shown), or the folder again;
   - a card's ⋮ menu puts it in a folder (or one made there), moves it to another, or takes it out; a copy
     goes in the same folder;
   - the search goes through them all, saying which folder each one found is in.
@@ -16,20 +17,58 @@ new chat, and of a chat's ⋮ › Change persona.
 """
 from __future__ import annotations
 
+import asyncio
+import unicodedata
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from nicegui import ui
+from nicegui import events, ui
 
-from ..folders import NAME_MAX, Folder, FolderError
-from ..profiles import P
+from ..folders import EMOJI_MAX, NAME_MAX, Folder, FolderError, FolderStore, folder_emoji
+from ..profiles import P, default_frame
 from .form import error_text
+from .frame_editor import ask_frame
 from .list_view import Action, actions_menu, plural, render_card
+from .media import serve_images
 from .opened import Opened
-from .widgets import Dialog, ask_name, confirm, page_bar
+from .widgets import Dialog, ask_name, confirm, file_picker, page_bar
 
 if TYPE_CHECKING:
     from .profile_page import ProfileSection
+
+# The emoji offered for a folder's icon (any other can be typed): the stories' kinds, more or less
+EMOJI = ('🐉 🧙 🧝 🧛 🧜 🦄 🏰 👑 '
+         '⚔️ 🛡️ 🔮 ✨ 📜 🗺️ ⚓ 🏴‍☠️ '
+         '🚀 🤖 👽 🛸 🌌 🧪 ⚙️ 💻 '
+         '👻 💀 🕯️ 🔪 🕵️ 🎃 🦇 🕸️ '
+         '❤️ 💋 🌹 💍 🥀 🎭 🍷 ☕ '
+         '🐺 🦊 🐱 🐾 🌙 ⭐ 🔥 🌸 '
+         '🌊 🌲 🍄 🏝️ 🏫 🏙️ 🎮 📚').split()
+
+
+def emoji_name(emoji: str) -> str:
+    """What an emoji shows, in words (for screen readers): its first character's Unicode name."""
+    return unicodedata.name(emoji[0], 'emoji').lower()
+
+
+def picture_url(folders: FolderStore) -> Callable[[str], str]:
+    """Where the browser gets the folders' pictures (served from here on)."""
+    return serve_images(folders.media, folders.images)
+
+
+def folder_icon(folder: Folder, folders: FolderStore, url: Callable[[str], str], *,
+                size: Literal['', 'small', 'big'] = '') -> ui.element:
+    """The folder's icon in its square: its picture, its emoji, or a folder (the default; also when its picture's
+    file is gone). Only to look at: the folder's name says which it is."""
+    with ui.element('div').classes(f'profile-thumb folder-icon {size}').props('aria-hidden=true') as square:
+        if folder.picture and folders.images.path(folder.picture) is not None:
+            picture = ui.element('img').mark('folder-picture')
+            picture._props.update(src=url(folder.picture), alt='')
+        elif folder.emoji:
+            ui.label(folder.emoji).classes('folder-emoji').mark('folder-emoji')
+        else:
+            ui.icon('folder', size={'small': '20px', 'big': '36px'}.get(size, 'sm')).mark('folder-default')
+    return square
 
 
 class FolderPage:
@@ -39,6 +78,7 @@ class FolderPage:
         self.folders = section.folders
         self.noun = section.noun
         self.opened = Opened(f'rp_{section.noun}_folders')
+        self.picture_url = picture_url(self.folders)
 
     def build(self) -> None:
         pages, collection = self.section.pages, self.section.collection
@@ -96,13 +136,13 @@ class FolderPage:
             expansion.on_value_change(lambda e, f=folder.id: self._set_open(f, e.value))
             with expansion.add_slot('header'):
                 with ui.row().classes('w-full items-center no-wrap gap-3 min-w-0'):
-                    with ui.element('div').classes('profile-thumb'):
-                        ui.icon('folder', size='sm')
+                    folder_icon(folder, self.folders, self.picture_url)
                     with ui.column().classes('gap-0 min-w-0 grow'):
                         ui.label(folder.name).classes('tree-group-title break-words')
                         ui.label(plural(len(members), self.noun) if members else 'Empty').classes('text-sm muted')
                     actions_menu(folder, [
                         Action('Rename', lambda f: self.rename_folder(f, refresh), marker='rename-folder'),
+                        Action('Change icon', lambda f: self.change_icon(f, refresh), marker='folder-icon'),
                         Action('Delete', lambda f, n=len(members): self.delete_folder(f, n, refresh), danger=True,
                                marker='delete-folder'),
                     ])
@@ -218,7 +258,7 @@ class FolderPage:
                     for folder in others:
                         with ui.item(on_click=lambda f=folder: dialog.submit(f.id)).mark(f'pick-{folder.id}'):
                             with ui.item_section().props('avatar'):
-                                ui.icon('folder', color='primary')
+                                folder_icon(folder, self.folders, self.picture_url, size='small')
                             ui.item_section(folder.name)
             else:
                 ui.label(f'There\'s no {"other " if current else ""}folder yet: make one.').classes('muted')
@@ -244,6 +284,81 @@ class FolderPage:
             ui.notify(f'"{item.label}" is in {folder.name if folder else "the folder"} now')
             refresh()
 
+    async def change_icon(self, folder: Folder, refresh: Callable[[], None]) -> None:
+        """The folder's icon: an emoji (one offered, or typed), a picture of yours (then framed), or the folder
+        again. Each is used as soon as it's chosen."""
+        async def picture_chosen(e: events.UploadEventArguments) -> None:
+            try:
+                name = await asyncio.to_thread(self.folders.add_picture, await e.file.read())
+            except ValueError as err:
+                ui.notify(str(err), type='negative')
+                return
+            dialog.submit(('picture', name))
+
+        def typed_emoji() -> None:
+            try:
+                dialog.submit(('emoji', folder_emoji(typed.value or '')))
+            except FolderError as e:
+                typed.error = str(e)
+
+        with ui.context.client.layout, Dialog() as dialog, \
+                ui.card().classes('dialog-card').mark('folder-icon-dialog'):
+            with ui.row().classes('w-full items-center no-wrap gap-3 min-w-0'):
+                folder_icon(folder, self.folders, self.picture_url, size='big').mark('folder-icon-now')
+                with ui.column().classes('gap-0 min-w-0'):
+                    ui.label('Folder icon').classes('panel-title')
+                    ui.label(folder.name).classes('muted break-words')
+            ui.label('An emoji').classes('text-sm muted -mb-2')
+            with ui.element('div').classes('emoji-grid'):
+                for emoji in EMOJI:
+                    ui.button(emoji, on_click=lambda e=emoji: dialog.submit(('emoji', e))) \
+                        .props(f'flat dense no-caps aria-label="{emoji_name(emoji)}"') \
+                        .classes('chosen' if emoji == folder.emoji else '').mark(f'emoji-{emoji}')
+            with ui.row().classes('w-full items-start no-wrap gap-2'):
+                typed = ui.input('Or another one', placeholder='Type or paste an emoji',
+                                 value=folder.emoji if folder.emoji not in EMOJI else '') \
+                    .props(f'dense outlined maxlength={EMOJI_MAX}').classes('grow').mark('emoji-typed') \
+                    .on('keydown.enter', typed_emoji)
+                ui.button('Use', on_click=typed_emoji).props('outline').classes('mt-1').mark('emoji-use')
+            typed.on_value_change(lambda: setattr(typed, 'error', None))
+            ui.label('Or a picture of yours').classes('text-sm muted -mb-2')
+            picker = file_picker(picture_chosen, accept='image/*').mark('folder-picture-upload')
+            ui.button('Choose a picture', icon='image').props('outline') \
+                .on('click', js_handler=picker.js_open).mark('folder-picture-choose')
+            with ui.row().classes('w-full items-center justify-between gap-2'):
+                if folder.emoji or folder.picture:
+                    ui.button('Use the folder icon', icon='folder', on_click=lambda: dialog.submit(('default', ''))) \
+                        .props('flat').mark('folder-icon-default')
+                else:
+                    ui.element('div')
+                ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat').mark('folder-icon-cancel')
+        chosen = await dialog
+        _delete(dialog)
+        if not isinstance(chosen, tuple):
+            return
+        kind, value = chosen
+        try:
+            if kind == 'emoji':
+                self.folders.set_emoji(folder.id, value)
+            elif kind == 'default':
+                self.folders.reset_icon(folder.id)
+            elif not await self._frame_picture(folder, value):
+                return
+        except (FolderError, ValueError) as e:
+            ui.notify(str(e), type='warning')
+            return
+        refresh()
+
+    async def _frame_picture(self, folder: Folder, name: str) -> bool:
+        """Which square of a picture just chosen is the folder's icon; then it is. False: none (Cancel)."""
+        frame = await ask_frame(self.picture_url(name), default_frame(*self.folders.images.size(name)),
+                                title='Frame the picture', hint='The square is the folder\'s icon.')
+        if frame is None:
+            self.folders.discard(name)
+            return False
+        self.folders.set_picture(folder.id, name, frame)
+        return True
+
     # -- which folders are open ---------------------------------------------------------------------------
 
     def _open(self) -> set[str]:
@@ -259,6 +374,7 @@ def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any], *, cu
     chosen now: marked so) with its own, then those in none."""
     items = section.store.list()
     folders = section.folders.list() if section.folders is not None else []
+    url = picture_url(section.folders) if section.folders is not None else str
     known = {item.id for item in items}
     filed: set[str] = set()
     with ui.column().classes('w-full gap-2'):
@@ -267,9 +383,14 @@ def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any], *, cu
             filed |= {item.id for item in members}
             if not members:
                 continue
-            with ui.expansion(folder.name, icon='folder', caption=plural(len(members), section.noun),
-                              value=current in {item.id for item in members}) \
-                    .classes('w-full picker-folder').mark(f'picker-folder-{folder.id}'):
+            with ui.expansion(value=current in {item.id for item in members}) \
+                    .classes('w-full picker-folder').mark(f'picker-folder-{folder.id}') as expansion:
+                with expansion.add_slot('header'):
+                    with ui.item_section().props('avatar'):
+                        folder_icon(folder, section.folders, url, size='small')
+                    with ui.item_section():
+                        ui.item_label(folder.name)
+                        ui.item_label(plural(len(members), section.noun)).props('caption')
                 section.links(members, on_click=on_click, current=current)
         unfiled = [item for item in items if item.id not in filed]
         if unfiled:
