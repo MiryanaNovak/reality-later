@@ -57,10 +57,10 @@ from .list_view import Link, Row, initials, plural
 from .chat_page import MARKDOWN as CHAT_MARKDOWN
 from .chat_page import message_html
 from .chat_settings import ChatChoices, character_panel, new_chat_settings
-from .folders_page import folder_links
+from .folders_page import choose_persona
 from .profile_page import ProfileSection
 from .reformat_view import review, undo
-from .widgets import (Dialog, MarkdownView, MenuItems, audience_legend, browser_languages, confirm, file_picker,
+from .widgets import (MarkdownView, MenuItems, audience_legend, browser_languages, confirm, file_picker,
                       not_found, page_bar, panel)
 
 if TYPE_CHECKING:
@@ -241,24 +241,7 @@ class CharactersSection(ProfileSection[Character]):
     async def new_chat(self, character: Character) -> None:
         """Ask which persona to play, then what the chat uses (connection, prompt, modules: chat_settings.py), then
         start the conversation and open it."""
-        personas = self.personas.store.list()
-        with ui.context.client.layout, Dialog() as dialog, \
-                ui.card().classes('dialog-card').mark('persona-picker'):
-            ui.label(f'New chat with {character.title}').classes('panel-title')
-            if personas:
-                ui.label('Who will you be? Choose a persona.').classes('muted')
-                with ui.column().classes('w-full browse-list'):
-                    folder_links(self.personas, on_click=dialog.submit)  # (in their folders, if they have any)
-            else:
-                ui.label('You need a persona first: who you are in the chat.').classes('muted')
-                ui.button('Create a persona', icon='face', on_click=lambda: dialog.submit('create'))
-            with ui.row().classes('w-full justify-end'):
-                ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
-        choice = await dialog
-        try:
-            dialog.delete()
-        except (ValueError, KeyError):  # the browser tab was closed meanwhile
-            return
+        choice = await choose_persona(self.personas, title=f'New chat with {character.title}')
         if choice == 'create':
             ui.navigate.to('/personas')
         elif isinstance(choice, Persona):

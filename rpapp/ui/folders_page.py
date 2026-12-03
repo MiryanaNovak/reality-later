@@ -11,7 +11,8 @@ AI never knows of them.
   - the search goes through them all, saying which folder each one found is in.
 
 The folders open are kept while you go to an item and back (for the browser tab), and in a cookie (for the
-device: opened.py). folder_links() is the same, folded, for choosing one (the new chat's persona picker).
+device: opened.py). folder_links() is the same, folded, for choosing one: choose_persona(), the persona picker of a
+new chat, and of a chat's ⋮ › Change persona.
 """
 from __future__ import annotations
 
@@ -253,8 +254,9 @@ class FolderPage:
         self.opened.set(folder_id, is_open)
 
 
-def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any]) -> None:
-    """The section's items to choose from: each folder (folded) with its own, then those in none."""
+def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any], *, current: str | None = None) -> None:
+    """The section's items to choose from: each folder (folded, but for the one holding `current`, the id of the one
+    chosen now: marked so) with its own, then those in none."""
     items = section.store.list()
     folders = section.folders.list() if section.folders is not None else []
     known = {item.id for item in items}
@@ -265,12 +267,39 @@ def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any]) -> No
             filed |= {item.id for item in members}
             if not members:
                 continue
-            with ui.expansion(folder.name, icon='folder', caption=plural(len(members), section.noun)) \
+            with ui.expansion(folder.name, icon='folder', caption=plural(len(members), section.noun),
+                              value=current in {item.id for item in members}) \
                     .classes('w-full picker-folder').mark(f'picker-folder-{folder.id}'):
-                section.links(members, on_click=on_click)
+                section.links(members, on_click=on_click, current=current)
         unfiled = [item for item in items if item.id not in filed]
         if unfiled:
-            section.links(unfiled, on_click=on_click)
+            section.links(unfiled, on_click=on_click, current=current)
+
+
+async def choose_persona(personas: ProfileSection[P], *, title: str, current: str | None = None,
+                         note: str = '') -> P | str | None:
+    """Which persona to be (a new chat's, or another for a chat: `current`, the one it has), in a dialog: the persona
+    chosen, 'create' (there's none yet: Create a persona), or None (Cancel). `note`: a line under the question."""
+    with ui.context.client.layout, Dialog() as dialog, \
+            ui.card().classes('dialog-card').mark('persona-picker'):
+        ui.label(title).classes('panel-title')
+        if personas.store.list():
+            ui.label('Who will you be? Choose a persona.').classes('muted')
+            if note:
+                ui.label(note).classes('muted text-sm').mark('persona-picker-note')
+            with ui.column().classes('w-full browse-list'):
+                folder_links(personas, on_click=dialog.submit, current=current)  # (in their folders, if any)
+        else:
+            ui.label('You need a persona first: who you are in the chat.').classes('muted')
+            ui.button('Create a persona', icon='face', on_click=lambda: dialog.submit('create'))
+        with ui.row().classes('w-full justify-end'):
+            ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
+    choice = await dialog
+    try:
+        dialog.delete()
+    except (ValueError, KeyError):  # the browser tab was closed meanwhile
+        return None
+    return choice
 
 
 def _delete(dialog: ui.dialog) -> None:

@@ -40,7 +40,9 @@ menu at the top can generate memories now, and open the Memories page.
 The ⋮ menu in the top bar can also rename the conversation, or delete it, and open the character's page
 (Character description: their picture, summary and description, nothing to edit) or your persona's (Your
 persona: its editor). Their back arrow comes back to the chat. So does a tap on the character's picture, beside
-their messages, or on yours, beside your messages.
+their messages, or on yours, beside your messages. Change persona makes you another of your personas in the chat
+from now on, chosen as a new chat's is (the one it has is marked Current). What's written stays as it is, but a
+greeting that's still the only message is written again for the new persona (conversations.py).
 
 A dashed line among the messages shows how far the memories have read:
 everything above it, nothing below. While the bubble is there, a line on the
@@ -82,6 +84,7 @@ from .prompt_view import show_prompt
 from .story_page import show_summary
 from .reply_view import show_reply_details
 from .chat_settings import ChatChoices, chat_settings_dialog
+from .folders_page import choose_persona
 from .widgets import MarkdownView, ask_name, confirm, copy_js, page_header
 
 MEMORY_ICON = 'psychology'
@@ -240,14 +243,14 @@ class ChatPage:
                 ui.navigate.to(self.back)
 
         menu = [('Character description', self._view_character, False), ('Your persona', self._view_persona, False),
-                ('Rename', self._rename, False), ('Settings', self._settings, False),
-                ('Delete conversation', delete_conversation, True)]
+                ('Change persona', self._change_persona, False), ('Rename', self._rename, False),
+                ('Settings', self._settings, False), ('Delete conversation', delete_conversation, True)]
         settings = self.replies.current_settings()
         self.memory_on = settings.memory.enabled
         self.return_sends = settings.chat.return_key_desktop == 'send'  # on computers: for the tooltip
         if self.memory_on:
-            menu = [*menu[:4], ('Generate memories now', self._remember_now, False),
-                    ('Memories', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[4:]]
+            menu = [*menu[:5], ('Generate memories now', self._remember_now, False),
+                    ('Memories', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[5:]]
         # Its summaries (compaction.py): with compaction on, or when it has some
         self.summaries_on = settings.compaction.enabled or bool(self.store.summaries.get(c.id).items)
         if self.summaries_on:
@@ -331,6 +334,34 @@ class ChatPage:
             return
         ui.navigate.to(f'/personas/{self.conversation.persona.id}?chat={self.conversation.id}')
 
+    async def _change_persona(self) -> None:
+        """⋮ › Change persona: you, as another persona in this chat from now on, chosen as a new chat's is. What's
+        written stays as it is; while the greeting is the only message, it's written again for the new persona
+        (ConversationStore.change_persona). The page is then opened again, all of it as the new persona's."""
+        c = self.conversation
+        if self.busy or self.replies.running(c.id):  # (its reply, or memories, are written with the persona)
+            ui.notify(BUSY_TEXT)
+            return
+        going = len(c.messages) > 1 or (bool(c.messages) and not c.messages[0].greeting)
+        note = f'What\'s already written stays as it is, with {self.user_name} in it.' if going else ''
+        choice = await choose_persona(self.personas, title='Change persona', current=c.persona.id, note=note)
+        if choice == 'create':
+            ui.navigate.to('/personas')
+            return
+        if choice is None or isinstance(choice, str) or choice.id == c.persona.id:
+            return
+        if self.busy or self.replies.running(c.id):  # one started while the dialog was open (from another tab)
+            ui.notify(BUSY_TEXT)
+            return
+        try:
+            self.store.change_persona(c.id, choice, character=self.characters.store.get(c.character.id),
+                                      was=self.personas.store.get(c.persona.id))
+        except KeyError:
+            ui.notify('This conversation was deleted.', type='warning')
+            return
+        ui.notify(f'You\'re {choice.title} in this chat now')
+        ui.navigate.reload()
+
     async def _rename(self) -> None:
         name = await ask_name('Rename the conversation', self.conversation.title, max_length=TITLE_MAX)
         if not name:
@@ -344,14 +375,14 @@ class ChatPage:
         ui.page_title(f'{name} · {APP_NAME}')
 
     def _save(self) -> None:
-        """Save the chat as this page has it, but with the title, connection and prompt in the file: they may
+        """Save the chat as this page has it, but with the title, persona, connection and prompt in the file: they may
         have been changed elsewhere (the list, another device) since this page was opened."""
         try:
             stored = self.store.get(self.conversation.id)
         except ValueError:
             stored = None
         if stored is not None:
-            self.conversation.title = stored.title
+            self.conversation.title, self.conversation.persona = stored.title, stored.persona
             self.conversation.connection, self.conversation.prompt = stored.connection, stored.prompt
         self.store.save(self.conversation)
 

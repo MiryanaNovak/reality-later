@@ -237,14 +237,15 @@ class ProfileSection(Generic[P]):
 
     # -- for other pages ---------------------------------------------------------------
 
-    def links(self, items: list[P], on_click: Callable[[P], Any] | None = None) -> None:
-        """A compact list of items with their picture. Clicking one opens its editor, or calls `on_click`."""
+    def links(self, items: list[P], on_click: Callable[[P], Any] | None = None, *, current: str | None = None) -> None:
+        """A compact list of items with their picture. Clicking one opens its editor, or calls `on_click`.
+        `current`: the id of the one chosen now (a chat's persona), marked so."""
         def clicked(item: P) -> Any:
             return on_click(item) if on_click else ui.navigate.to(self.collection.edit_path(item))
 
         with ui.list().props('separator bordered').classes('w-full rounded-borders'):
             for item in items:
-                with ui.item(on_click=lambda i=item: clicked(i)).mark(f'link-{item.id}'):
+                with ui.item(on_click=lambda i=item: clicked(i)).mark(f'link-{item.id}') as row:
                     with ui.item_section().props('avatar'):
                         with ui.element('div').classes('profile-thumb'):
                             if item.image:
@@ -256,6 +257,10 @@ class ProfileSection(Generic[P]):
                         ui.item_label(item.title)
                         if item.name and item.name != item.title:
                             ui.item_label(item.name).props('caption')
+                    if item.id == current:
+                        row.props('active aria-current=true')
+                        with ui.item_section().props('side'):
+                            ui.label('Current').classes('text-sm').mark('current')
 
     # -- shared parts of the editor ----------------------------------------------------
 

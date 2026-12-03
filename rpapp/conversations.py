@@ -24,6 +24,9 @@ The title is the date and time the chat started, until you rename it (Conversati
 The character and persona are referenced by id, with their title remembered,
 like lore books: if one is deleted, the conversation can still say which.
 
+The persona can be changed while the chat goes on (the chat's ⋮ › Change persona: change_persona): what's
+written stays as it is. While the greeting is the only message, it's written again for the new persona.
+
 The first message is the character's greeting. While it's the only message,
 you can switch between the character's first messages (its "alternatives");
 after that it's fixed. It can't be deleted.
@@ -264,6 +267,30 @@ class MessageFiles(Generic[S]):
             shutil.rmtree(folder)
 
 
+def _names(character: Character, persona: Profile | None, title: str = '') -> dict:
+    """What a greeting's placeholders stand for (macros.fill): the character's name, and the persona's (`title`
+    when there's no persona: deleted), with its pronouns."""
+    user = (persona.name or persona.title) if persona is not None else title
+    return {'char': character.name or character.title, 'user': user,
+            'pronouns': getattr(persona, 'pronoun_forms', None)}  # (a persona's: macros.py)
+
+
+def _greetings(character: Character, names: dict) -> list[str]:
+    """The character's first messages, as a chat with these names starts with them."""
+    return [fill(text, **names) for text in getattr(character, 'first_messages', []) if text.strip()]
+
+
+def _greet_again(greeting: ChatMessage, again: dict[str, str]) -> None:
+    """The greeting's versions written again: each one that's in `again` (as it was written: {old: new})."""
+    if greeting.alternatives:
+        shown = greeting.content == greeting.alternatives[greeting.alternative]
+        greeting.alternatives = [again.get(text, text) for text in greeting.alternatives]
+        greeting.content = greeting.alternatives[greeting.alternative] if shown else \
+            again.get(greeting.content, greeting.content)
+    else:
+        greeting.content = again.get(greeting.content, greeting.content)
+
+
 class ConversationStore(JsonStore[Conversation]):
     """Conversations in <data_dir>/conversations/."""
 
@@ -299,9 +326,7 @@ class ConversationStore(JsonStore[Conversation]):
             character=ProfileRef.to(character),
             persona=ProfileRef.to(persona),
         )
-        names = {'char': character.name or character.title, 'user': persona.name or persona.title,
-                 'pronouns': getattr(persona, 'pronoun_forms', None)}  # (a persona's: macros.py)
-        greetings = [fill(text, **names) for text in getattr(character, 'first_messages', []) if text.strip()]
+        greetings = _greetings(character, _names(character, persona))
         if greetings:
             conversation.messages = [ChatMessage(role='assistant', content=greetings[0], greeting=True,
                                                  alternatives=greetings if len(greetings) > 1 else [])]
@@ -374,6 +399,24 @@ class ConversationStore(JsonStore[Conversation]):
             if fork not in taken:
                 return fork
             number += 1
+
+    def change_persona(self, conversation_id: str, persona: Profile, *, character: Character | None,
+                       was: Profile | None) -> Conversation:
+        """You, as another persona in this chat from now on: saved right away. While the chat is only its greeting,
+        the greeting is written again for the new persona (its {{user}} and pronouns), each version that's still as
+        the character's first message made it for the one it `was` (None: deleted, its title stands for its name);
+        not one you edited. Messages after it stay as they're written. KeyError if the chat is gone."""
+        conversation = self.get(conversation_id)
+        if conversation is None:
+            raise KeyError(f'No conversation {conversation_id!r}')
+        messages = conversation.messages
+        if character is not None and len(messages) == 1 and messages[0].greeting:
+            old = _greetings(character, _names(character, was, conversation.persona.title))
+            new = _greetings(character, _names(character, persona))
+            _greet_again(messages[0], dict(zip(old, new)))
+        conversation.persona = ProfileRef.to(persona)
+        self.save(conversation)
+        return conversation
 
     def rename(self, conversation_id: str, title: str) -> Conversation:
         """Give the conversation another title, saved right away. It doesn't count as an update: the chat
