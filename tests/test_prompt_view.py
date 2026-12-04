@@ -14,12 +14,12 @@ from rpapp.ui.prompt_view import SHARES, pie_svg, shares_of, show_prompt
 from rpapp.ui.theme import SHARE_COLORS
 
 ALL = ['instructions', 'modules', 'character', 'persona', 'examples', 'lore', 'memories', 'messages', 'lore-chat',
-       'final', 'final-modules', 'hidden']
+       'final', 'final-modules', 'hidden', 'prefill']
 
 
 def everything() -> Prompt:
-    """A prompt with a part of every kind: a prompt with modules, the character's scenario and examples, a
-    persona, lore (with the background, and among the messages), a memory, and a hidden instruction."""
+    """A prompt with a part of every kind: a prompt with modules (and a prefill), the character's scenario and
+    examples, a persona, lore (with the background, and among the messages), a memory, and a hidden instruction."""
     character, persona = cast()
     character.example_dialogues = ['{{char}}: Rest now.']
     persona.description = 'A wandering healer.'
@@ -28,8 +28,10 @@ def everything() -> Prompt:
     book.add_entry(comment='Mood', key=['forest'], content='[It is getting dark.]', position=4, depth=1)
     memories = new_lore_book('Memories')
     memories.add_entry(comment='The fox', key=['forest'], content='Mira followed a silver fox.')
+    preset = noir()
+    preset.prefill = '*Seraphina'
     return build_prompt(chat('Welcome.', 'Is this forest old?'), character=character, persona=persona,
-                        settings=Settings(), preset=noir(), books=[book], memories=memories, continue_scene=True)
+                        settings=Settings(), preset=preset, books=[book], memories=memories, continue_scene=True)
 
 
 def test_the_kinds_of_parts_in_the_order_sent():

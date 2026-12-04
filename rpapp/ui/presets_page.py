@@ -5,7 +5,8 @@
 
 The editor: Identity (its name and description, only for you), always open; then, folding away (open or not as
 last left on this device, Instructions open until then): Instructions (and final instructions), Hidden
-instructions, and Modules, added and deleted there: each with a name, whether it's on by default, instructions,
+instructions, Prefill (empty: none; and whether it stays in the reply), and Modules, added and deleted there:
+each with a name, whether it's on by default, instructions,
 final instructions and memory instructions, added to the prompt's in the chats where it's on (presets.py). Each
 chat turns them on or off in its settings (chat_settings.py).
 
@@ -40,7 +41,7 @@ class PresetsSection:
         self.collection = Collection(
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
-            search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions,
+            search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions, p.prefill,
                                        p.extend_instruction, p.continue_instruction,
                                        *(f'{m.name} {m.instructions} {m.final_instructions}' for m in p.modules)]),
             delete_warning=self._delete_warning,
@@ -116,7 +117,7 @@ class PresetsSection:
             status.refresh()
 
         status()
-        audience_legend('Instructions, final instructions, hidden instructions, modules', 'Name, description')
+        audience_legend('Instructions, final instructions, hidden instructions, prefill, modules', 'Name, description')
         form = Form(on_change=changed)
         with panel('Identity', audience='you'):
             form.text(preset, 'name', 'Name', hint='How it\'s listed').mark('preset-name')
@@ -147,6 +148,18 @@ class PresetsSection:
                            placeholder=CONTINUE_INSTRUCTION).props('stack-label').mark('continue-instruction')
             ui.label('When you ask the AI to continue the scene: it stands in for your message, so the AI writes '
                      'its next one. Leave it empty for the one shown greyed.').classes('text-sm muted -mt-2')
+
+        with self._part('prefill', 'Prefill', 'The start of every reply, written for the AI', audience='ai',
+                        about='The AI goes on from it: at the very end of the prompt, as the start of its own '
+                              'message. Not every model or server allows it: if replies fail, or ignore it, empty it. '
+                              f'{MACROS_HINT}'):
+            form.long_text(preset, 'prefill', 'Prefill', min_height='3rem').props('stack-label').mark('prefill')
+            ui.label('Sent with every reply, continued scene, and extension by hidden instruction; not to extend a '
+                     'reply by prefill (the reply is the start of the AI\'s message then), nor for memories, '
+                     'summaries and reformatting. Empty, or only spaces: no prefill.').classes('text-sm muted -mt-2')
+            form.switch(preset, 'keep_prefill', 'Keep it in the reply').mark('keep-prefill')
+            ui.label('On, the reply in the chat starts with it. Off, it\'s only what the AI wrote after it.') \
+                .classes('text-sm muted -mt-3')
 
         with self._part('modules', 'Modules', 'Instructions to add, that each chat turns on or off', audience='ai',
                         about='In the chats where a module is on, its instructions come after the prompt\'s '

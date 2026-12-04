@@ -80,6 +80,10 @@ Extending the AI's last reply (the chat ends with it), one of two ways, the conn
 - 'prefill': the reply moves to the very end, after the final instructions, as the unfinished start of
   the model's message (trailing spaces trimmed: some providers refuse them). The model writes the rest.
 
+The prompt's prefill (presets.py), when it has one: the start of the model's message, at the very end, after the
+final instructions and any hidden instruction (trailing spaces trimmed). The model writes the rest. Not when
+extending a reply by prefill: the reply is the start of the model's message then.
+
 Continuing the scene (the AI writes its next message, without one from you): the hidden instruction
 goes last, in your place. Afterwards, the chat has two messages of the AI in a row: they're sent as one
 (see below), since some models refuse two in a row.
@@ -125,7 +129,7 @@ if TYPE_CHECKING:
     from .presets import PromptPreset
 
 LAYOUT = ('instructions', 'scenario', 'persona', 'examples', 'lore', 'memory', 'summaries', 'history', 'final',
-          'hidden')
+          'hidden', 'prefill')
 ExtendMethod = Literal['', 'instruction', 'prefill']  # '' = a reply, not an extension
 
 DEFAULT_CONTEXT = 16_384  # tokens, when the connection doesn't say
@@ -230,6 +234,8 @@ class PromptReport(BaseModel):
     examples_tokens: int = 0
     extend: ExtendMethod = ''    # to extend the last reply: how (see the notes at the top)
     continue_scene: bool = False  # to continue the scene, with a hidden instruction in your place
+    prefill: str = ''            # the prompt's prefill, as sent last: the start of the model's message ('' = none)
+    keep_prefill: bool = False   # it stays in the reply (presets.py)
 
     @property
     def over_limit(self) -> bool:
@@ -351,6 +357,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         text = preset.continue_text if preset else CONTINUE_INSTRUCTION
         blocks['hidden'] = [PromptPart(role='user', content=filled(text), kind='continue',
                                        source=f'Hidden instruction: continue the scene{label}')]
+    prefill = filled(preset.prefill) if preset is not None and extend != 'prefill' else ''
+    if prefill:  # (the start of the model's message: it writes the rest. Spaces trimmed: some providers refuse them)
+        blocks['prefill'] = [PromptPart(role='assistant', content=prefill, kind='prefill', source=f'Prefill{label}')]
 
     # -- the space there is
     context_known = bool(connection and connection.context_window)
@@ -483,6 +492,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         preset=preset.name if preset else '', modules=[m.name for m in modules],
         missing_preset=chosen.name if chosen is not None and preset is None else '',
         extend=extend, continue_scene=continue_scene and not extend,
+        prefill=prefill, keep_prefill=bool(prefill) and preset.keep_prefill,
     )
     return Prompt(
         connection=f'{connection.name} ({connection.model or "no model chosen"})' if connection else '',

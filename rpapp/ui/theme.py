@@ -53,6 +53,7 @@ SHARE_COLORS = {
     'final': ('#EC4647', '#EB6263'),
     'final-modules': ('#F6A3A3', '#834146'),
     'hidden': ('#8A90A0', '#969CAB'),
+    'prefill': ('#9C087D', '#A632BF'),  # (last: next to the final and hidden instructions, and the instructions' blue)
     'other': ('#8A90A0', '#969CAB'),
 }
 SHARES_LIGHT = ' '.join(f'--share-{key}: {light};' for key, (light, _) in SHARE_COLORS.items())

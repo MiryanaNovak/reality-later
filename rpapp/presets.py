@@ -9,6 +9,8 @@
       "final_instructions": "Write {{char}}'s next reply ...", <- at the very end, after the chat
       "extend_instruction": "",                        <- hidden, to extend the last reply ('' = the default)
       "continue_instruction": "",                      <- hidden, to continue the scene ('' = the default)
+      "prefill": "",                                   <- the start of every reply, written for the AI ('' = none)
+      "keep_prefill": false,                           <- whether it stays in the reply, in the chat
       "modules": [                                     <- instructions to add, that each chat turns on or off
         {"id": "a1b2c3d4", "name": "Combat", "on_by_default": true,
          "instructions": "...", "final_instructions": "...", "memory_instructions": "..."}
@@ -19,6 +21,11 @@ Modules: a module that's on for a chat (Conversation.modules says, for those the
 are as `on_by_default` says) adds its instructions after the prompt's instructions, its final instructions after
 the final ones (prompts.py), and its memory instructions after the memory instructions, when memories are written
 (memory.py). Those empty, or only spaces, are left out.
+
+Prefill: the start of the AI's message, already written, at the very end of the prompt (the AI writes the rest).
+Sent for every reply, continued scene and extension by hidden instruction; not for an extension by prefill (the
+reply is its prefill then), nor for memories, summaries and reformatting, which have their own requests. The AI's
+answer is only what it adds: the prefill stays in the reply only with `keep_prefill` (prompts.py, replies.py).
 
 Settings › Chat says which one chats use (settings.chat.preset). In the code they're
 "presets": "Prompt" is already the prompt as built for one reply (see prompts.py), from
@@ -85,6 +92,8 @@ class PromptPreset(StoredModel):
     final_instructions: str = ''  # at the very end, right after the chat: what to write now
     extend_instruction: str = ''  # hidden, to extend the last reply ('' = EXTEND_INSTRUCTION)
     continue_instruction: str = ''  # hidden, to continue the scene ('' = CONTINUE_INSTRUCTION)
+    prefill: str = ''             # the start of every reply, for the AI to go on with ('' or spaces: none)
+    keep_prefill: bool = False    # the prefill stays in the reply, in the chat (else, only what the AI added)
     modules: list[PromptModule] = Field(default_factory=list)
 
     def add_module(self, name: str = 'New module') -> PromptModule:

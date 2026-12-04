@@ -47,11 +47,12 @@ SHARES: dict[str, str] = {
     'final': 'Final instructions',
     'final-modules': 'Final instructions of modules',
     'hidden': 'Hidden instruction',
+    'prefill': 'Prefill',  # (the start of the AI's message: presets.py)
     'other': 'Other parts',  # (the first saved prompts didn't say what their parts were)
 }
 BY_KIND = {'instructions': 'instructions', 'scenario': 'character', 'persona': 'persona', 'examples': 'examples',
            'lore': 'lore', 'memory': 'memories', 'summary': 'summaries', 'message': 'messages', 'start': 'messages',
-           'final': 'final', 'extend': 'hidden', 'continue': 'hidden'}
+           'final': 'final', 'extend': 'hidden', 'continue': 'hidden', 'prefill': 'prefill'}
 OF_MODULES = {'instructions': 'modules', 'final': 'final-modules'}
 
 
@@ -152,6 +153,10 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
         if r.continue_scene:
             ui.label('Sent to continue the scene: with a hidden instruction at the end, in your place, which the '
                      'chat doesn\'t show.').classes('text-sm').mark('prompt-continue')
+        if r.prefill:
+            kept = 'it starts the reply in the chat too' if r.keep_prefill else 'the reply is only what the model wrote'
+            ui.label(f'With the prompt\'s prefill at the end, as the start of the model\'s own message: {kept}.') \
+                .classes('text-sm').mark('prompt-prefill')
         if not r.context_known:
             ui.label(f'The connection doesn\'t give its context size, so {r.context_size:,} tokens were assumed. '
                      'Set it in the connection\'s Model section.').classes('text-sm')

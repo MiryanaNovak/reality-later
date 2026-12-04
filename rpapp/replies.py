@@ -19,6 +19,11 @@ model adds to it (see extended()). The connection says how it's asked for: a
 hidden instruction, or prefill (see prompts.py). Its prompt is saved with its
 details, since it isn't the one sent after your message.
 
+The prompt's prefill (presets.py), when it has one, is the start of the model's
+message, sent last: the model's answer is only what it adds. That's the reply,
+or the prefill and then what it adds, as written, if the prompt keeps it. Not
+sent to extend a reply by prefill: the reply is the start of the message then.
+
 Continuing the scene: the AI writes its next message without one from you, with
 a hidden instruction in your place (see prompts.py). Its prompt is saved with its
 details too. Another version of such a message is asked for the same way: a
@@ -388,12 +393,15 @@ class Replies:
             raise ReplyError(missing_connection(setup, character.title if character else conversation.character.title))
 
         started = time.monotonic()
-        reply = await connection.generate(prompt.messages(), continue_last=extend == 'prefill')
+        prefill = prompt.report.prefill if prompt.report else ''  # (the prompt's: presets.py)
+        reply = await connection.generate(prompt.messages(), continue_last=extend == 'prefill' or bool(prefill))
         seconds = time.monotonic() - started
         char = (character.name or character.title) if character else conversation.character.title
         text = clean(reply.text, char)
         if not text:
             raise ReplyError(empty_reply_reason(reply))
+        if prefill and prompt.report.keep_prefill:  # what the model wrote goes on from it, as it wrote it
+            text = clean(prefill + reply.text, char)
         if extend:
             text = extended(base, reply.text if extend == 'prefill' else text, prefill=extend == 'prefill')
             if text == base.rstrip():
