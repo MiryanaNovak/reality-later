@@ -223,6 +223,7 @@ async def test_delete_persona_from_grid(setup):
     persona.image = store.images.add(png())
     store.save(persona)
     await user.open('/personas')
+    user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
     await user.should_not_see(marker='menu-export')  # personas have no import/export
     user.find(marker='menu-delete').click()
     await user.should_see(marker='confirm-dialog')

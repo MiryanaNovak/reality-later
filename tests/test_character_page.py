@@ -87,6 +87,7 @@ async def test_a_card_opens_it_and_edit_opens_the_editor(page):
 
     await user.open('/characters')
     with user.scope(marker=f'row-{sera.id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-edit').click()
     await user.should_see('Character. Changes save automatically.')
 

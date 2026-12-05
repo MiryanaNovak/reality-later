@@ -163,6 +163,7 @@ async def test_delete_and_missing_profiles(setup):
 
     # Deleting a character used by conversations warns, and keeps the conversations.
     await user.open('/characters')
+    user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
     user.find(marker='menu-delete').click()
     await user.should_see('It is used by 2 conversations. They will be kept, with this character shown as missing.')
     with user.scope(marker='confirm-dialog'):

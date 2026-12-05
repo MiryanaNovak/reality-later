@@ -257,6 +257,7 @@ async def test_in_the_pickers(page, tmp_path):
 
     await user.open('/personas')
     with user.scope(marker=f'row-{nell.id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-add-to-folder').click()
     await user.should_see(marker='folder-picker')
     with user.scope(marker=f'pick-{fantasy.id}'):

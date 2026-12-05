@@ -121,6 +121,7 @@ async def test_new_folder_and_putting_a_persona_in_it(page):
     await user.should_see('This folder is empty: put personas in it from their ⋮ menu.')  # (open, to fill)
 
     with user.scope(marker=f'row-{p["Ash"].id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-add-to-folder').click()
     await user.should_see(marker='folder-picker')
     user.find(marker=f'pick-{fantasy.id}').click()
@@ -131,6 +132,7 @@ async def test_new_folder_and_putting_a_persona_in_it(page):
     assert not inside(user, f'folder-{fantasy.id}', f'row-{p["Nell"].id}')  # (below the folders)
 
     with user.scope(marker=f'row-{p["Ash"].id}'):  # (in a folder: moved, or taken out)
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         await user.should_see(marker='menu-move-to-folder')
         await user.should_not_see(marker='menu-add-to-folder')
         user.find(marker='menu-remove-from-folder').click()
@@ -157,6 +159,7 @@ async def test_a_new_folder_from_the_picker(page):
     user, folders, p = page
     await user.open('/personas')
     with user.scope(marker=f'row-{p["Nell"].id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-add-to-folder').click()
     await user.should_see('There\'s no folder yet: make one.')
     user.find(marker='picker-folder-name').type('Noir')
@@ -200,6 +203,7 @@ async def test_a_copy_stays_in_its_folder(page, tmp_path):
     folders.put(p['Ash'].id, fantasy.id)
     await user.open('/personas')
     with user.scope(marker=f'row-{p["Ash"].id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-duplicate').click()
     await user.should_see('Duplicated as')
     assert len(folders.get(fantasy.id).members) == 2
@@ -281,6 +285,7 @@ async def test_characters_in_folders(characters_page, tmp_path):
     await user.should_see('This folder is empty: put characters in it from their ⋮ menu.')
 
     with user.scope(marker=f'row-{c["Seraphina"].id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         await user.should_see(marker='menu-export')  # (the characters' own actions are there too)
         user.find(marker='menu-add-to-folder').click()
     await user.should_see(marker='folder-picker')
@@ -307,6 +312,7 @@ async def test_deleting_a_character_or_its_folder(characters_page):
     folders.put(c['Hale'].id, fantasy.id)
     await user.open('/characters')
     with user.scope(marker=f'row-{c["Hale"].id}'):
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-delete').click()
     await user.should_see(marker='confirm-dialog')
     user.find(kind=ui.button, content='Delete').click()

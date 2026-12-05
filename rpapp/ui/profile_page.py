@@ -163,7 +163,7 @@ class ProfileSection(Generic[P]):
         return Row(
             title=item.title,
             subtitle=self.card_subtitle(item),
-            image=self.image_url(item.image),
+            image=self.image_url(item.image) if self.store.images.path(item.image) else '',  # (gone: the initials)
             warning=f'{plural(len(missing), "lore book")} missing' if missing else '',
         )
 

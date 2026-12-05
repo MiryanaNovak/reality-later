@@ -17,7 +17,11 @@ It knows nothing about where items come from. You give it:
     view.refresh()   # after the items changed
 
 With layout='grid', items show as square picture cards (Row.image, or the
-title's initials when there's no picture) instead of rows.
+title's initials when there's no picture) instead of rows. Built to stay quick
+with a few hundred of them, on phones too: each picture a plain <img>, loaded
+as it comes near the screen (Quasar's picture costs a phone about three times
+as long to draw, for the same look); each ⋮ menu built only as it's opened; and
+the cards off screen left undrawn by the browser (content-visibility, theme.py).
 
 CollectionPage (collection_page.py) builds on this for whole "list of saved
 objects" pages; the lore book page uses it directly for its entries.
@@ -212,8 +216,8 @@ def render_card(item: T, row: Row, *, key: str, on_open: Callable[[T], Any] | No
             card.on('keydown.enter', lambda: on_open(item))
         with ui.element('div').classes('grid-card-image'):
             if row.image:
-                ui.image(row.image).props(f'ratio=1 fit=cover no-spinner alt="{_attr(row.title)}"') \
-                    .classes('w-full h-full')
+                picture = ui.element('img').classes('grid-card-picture')
+                picture._props.update(src=row.image, alt=row.title, loading='lazy', decoding='async')
             else:
                 ui.label(initials(row.title)).classes('grid-card-initials')
         with ui.element('div').classes('grid-card-under') if row.golden else nullcontext():
@@ -239,7 +243,7 @@ def _card_text(item: T, row: Row, actions: Sequence[Action[T]]) -> None:
                     ui.icon('error_outline', size='1.1em')
                     ui.label(row.warning)
         if actions:
-            actions_menu(item, actions)
+            actions_menu(item, actions, lazy=True)
     if row.golden:  # (the room left, even empty: the button stays at the bottom)
         with ui.element('div').classes('grid-card-body'):
             if row.body:
@@ -254,15 +258,42 @@ def _card_text(item: T, row: Row, actions: Sequence[Action[T]]) -> None:
         ui.element('div').classes('pb-2')
 
 
-def actions_menu(item: T, actions: Sequence[Action[T]]) -> None:
-    with ui.button(icon='more_vert').props('flat round dense aria-label="Actions"') \
-            .on('click.stop', js_handler=NO_BUBBLE):
-        with ui.menu():
-            for action in actions:
-                text = action.text(item)
-                ui.menu_item(text, lambda a=action: a.handler(item)) \
-                    .mark(f'menu-{action.marker or slug(text)}') \
-                    .classes('text-negative' if action.danger else '')
+def actions_menu(item: T, actions: Sequence[Action[T]], *, lazy: bool = False) -> None:
+    """The item's ⋮ button and menu. `lazy`: the menu is built as it's opened, each time (with what its actions
+    say then), not with the page: a grid of a hundred cards would carry hundreds of menu items otherwise."""
+    if not lazy:
+        with ui.button(icon='more_vert').props('flat round dense aria-label="Actions"') \
+                .on('click.stop', js_handler=NO_BUBBLE):
+            with ui.menu():
+                _menu_items(item, actions)
+        return
+
+    menu: ui.menu | None = None
+
+    def toggle() -> None:
+        nonlocal menu
+        if menu is not None and menu.value:
+            menu.close()
+            return
+        if menu is None:
+            with button:
+                menu = ui.menu().props('no-parent-event')  # (opened from here, once it has its items)
+        menu.clear()
+        with menu:
+            _menu_items(item, actions)
+        menu.open()
+
+    button = ui.button(icon='more_vert', on_click=toggle) \
+        .props('flat round dense aria-label="Actions" aria-haspopup=menu') \
+        .on('click.stop', js_handler=NO_BUBBLE).mark('actions')
+
+
+def _menu_items(item: T, actions: Sequence[Action[T]]) -> None:
+    for action in actions:
+        text = action.text(item)
+        ui.menu_item(text, lambda a=action: a.handler(item)) \
+            .mark(f'menu-{action.marker or slug(text)}') \
+            .classes('text-negative' if action.danger else '')
 
 
 def thumbnail(title: str, image: str = '') -> ui.element:
@@ -307,10 +338,6 @@ def plural(n: int, word: str) -> str:
     if n == 1:
         return f'{n} {word}'
     return f'{n} {word[:-1]}ies' if word.endswith('y') and word[-2:-1] not in 'aeiou' else f'{n} {word}s'
-
-
-def _attr(text: str) -> str:
-    return text.replace('"', "'")
 
 
 def slug(text: str) -> str:

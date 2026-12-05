@@ -292,6 +292,7 @@ async def test_exporting_from_the_characters_page(tmp_path):
     characters.save(character)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open('/characters')
+        user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-export').click()
         exported = read_card('x.png', (await user.download.next()).content)
         assert exported.character.scenario == character.scenario and len(exported.book.entries) == 3
