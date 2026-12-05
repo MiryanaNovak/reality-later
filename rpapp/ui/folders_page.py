@@ -12,8 +12,9 @@ AI never knows of them.
   - the search goes through them all, saying which folder each one found is in.
 
 The folders open are kept while you go to an item and back (for the browser tab), and in a cookie (for the
-device: opened.py). folder_links() is the same, folded, for choosing one: choose_persona(), the persona picker of a
-new chat, and of a chat's ⋮ › Change persona.
+device: opened.py). A closed folder's cards are built only as it's first opened: those you don't look at cost
+nothing (a phone takes long to draw a hundred cards). folder_links() is the same, folded, for choosing one:
+choose_persona(), the persona picker of a new chat, and of a chat's ⋮ › Change persona.
 """
 from __future__ import annotations
 
@@ -129,11 +130,30 @@ class FolderPage:
                 ui.label(self.section.collection.empty_text).classes('muted')
             return
 
+        filled: set[str] = set()  # (the folders whose cards are built)
         for folder in folders:
             members = [item for item in items if folder_of.get(item.id) is folder]
             expansion = ui.expansion(value=folder.id in opened).classes('panel fold tree-group item-folder') \
                 .mark(f'folder-{folder.id}')
-            expansion.on_value_change(lambda e, f=folder.id: self._set_open(f, e.value))
+
+            def fill(expansion: ui.expansion = expansion, members: list = members, folder_id: str = folder.id) -> None:
+                """What the folder holds, built the first time it's open."""
+                if folder_id in filled:
+                    return
+                filled.add(folder_id)
+                with expansion:
+                    if members:
+                        self._grid(members, folder_of, refresh)
+                    else:
+                        ui.label(f'This folder is empty: put {self.noun}s in it from their ⋮ menu.') \
+                            .classes('muted text-sm')
+
+            def opened_or_closed(e: Any, folder_id: str = folder.id, fill: Callable[[], None] = fill) -> None:
+                self._set_open(folder_id, e.value)
+                if e.value:
+                    fill()
+
+            expansion.on_value_change(opened_or_closed)
             with expansion.add_slot('header'):
                 with ui.row().classes('w-full items-center no-wrap gap-3 min-w-0'):
                     folder_icon(folder, self.folders, self.picture_url)
@@ -146,12 +166,8 @@ class FolderPage:
                         Action('Delete', lambda f, n=len(members): self.delete_folder(f, n, refresh), danger=True,
                                marker='delete-folder'),
                     ])
-            with expansion:
-                if members:
-                    self._grid(members, folder_of, refresh)
-                else:
-                    ui.label(f'This folder is empty: put {self.noun}s in it from their ⋮ menu.') \
-                        .classes('muted text-sm')
+            if expansion.value:
+                fill()
 
         unfiled = [item for item in items if item.id not in folder_of]
         if unfiled:  # (under folders: as wide as theirs, for cards of the same size, in the same columns)

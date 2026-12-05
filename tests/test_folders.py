@@ -197,11 +197,18 @@ async def test_renaming_and_deleting_a_folder(page):
     await user.should_see('Bram, blacksmith')
 
 
+def open_folder(user, folder_id: str) -> None:
+    """Open the folder (its cards are built as it first opens)."""
+    [expansion] = user.find(marker=f'folder-{folder_id}').elements
+    expansion.set_value(True)
+
+
 async def test_a_copy_stays_in_its_folder(page, tmp_path):
     user, folders, p = page
     fantasy = folders.create('Fantasy')
     folders.put(p['Ash'].id, fantasy.id)
     await user.open('/personas')
+    open_folder(user, fantasy.id)
     with user.scope(marker=f'row-{p["Ash"].id}'):
         user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-duplicate').click()
@@ -311,6 +318,7 @@ async def test_deleting_a_character_or_its_folder(characters_page):
     folders.put(c['Seraphina'].id, fantasy.id)
     folders.put(c['Hale'].id, fantasy.id)
     await user.open('/characters')
+    open_folder(user, fantasy.id)
     with user.scope(marker=f'row-{c["Hale"].id}'):
         user.find(marker='actions').click()  # (the card's ⋮: its menu, built as it opens)
         user.find(marker='menu-delete').click()
@@ -354,4 +362,6 @@ async def test_cards_in_no_folder_line_up_with_the_folders(characters_page):
     folders.put(c['Seraphina'].id, fantasy.id)
     await user.open('/characters')
     await user.should_see(marker=f'folder-{fantasy.id}')
+    assert ['inset' in g.classes for g in grids()] == [True]  # (the rest: the folder's, closed, isn't built)
+    open_folder(user, fantasy.id)
     assert ['inset' in g.classes for g in grids()] == [False, True]  # (the folder's, then the rest)

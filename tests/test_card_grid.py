@@ -1,6 +1,7 @@
 """The Characters and Personas pages' cards, built to stay quick with a few hundred of them, on phones too
 (list_view.py): each picture a plain <img>, loaded as it comes near the screen; each ⋮ menu built only as it's
-opened; the cards off screen left undrawn by the browser (theme.py)."""
+opened; the cards off screen left undrawn by the browser (theme.py); a closed folder's cards built only as it
+first opens (folders_page.py)."""
 from nicegui import ui
 from nicegui.testing import user_simulation
 from test_personas import png
@@ -76,8 +77,10 @@ async def test_menus_built_as_they_open(tmp_path):
 
         # In a folder: its cards' menus too
         folders = FolderStore(tmp_path, 'personas', exists=personas.exists)
-        folders.put(nell.id, folders.create('Noir').id)
+        noir = folders.create('Noir')
+        folders.put(nell.id, noir.id)
         await user.open('/personas')
+        user.find(marker=f'folder-{noir.id}').elements.pop().set_value(True)
         with user.scope(marker=f'row-{nell.id}'):
             await user.should_not_see(marker='menu-move-to-folder')
             user.find(marker='actions').click()
@@ -100,3 +103,42 @@ async def test_the_home_page_cards_too(tmp_path):
 def test_cards_off_screen_left_undrawn():
     assert '.item-grid > .grid-card {{ content-visibility: auto;'.replace('{{', '{') in HEAD
     assert 'body.privacy-blur .grid-card-picture' in HEAD  # (blurred as the pictures they replace)
+
+
+def cards(user) -> set[str]:
+    return {m for e in user.client.layout.descendants() for m in e._markers if m.startswith('row-')}
+
+
+async def test_closed_folders_built_as_they_open(tmp_path):
+    characters = CharacterStore(tmp_path)
+    sera, hale, wren = new_character('Seraphina'), new_character('Hale'), new_character('Wren')
+    for character in (sera, hale, wren):
+        characters.save(character)
+    folders = FolderStore(tmp_path, 'characters', exists=characters.exists)
+    fantasy, noir, empty = folders.create('Fantasy'), folders.create('Noir'), folders.create('Empty')
+    folders.put(sera.id, fantasy.id)
+    folders.put(hale.id, noir.id)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open('/characters')
+        await user.should_see(marker=f'row-{wren.id}')  # (in no folder: there)
+        assert cards(user) == {f'row-{wren.id}'}  # the closed folders' cards: not built
+        with user.scope(marker=f'folder-{fantasy.id}'):
+            await user.should_see('1 character')  # (their headers say what they hold)
+
+        [expansion] = user.find(marker=f'folder-{fantasy.id}').elements
+        expansion.set_value(True)  # opened: built
+        assert cards(user) == {f'row-{wren.id}', f'row-{sera.id}'}
+        expansion.set_value(False)
+        expansion.set_value(True)  # closed and opened again: the same, not built twice
+        assert len([e for e in expansion.descendants() if f'row-{sera.id}' in e._markers]) == 1
+
+        user.find(marker=f'folder-{empty.id}').elements.pop().set_value(True)
+        await user.should_see('This folder is empty: put characters in it from their ⋮ menu.')
+
+        [search] = [e for e in user.client.layout.descendants() if 'character-search' in e._markers]  # (hidden)
+        search.set_value('hale')  # the search goes through them all, closed or not
+        await user.should_see(marker=f'row-{hale.id}')
+        await user.should_see('In Noir')
+        search.set_value('')  # drawn again: the folder left open, built at once; the closed one, not
+        await user.should_see(marker=f'row-{sera.id}')
+        assert cards(user) == {f'row-{wren.id}', f'row-{sera.id}'}
