@@ -20,6 +20,10 @@ or fold the group.
 With `search`, a search box shows above, as on ListView: once there are `search_from` items. While something's
 written in it, only the items whose text has it show, in their groups, open ("1 of 3 conversations"); the
 groups with none don't show. Emptied, the groups are as they were.
+
+Built to stay quick with hundreds of items, on phones too: a closed group's rows are built only as it's first
+opened; each row's ⋮ menu only as it's opened; and the pictures are plain ones, loaded as they come near the
+screen (list_view.py).
 """
 from __future__ import annotations
 
@@ -113,24 +117,39 @@ class TreeView(Generic[T]):
             query, shown = '', [(group, group.items) for group in groups]
 
         focused = None
+        filled: set[str] = set()  # (the groups whose rows are built)
         with ui.column().classes('w-full gap-3'):
             for group, items in shown:
                 is_focus = group.key == self._focus and not query
                 expansion = ui.expansion(value=bool(query) or group.key in self._open) \
                     .classes('panel fold tree-group' + (' tree-focus' if is_focus else '')) \
                     .mark(f'group-{group.key}')
-                if not query:  # (opened while searching: as they were, once it's emptied)
-                    expansion.on_value_change(lambda e, k=group.key: self._set_open(k, e.value))
+
+                def fill(expansion: ui.expansion = expansion, items: list[T] = items, key: str = group.key) -> None:
+                    """The group's rows, built the first time it's open."""
+                    if key in filled:
+                        return
+                    filled.add(key)
+                    with expansion, ui.list().props('separator').classes('tree-items'):
+                        for item in items:
+                            render_row(item, self._row(item), key=self._key(item), on_open=self._on_open,
+                                       actions=self._actions, lazy_menu=True)
+
+                def opened_or_closed(e: Any, key: str = group.key, fill: Callable[[], None] = fill,
+                                     searching: bool = bool(query)) -> None:
+                    if not searching:  # (opened while searching: as they were, once it's emptied)
+                        self._set_open(key, e.value)
+                    if e.value:
+                        fill()
+
+                expansion.on_value_change(opened_or_closed)
                 row = group.row
                 if len(items) < len(group.items):
                     row = replace(row, subtitle=f'{len(items)} of {plural(len(group.items), self._noun)}')
                 with expansion.add_slot('header'):
                     self._group_header(row)
-                with expansion:
-                    with ui.list().props('separator').classes('tree-items'):
-                        for item in items:
-                            render_row(item, self._row(item), key=self._key(item), on_open=self._on_open,
-                                       actions=self._actions)
+                if expansion.value:
+                    fill()
                 if is_focus:
                     focused = expansion
 

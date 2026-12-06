@@ -2,7 +2,8 @@
 import asyncio
 
 from nicegui import ui
-from test_conversations import in_order, png, setup, started  # noqa: F401  (the fixture)
+from test_conversations import (in_order, open_groups, picture_in, png, setup,  # noqa: F401  (the fixture)
+                                started)
 
 from rpapp.characters import new_character
 from rpapp.personas import new_persona
@@ -46,6 +47,7 @@ async def test_by_character_or_by_persona(setup, monkeypatch):  # noqa: F811
     await user.should_see(marker='conversations-by')
     assert one(user, 'conversations-by').value == 'character'  # (as before, by default)
     assert in_order(user, ui.expansion, 'group-') == [f'group-{seraphina.id}', f'group-{kestrel.id}']
+    open_groups(user, seraphina.id)
     with user.scope(marker=f'row-{chats["s-wren"].id}'):
         await user.should_see('As Wren.')
         await user.should_see('WR')  # (Wren's initials: no picture)
@@ -56,12 +58,13 @@ async def test_by_character_or_by_persona(setup, monkeypatch):  # noqa: F811
     with user.scope(marker=f'group-{mira.id}'):
         await user.should_see('Mira')
         await user.should_see('2 conversations')
+    open_groups(user, mira.id, wren.id)
     assert in_order(user, ui.item, 'row-') == [f'row-{chats["s-mira"].id}', f'row-{chats["k-mira"].id}',
                                                f'row-{chats["s-wren"].id}']
     with user.scope(marker=f'row-{chats["s-mira"].id}'):
         await user.should_see('With Seraphina.')
-        [image] = user.find(ui.image).elements
-        assert image.source == f'/media/characters/{seraphina.image}'  # (the character's picture)
+    image = picture_in(user, f'row-{chats["s-mira"].id}')
+    assert image.props['src'] == f'/media/characters/{seraphina.image}'  # (the character's picture)
     with user.scope(marker=f'row-{chats["k-mira"].id}'):
         await user.should_see('With Kestrel.')
         await user.should_see('KE')
@@ -215,6 +218,7 @@ async def test_pictures_open_their_pages(setup, monkeypatch):  # noqa: F811
     await user.should_see(marker=f'group-{mira.id}')
     assert one(user, f'group-{mira.id}').value is False
 
+    open_groups(user, mira.id)
     with user.scope(marker=f'row-{chats["k-mira"].id}'):
         user.find(marker='thumb-link').click()
     await user.should_see(marker='character-identity')
@@ -224,7 +228,7 @@ async def test_pictures_open_their_pages(setup, monkeypatch):  # noqa: F811
     await user.should_see(marker='character-identity')
     user.find(marker='bar-back').click()
     await user.should_see(marker=f'group-{mira.id}')
-    assert one(user, f'group-{mira.id}').value is False
+    assert one(user, f'group-{mira.id}').value is True  # (open, as left)
 
 
 async def test_the_device_keeps_the_groups_open(setup):  # noqa: F811
@@ -249,3 +253,41 @@ async def test_only_here(setup):  # noqa: F811
         await user.should_see('Persona. Changes save automatically.')
         user.find(marker='bar-back').click()
         await user.should_see(marker=f'row-{mira.id}')  # (the personas, as without it)
+
+
+async def test_closed_groups_built_as_they_open(setup):  # noqa: F811
+    """A closed group's rows are built only as it first opens; each row's ⋮ menu only as it opens (tree_view.py)."""
+    user, conversations, characters, personas = setup
+    (seraphina, kestrel), _, chats = cast(conversations, characters, personas)
+
+    def rows() -> set[str]:
+        return {m for e in user.client.layout.descendants() for m in e._markers if m.startswith('row-')}
+
+    await user.open('/conversations')
+    await user.should_see(marker=f'group-{kestrel.id}')
+    assert rows() == set()
+    with user.scope(marker=f'group-{seraphina.id}'):
+        await user.should_see('2 conversations')  # (the header says what it holds)
+    open_groups(user, seraphina.id)
+    assert rows() == {f'row-{chats["s-mira"].id}', f'row-{chats["s-wren"].id}'}
+    one(user, f'group-{seraphina.id}').set_value(False)
+    open_groups(user, seraphina.id)  # closed and opened again: the same rows, not built twice
+    assert len([e for e in one(user, f'group-{seraphina.id}').descendants() if isinstance(e, ui.item)
+                and f'row-{chats["s-mira"].id}' in e._markers]) == 1
+
+    assert not any(isinstance(e, (ui.menu, ui.menu_item)) for e in user.client.layout.descendants())
+    with user.scope(marker=f'row-{chats["s-mira"].id}'):
+        user.find(marker='actions').click()
+        await user.should_see(marker='menu-rename')
+        await user.should_see(marker='menu-delete')
+
+    # Searching opens the groups with what's found: built
+    [search] = [e for e in user.client.layout.descendants() if 'conversation-search' in e._markers]
+    await typed(search, 'kestrel')
+    await user.should_see(marker=f'row-{chats["k-mira"].id}')
+    await typed(search, '')  # as they were: Kestrel's closed, not built
+    assert one(user, f'group-{kestrel.id}').value is False and f'row-{chats["k-mira"].id}' not in rows()
+
+    # The group asked for (?character=...): open, built
+    await user.open(f'/conversations?character={kestrel.id}')
+    await user.should_see(marker=f'row-{chats["k-mira"].id}')

@@ -184,6 +184,7 @@ HEAD = f'''
     overflow: hidden;
   }}
   .grid-card-picture {{ width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }}
+  .thumb-picture {{ width: 100%; height: 100%; object-fit: cover; display: block; }}  /* (list_view.thumbnail) */
   /* Cards off screen: not drawn until they come near it (list_view.py). A golden card's height follows from its
      width; another's is guessed until it's been drawn once, then remembered (auto). */
   .item-grid > .grid-card {{ content-visibility: auto; contain-intrinsic-height: auto 260px; }}
@@ -424,11 +425,11 @@ HEAD = f'''
   }}
   .size-warning-icon {{ font-size: 1.4rem; flex-shrink: 0; }}
   /* Away from home, with Settings › Privacy on (privacy.py): every picture blurred, whatever page it's on. The
-     pictures of Quasar's ui.image and of the cards (characters', personas', framed: 220 pixels at most) are scaled
-     up inside their frame, so that their edges don't fade; the others (descriptions', chats': as wide as the page)
+     pictures of Quasar's ui.image, of the cards and of the small squares (characters', personas', framed: 220
+     pixels at most) are scaled up inside their frame, so that their edges don't fade; the others (descriptions', chats': as wide as the page)
      are blurred more, and kept to their own box. */
   body.privacy-blur img {{ filter: blur(40px) saturate(1.2); clip-path: inset(0 round 8px); }}
-  body.privacy-blur .q-img__image, body.privacy-blur .grid-card-picture {{
+  body.privacy-blur .q-img__image, body.privacy-blur .grid-card-picture, body.privacy-blur .thumb-picture {{
     filter: blur(22px) saturate(1.2); transform: scale(1.3); clip-path: none;
   }}
   /* A character's page (characters_page.py's view_page): its picture beside its title, tags and summary */

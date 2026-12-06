@@ -172,7 +172,8 @@ class ListView(Generic[T]):
 # -- drawing one item; also used by TreeView ------------------------------------------------
 
 def render_row(item: T, row: Row, *, key: str, on_open: Callable[[T], Any] | None = None,
-               actions: Sequence[Action[T]] = ()) -> ui.item:
+               actions: Sequence[Action[T]] = (), lazy_menu: bool = False) -> ui.item:
+    """A row. `lazy_menu`: its ⋮ menu built as it's opened (actions_menu), for long lists."""
     open_item = (lambda: on_open(item)) if on_open else None
     with ui.item(on_click=open_item).mark(f'row-{key}').classes('opacity-60' if row.dimmed else '') as element:
         if row.thumb:
@@ -200,7 +201,7 @@ def render_row(item: T, row: Row, *, key: str, on_open: Callable[[T], Any] | Non
                 ui.label(row.side).classes('text-sm muted')
         if actions:
             with ui.item_section().props('side'):
-                actions_menu(item, actions)
+                actions_menu(item, actions, lazy=lazy_menu)
     return element
 
 
@@ -297,10 +298,12 @@ def _menu_items(item: T, actions: Sequence[Action[T]]) -> None:
 
 
 def thumbnail(title: str, image: str = '') -> ui.element:
-    """A small square picture, or the title's initials when there's none."""
+    """A small square picture, or the title's initials when there's none. A plain <img>, loaded as it comes near
+    the screen: light to draw by the hundred (a long list, a long chat's avatars), as the cards' pictures."""
     with ui.element('div').classes('profile-thumb') as box:
         if image:
-            ui.image(image).props('ratio=1 fit=cover no-spinner').classes('w-full h-full')
+            picture = ui.element('img').classes('thumb-picture')
+            picture._props.update(src=image, alt='', loading='lazy', decoding='async')  # (the title says whose)
         else:
             ui.label(initials(title))
     return box

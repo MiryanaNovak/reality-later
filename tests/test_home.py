@@ -148,7 +148,7 @@ async def test_recent_conversations_and_characters(home):
         await user.should_see('Import')  # the Characters page's button
         await user.open('/')
         user.find(marker='view-all-conversations').click()
-        await user.should_see(marker=f'row-{new.id}')
+        await user.should_see(marker=f'group-{cast[1].id}')  # (Hale's conversations: there, folded)
 
 
 async def test_the_app_name_is_the_title(home):

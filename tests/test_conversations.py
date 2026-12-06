@@ -63,6 +63,19 @@ async def setup(tmp_path):
         yield (user, *stores)
 
 
+def open_groups(user, *keys: str) -> None:
+    """Open these groups (a group's rows are built as it first opens: tree_view.py)."""
+    for key in keys:
+        [expansion] = [e for e in user.client.layout.descendants() if f'group-{key}' in e._markers]
+        expansion.set_value(True)
+
+
+def picture_in(user, marker: str):
+    """The small picture (a plain <img>) inside the element with this marker, or None."""
+    [element] = [e for e in user.client.layout.descendants() if marker in e._markers]
+    return next((e for e in element.descendants() if e.tag == 'img'), None)
+
+
 def in_order(user, kind, prefix: str) -> list[str]:
     """Markers of elements of `kind`, in page order."""
     found = []
@@ -124,6 +137,8 @@ async def test_tree_order_and_opening_a_chat(setup):
     await user.open('/conversations')
     await user.should_see('Seraphina')
     assert in_order(user, ui.expansion, 'group-') == [f'group-{seraphina.id}', f'group-{kestrel.id}']
+    assert in_order(user, ui.item, 'row-') == []  # (closed: their rows are built as they open)
+    open_groups(user, seraphina.id, kestrel.id)
     assert in_order(user, ui.item, 'row-') == [f'row-{s_new.id}', f'row-{s_old.id}', f'row-{k.id}']
     await user.should_not_see('Hale')  # no conversation, so no group
 
@@ -176,6 +191,7 @@ async def test_delete_and_missing_profiles(setup):
     await user.should_see('Persona "Mira" is missing')
 
     with user.scope(marker=f'row-{first.id}'):
+        user.find(marker='actions').click()  # (the row's ⋮: its menu, built as it opens)
         user.find(marker='menu-delete').click()
     await user.should_see(marker='confirm-dialog')
     with user.scope(marker='confirm-dialog'):
@@ -217,12 +233,12 @@ async def test_rows_show_the_persona_picture(setup):
     without = started(conversations, seraphina, wren, hours=1)
 
     await user.open(f'/conversations?character={seraphina.id}')
-    with user.scope(marker=f'row-{with_picture.id}'):
-        [image] = user.find(ui.image).elements
-        assert image.source == f'/media/personas/{mira.image}'
+    await user.should_see(marker=f'row-{with_picture.id}')
+    image = picture_in(user, f'row-{with_picture.id}')
+    assert image.props == {'src': f'/media/personas/{mira.image}', 'alt': '', 'loading': 'lazy', 'decoding': 'async'}
     with user.scope(marker=f'row-{without.id}'):
         await user.should_see('WR')  # Wren's initials, not the conversation title's
-        await user.should_not_see(kind=ui.image)
+    assert picture_in(user, f'row-{without.id}') is None
 
 
 async def test_rename_from_the_list_and_the_chat(tmp_path):
@@ -249,8 +265,9 @@ async def test_rename_from_the_list_and_the_chat(tmp_path):
     async with user_simulation(build_root(tmp_path)) as user:
         # From the list: the row's ⋮ menu
         await user.open('/conversations')
-        user.find(marker=f'group-{character.id}').click()
+        open_groups(user, character.id)
         with user.scope(marker=f'row-{conversation.id}'):
+            user.find(marker='actions').click()  # (the row's ⋮: its menu, built as it opens)
             user.find(marker='menu-rename').click()
         await user.should_see(marker='name-dialog')
         field = user.find(marker='name-input').elements.pop()
