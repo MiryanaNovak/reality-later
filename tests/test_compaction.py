@@ -88,6 +88,14 @@ async def test_summarize(fake_model):
     with pytest.raises(ValueError, match='empty answer'):
         await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira')
 
+    # Thinking left in the answer, though asked not to (a whole block, or its end: its start in the template)
+    fake_model.summaries = ['<think>\nWho asks? Mira.\n</think>\n\nMira asks for Brann.',
+                            'Brann: the ferry.\n</think>\nSeraphina points to the ferry.']
+    assert await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira') == \
+        'Mira asks for Brann.'
+    assert await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira') == \
+        'Seraphina points to the ferry.'
+
 
 # --- in the prompt ------------------------------------------------------------------------------------------
 

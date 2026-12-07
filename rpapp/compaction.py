@@ -244,7 +244,10 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     reply = await generate_plainly(connection, summary_messages(
         lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns),
         GenerationParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS))
-    text = re.sub(r'^\s*(?:\*\*)?summary(?:\*\*)?\s*:\s*', '', reply.text.strip(), flags=re.IGNORECASE).strip()
+    text = reply.text
+    if '</think>' in text:  # (thinking left in the answer, though asked not to: some models' templates do)
+        text = text.rsplit('</think>', 1)[1]
+    text = re.sub(r'^\s*(?:\*\*)?summary(?:\*\*)?\s*:\s*', '', text.strip(), flags=re.IGNORECASE).strip()
     if not text:
         raise ValueError('the model spent all its room thinking, and wrote no summary' if reply.finish_reason ==
                          'length' else 'the model gave an empty answer')

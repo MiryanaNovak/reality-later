@@ -122,7 +122,8 @@ class LocalModel(BaseModel):
 
     @property
     def label(self) -> str:
-        return f'{self.name} · {size_text(self.megabytes)}'
+        """'Qwen3 4B Instruct 2507 · Q4_K_M · 2.5 GB': the same model may be offered in several quantizations."""
+        return f'{self.name} · {self.quantization} · {size_text(self.megabytes)}'
 
 
 class Catalog(BaseModel):
