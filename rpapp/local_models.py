@@ -671,8 +671,9 @@ DEFAULT_CONTEXT = 8192
 
 
 def _default_model() -> str:
+    """A new connection's: the first model of the catalog the app runs with."""
     try:
-        return catalog().models[0].key
+        return RUNTIME.catalog().models[0].key
     except (OSError, ValueError, IndexError):
         return ''
 

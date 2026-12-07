@@ -14,7 +14,7 @@
     {
       "key": "qwen3.5-4b-q6_k",
       "name": "Qwen3.5 4B",
-      "about": "The newer generation (2026), stored more precisely: fewer slips, for about a third more time per summary.",
+      "about": "Qwen's small 2026 model, stored precisely: faithful summaries that keep names right. The quicker of the two.",
       "license": "Apache-2.0",
       "repo": "bartowski/Qwen_Qwen3.5-4B-GGUF",
       "quantization": "Q6_K",
@@ -26,7 +26,7 @@
     {
       "key": "qwen3.5-4b-q8_0",
       "name": "Qwen3.5 4B",
-      "about": "The newer generation (2026), stored almost exactly as it was made: the most faithful, and the slowest of the three.",
+      "about": "The same model, stored almost exactly as it was made: the most faithful, and about a quarter slower.",
       "license": "Apache-2.0",
       "repo": "bartowski/Qwen_Qwen3.5-4B-GGUF",
       "quantization": "Q8_0",

@@ -73,13 +73,13 @@ MODELS: list[dict] = [
      'license': 'Apache-2.0', 'repo': 'bartowski/Qwen_Qwen3.5-4B-GGUF', 'quantization': 'Q4_K_M',
      'approx_mb': 3010, 'memory_gb': 4},
     {'key': 'qwen3.5-4b-q6_k', 'name': 'Qwen3.5 4B',
-     'about': 'The newer generation (2026), stored more precisely: fewer slips, for about a third more time per '
-              'summary.',
+     'about': 'Qwen\'s small 2026 model, stored precisely: faithful summaries that keep names right. The quicker '
+              'of the two.',
      'license': 'Apache-2.0', 'repo': 'bartowski/Qwen_Qwen3.5-4B-GGUF', 'quantization': 'Q6_K',
      'approx_mb': 3810, 'memory_gb': 5},
     {'key': 'qwen3.5-4b-q8_0', 'name': 'Qwen3.5 4B',
-     'about': 'The newer generation (2026), stored almost exactly as it was made: the most faithful, and the '
-              'slowest of the three.',
+     'about': 'The same model, stored almost exactly as it was made: the most faithful, and about a quarter '
+              'slower.',
      'license': 'Apache-2.0', 'repo': 'bartowski/Qwen_Qwen3.5-4B-GGUF', 'quantization': 'Q8_0',
      'approx_mb': 4620, 'memory_gb': 6},
 ]
@@ -220,8 +220,11 @@ async def try_model(runtime: LocalModels, model_key: str) -> None:
     pinned = runtime.catalog()
     model = pinned.model(model_key)
     assert model is not None
-    print(f'Installing {model.label} for the app, in {runtime.models_dir}…')
-    await runtime.install(model, state=None)
+    if runtime.installed(model):
+        print(f'{model.label}: already installed, in {runtime.models_dir}')
+    else:
+        print(f'Installing {model.label} for the app, in {runtime.models_dir}…')
+        await runtime.install(model, state=None)
     connection = LocalConnection(name='Pinning', model=model.key)
     try:
         started = time.monotonic()

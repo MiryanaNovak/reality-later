@@ -217,12 +217,13 @@ def test_platforms_and_the_catalog():
 
     shipped = local_models.catalog()
     assert set(shipped.llama_cpp.builds) == {'linux-x64', 'windows-x64', 'macos-arm64', 'macos-x64'}
-    model = shipped.models[0]  # (others may be added: tools/pin_local_models.py --add)
-    assert (model.key, model.repo, model.quantization) == (
-        'qwen3-4b-instruct-2507', 'lmstudio-community/Qwen3-4B-Instruct-2507-GGUF', 'Q4_K_M')
-    assert model.label.startswith('Qwen3 4B Instruct 2507 · Q4_K_M · ') and model.label.endswith(' GB')
-    assert LocalConnection(name='Local').model == model.key  # (the first, for a new connection)
-    assert len({m.key for m in shipped.models}) == len(shipped.models)
+    assert shipped.models and len({m.key for m in shipped.models}) == len(shipped.models)
+    assert LocalConnection(name='Local').model == shipped.models[0].key  # (the first, for a new connection)
+    known = {m['key']: m for m in pin_tool().MODELS}
+    for model in shipped.models:  # each one the pinning tool knows: so that it can pin it again (--add)
+        assert model.key in known and (model.repo, model.quantization) == (
+            known[model.key]['repo'], known[model.key]['quantization']), model.key
+        assert model.label == f'{model.name} · {model.quantization} · {model.megabytes / 1000:.1f} GB'
 
 
 def test_every_file_is_pinned():
@@ -508,7 +509,7 @@ async def test_pinning_tool(local, tmp_path):
         {'rfilename': GGUF, 'size': len(model), 'lfs': {'sha256': sha(model), 'size': len(model)}},
         {'rfilename': 'Qwen3-4B-Instruct-2507-Q8_0.gguf', 'size': 9, 'lfs': {'sha256': '1' * 64, 'size': 9}}]}
     catalog = tmp_path / 'local_models.json'
-    catalog.write_text(local_models.CATALOG.read_text())
+    catalog.write_text(json.dumps(unpinned_catalog(local.catalog, model=True, llama=True).model_dump(mode='json')))
     await RUNTIME.stop_all()
     done = await asyncio.to_thread(subprocess.run, [
         sys.executable, str(TESTS.parent / 'tools' / 'pin_local_models.py'), '--api', s.url, '--github', s.url,
@@ -552,7 +553,7 @@ def test_the_files_of_a_quantization():
     assert not tool.of_quantization('Qwen3.5-4B-IQ4_XS.gguf', 'Q4_K_M')
     assert not tool.of_quantization('Qwen3.5-4B-Q8_0.gguf.part1of2', 'Q8_0')
     keys = [m['key'] for m in tool.MODELS]
-    assert len(set(keys)) == len(keys) and keys[0] == local_models.catalog().models[0].key
+    assert len(set(keys)) == len(keys)
     for model in tool.MODELS:  # (each a catalog entry, once pinned)
         local_models.LocalModel.model_validate(model)
 
@@ -597,6 +598,12 @@ async def test_adding_models(local, tmp_path):
     assert done.stdout.count('Installing ') == 1 and 'Installing Qwen3.5 4B · Q6_K · ' in done.stdout
     assert 'loaded in' in done.stdout and 'a summary in' in done.stdout
     assert (tmp_path / 'pinned' / 'local' / 'qwen3.5-4b-q6_k' / 'Qwen_Qwen3.5-4B-Q6_K.gguf').read_bytes() == q6
+
+    await RUNTIME.stop_all()
+    again = await asyncio.to_thread(run, '--add', 'qwen3.5-4b-q6_k', '--install')  # (tried again: not downloaded)
+    assert again.returncode == 0, again.stderr + again.stdout
+    assert 'Installing ' not in again.stdout and 'Qwen3.5 4B · Q6_K · 0 MB: already installed' in again.stdout
+    assert 'a summary in' in again.stdout
 
     unknown = await asyncio.to_thread(run, '--add', 'qwen9-huge')
     assert unknown.returncode != 0 and 'Unknown: qwen9-huge' in unknown.stderr
