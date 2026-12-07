@@ -632,7 +632,9 @@ class Replies:
             lines = [f'{names.get(m.role, "System")}: {without_pictures(m.content)}'
                      for m in conversation.messages[exchange.start:exchange.end]]
             return await summarize(lines, before, connection=connection, instructions=settings.compaction.instructions,
-                                   char=char, user=user, pronouns=persona.pronoun_forms if persona else None)
+                                   char=char, user=user, pronouns=persona.pronoun_forms if persona else None,
+                                   prefill=settings.compaction.prefill,
+                                   keep_prefill=settings.compaction.keep_prefill)
 
         return write
 

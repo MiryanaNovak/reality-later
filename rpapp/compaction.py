@@ -237,16 +237,29 @@ def summary_messages(lines: Sequence[str], before: Sequence[str], *, instruction
 
 
 async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: Connection, instructions: str,
-                    char: str, user: str, pronouns: Sequence[str] | None = None) -> str:
-    """One exchange's summary (ModelError if the model fails; ValueError if it answers nothing)."""
+                    char: str, user: str, pronouns: Sequence[str] | None = None, prefill: str = '',
+                    keep_prefill: bool = False) -> str:
+    """One exchange's summary (ModelError if the model fails; ValueError if it answers nothing).
+
+    `prefill` (Settings › Compaction; empty or spaces: none): the start of the model's answer, already written, for
+    it to go on from (its placeholders filled, trailing spaces trimmed: some providers refuse them). The summary is
+    what the model adds, or the prefill and then that, as written, with `keep_prefill`. When the answer has a
+    </think> (a prefill that opens the model's thinking, or thinking left in though asked not to), the summary is
+    what follows it, never the thinking."""
     connection = connection.model_copy(deep=True)
     connection.params.stop = []  # (stop sequences are for chat replies)
-    reply = await generate_plainly(connection, summary_messages(
-        lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns),
-        GenerationParams(temperature=TEMPERATURE, max_tokens=MAX_TOKENS))
+    messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns)
+    prefill = fill(prefill, char=char, user=user, pronouns=pronouns).rstrip() if prefill.strip() else ''
+    if prefill:
+        messages.append(Message(role='assistant', content=prefill))
+    reply = await generate_plainly(connection, messages, GenerationParams(temperature=TEMPERATURE,
+                                                                          max_tokens=MAX_TOKENS),
+                                   continue_last=bool(prefill))
     text = reply.text
-    if '</think>' in text:  # (thinking left in the answer, though asked not to: some models' templates do)
+    if '</think>' in text:  # (what's after the thinking: the prefill was part of it, if any)
         text = text.rsplit('</think>', 1)[1]
+    elif prefill and keep_prefill and text.strip():
+        text = prefill + text
     text = re.sub(r'^\s*(?:\*\*)?summary(?:\*\*)?\s*:\s*', '', text.strip(), flags=re.IGNORECASE).strip()
     if not text:
         raise ValueError('the model spent all its room thinking, and wrote no summary' if reply.finish_reason ==

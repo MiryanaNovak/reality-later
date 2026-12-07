@@ -12,7 +12,7 @@ from test_prompts import cast, chat
 
 from rpapp.compaction import ANSWER, DEFAULT_INSTRUCTIONS, HEADER, Summary, SummaryStore, exchanges, \
     summarize, summary_messages
-from rpapp.connections import OpenRouterConnection, connection_store, session_for
+from rpapp.connections import Message, OpenRouterConnection, connection_store, session_for
 from rpapp.conversations import ConversationStore
 from rpapp.prompts import PromptPart, _compacted, build_prompt
 from rpapp.settings import CompactionSettings, ConnectionRef, Settings, SettingsStore
@@ -95,6 +95,35 @@ async def test_summarize(fake_model):
         'Mira asks for Brann.'
     assert await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira') == \
         'Seraphina points to the ferry.'
+
+
+async def test_summarize_with_a_prefill(fake_model):
+    """Settings › Compaction › Prefill: the start of the answer, for the model to go on from (empty or spaces: none).
+    The summary is what it adds, or the prefill and that with keep_prefill; after a </think>, what follows it."""
+    lines = ['Mira: Where is Brann?', 'Seraphina: *She points at the river.* "At the ferry."']
+    connection = FakeConnection(name='Fake')
+
+    async def summary(prefill: str, keep: bool = False, answer: str = ' asks for Brann; Seraphina points.') -> str:
+        fake_model.summaries = [answer]
+        return await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira',
+                               prefill=prefill, keep_prefill=keep)
+
+    assert await summary('  \n ', answer='Mira asks.') == 'Mira asks.'  # (only spaces: none)
+    assert fake_model.summary_calls[-1][-1].role == 'user' and fake_model.summary_continued[-1] is False
+
+    assert await summary('{{user}}  ') == 'asks for Brann; Seraphina points.'  # (only what it added)
+    assert fake_model.summary_calls[-1][-1] == Message(role='assistant', content='Mira')  # (filled, trimmed)
+    assert fake_model.summary_continued[-1] is True  # (asked to go on with it)
+    assert await summary('{{user}}', keep=True) == 'Mira asks for Brann; Seraphina points.'
+
+    # A prefill that opens the model's thinking: the summary is what follows it, kept or not
+    thought = 'Brann: the ferry. Keep it short.\n</think>\n\nMira asks for Brann; Seraphina points to the ferry.'
+    for keep in (False, True):
+        assert await summary('<think>\nWho: Mira, Seraphina.', keep=keep, answer=thought) == \
+            'Mira asks for Brann; Seraphina points to the ferry.'
+
+    with pytest.raises(ValueError, match='empty answer'):  # (the prefill alone isn't a summary)
+        await summary('Mira asks', keep=True, answer='   ')
 
 
 # --- in the prompt ------------------------------------------------------------------------------------------
@@ -373,6 +402,18 @@ async def test_their_own_connection(tmp_path, fake_model):
         await send(user, 'Hello.')
         await written(conversations, conversation.id, 1)
         assert fake_model.summary_calls[0][0].content == f'Sum up Seraphina and Mira.\n\n{ANSWER}'
+        assert fake_model.summary_calls[0][-1].role == 'user'  # (no prefill set)
+
+    turn_on(tmp_path, keep_full=2, batch=1, connection=ConnectionRef(id=cheap.id, name='Cheap'),
+            prefill='In short, {{user}}', keep_prefill=True)
+    fake_model.summaries = [' rests.']
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Goodnight.')
+        await written(conversations, conversation.id, 2)
+        assert fake_model.summary_calls[-1][-1] == Message(role='assistant', content='In short, Mira')
+        summaries = conversations.summaries.get(conversation.id).items.values()
+        assert 'In short, Mira rests.' in {s.text for s in summaries}
 
 
 # --- the prompt view, and Settings -------------------------------------------------------------------------
@@ -428,9 +469,15 @@ async def test_settings(tmp_path):
         await user.should_see(marker='compaction-reset')
         await user.should_see(marker='compaction-context-hint')
         assert user.find(marker='compaction-answer').elements.pop().text == ANSWER
+        prefill = user.find(marker='compaction-prefill').elements.pop()
+        assert prefill.value == '' and not prefill.props.get('placeholder')  # (empty: none, no default shown)
+        assert user.find(marker='compaction-keep-prefill').elements.pop().value is False
+        prefill.set_value('<think>\n')
+        user.find(marker='compaction-keep-prefill').elements.pop().set_value(True)
         settings.flush()
         assert settings.load().compaction == CompactionSettings(enabled=True, keep_full=20, batch=6,
-                                                                instructions='Short, please.')
+                                                                instructions='Short, please.', prefill='<think>\n',
+                                                                keep_prefill=True)
         user.find(marker='compaction-reset').click()
         settings.flush()
         assert settings.load().compaction.instructions == ''

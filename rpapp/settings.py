@@ -110,6 +110,8 @@ class CompactionSettings(BaseModel):
     keep_full: int = Field(12, ge=2, le=200)   # the last messages, always sent in full
     batch: int = Field(4, ge=1, le=50)         # exchanges swapped for their summaries at a time
     instructions: str = ''                     # '' = compaction.DEFAULT_INSTRUCTIONS
+    prefill: str = ''                          # the start of each summary, for the model to go on from ('': none)
+    keep_prefill: bool = False                 # it stays in the summary (else, only what the model added)
 
 
 class FormatSettings(BaseModel):

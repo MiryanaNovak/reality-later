@@ -461,16 +461,18 @@ class OpenRouterConnection(OpenAIStyleConnection):
 # ---------------------------------------------------------------------------
 
 async def generate_plainly(connection: Connection, messages: Sequence[Message],
-                           params: GenerationParams | None = None) -> Reply:
+                           params: GenerationParams | None = None, *, continue_last: bool = False) -> Reply:
     """A reply for background work (reformatting, summaries), with thinking turned off where it can be (OpenRouter):
     it only takes time, and the room of the answer (a reply's maximum length counts both). Models that must think
     refuse that: they're asked to think as little as they can, then as they like. `connection` is changed: give a
-    copy."""
+    copy. `continue_last`: the last message is the start of the answer (a prefill), to go on from."""
     efforts: list[str | None] = ['none', 'minimal', None] if isinstance(connection, OpenRouterConnection) else [None]
     for effort in efforts:
         if isinstance(connection, OpenRouterConnection):
             connection.reasoning_effort = effort
         try:
+            if continue_last:
+                return await connection.generate(messages, params, continue_last=True)
             return await connection.generate(messages, params)
         except ModelError as e:
             if e.status != 400 or effort == efforts[-1]:

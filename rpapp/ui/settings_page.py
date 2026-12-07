@@ -618,6 +618,16 @@ class SettingsSection:
         ui.label(SUMMARY_ANSWER).classes('prompt-text').mark('compaction-answer')
         ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who.') \
             .classes('text-sm muted')
+        form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem').props('stack-label') \
+            .classes('mt-4').mark('compaction-prefill')
+        ui.label('The start of each summary, written for the AI: it goes on from it, at the very end of the request. '
+                 'Empty, or only spaces: no prefill. {{char}}, {{user}} and the pronoun placeholders work here too. '
+                 'Not every model or server allows it: if summaries fail, or ignore it, empty it.') \
+            .classes('text-sm muted -mt-2')
+        form.switch(compaction, 'keep_prefill', 'Keep it in the summary').mark('compaction-keep-prefill')
+        ui.label('On, the summary starts with it. Off, it\'s only what the AI wrote after it. Either way, if the AI '
+                 'thinks first (a prefill can open its thinking: <think>), the summary is what follows its '
+                 'thinking.').classes('text-sm muted -mt-3')
 
     # -- the message format ------------------------------------------------------------------------------
 
