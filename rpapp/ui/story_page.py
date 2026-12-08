@@ -156,16 +156,18 @@ class StoryPage:
 
         @ui.refreshable
         def body() -> None:
-            self._body(body.refresh)
+            self._body(redraw)
 
-        body()
+        def redraw() -> None:  # (what's drawn is what the timer has seen: not drawn again for the same change)
+            seen['state'] = self._state()
+            body.refresh()
+
         seen = {'state': self._state()}
+        body()
 
         def look() -> None:  # (summaries written in the background: redrawn, unless one is being edited)
-            state = self._state()
-            if state != seen['state'] and not self.editing:
-                seen['state'] = state
-                body.refresh()
+            if self._state() != seen['state'] and not self.editing:
+                redraw()
 
         ui.timer(3, look)
 

@@ -611,6 +611,32 @@ HEAD = f'''
     area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
     document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
   }};
+  // A part of the page drawn again (Write again on the Story so far, a list after a delete...) stays where you are
+  // reading. NiceGUI (4.0) takes the old part out before putting the new one in: for a moment the page is shorter,
+  // and the browser scrolls up to fit, and its scroll anchoring follows what's taken out, up to the top. So while a
+  // change takes something out, the page keeps its height and the anchoring is off, until it's drawn again.
+  (() => {{
+    let timer = null;
+    const hold = () => {{
+      const root = document.documentElement, body = document.body;
+      if (!body) return;
+      body.style.minHeight = Math.max(parseFloat(body.style.minHeight) || 0, root.scrollHeight) + 'px';
+      root.style.overflowAnchor = body.style.overflowAnchor = 'none';
+      clearTimeout(timer);
+      timer = setTimeout(() => {{
+        body.style.minHeight = root.style.overflowAnchor = body.style.overflowAnchor = '';
+        timer = null;
+      }}, 500);
+    }};
+    const listen = () => {{
+      if (!window.socket) return setTimeout(listen, 50);
+      // (before NiceGUI's own handler: an update listing an element as null takes it out)
+      window.socket.onAny((event, change) => {{
+        if (event === 'update' && change && Object.values(change).includes(null)) hold();
+      }});
+    }};
+    listen();
+  }})();
   // Characters' cards (Row.golden): their summary cut with "…" at the last line that fits in the card. CSS can
   // only cut at a given number of lines: that number is worked out here, again whenever the card's size changes
   // (another width, a folder opened...). Each new card is found as it's added to the page.

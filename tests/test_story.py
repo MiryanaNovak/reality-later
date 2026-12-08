@@ -2,6 +2,8 @@
 See summary in a message's ⋯ menu, and the Story so far page; editing one (kept, marked as yours), writing one
 again."""
 
+import asyncio
+
 from nicegui import ui
 from nicegui.testing import user_simulation
 from test_chat import choose
@@ -135,6 +137,49 @@ async def test_story_so_far(tmp_path, fake_model):
         await user.open(f'/conversations/{conversation.id}')
         user.find(marker='bar-menu').click()
         await user.should_see('Story so far')
+
+
+async def test_written_again_drawn_once(tmp_path, fake_model, monkeypatch):
+    """Write again draws the page again once: the page's timer, which draws it again for summaries written in the
+    background, has seen that change. (Each time it's drawn, the browser keeps your place: theme.HEAD.)"""
+    from rpapp.ui import story_page
+    conversations, conversation, found = a_chat(tmp_path)
+    fake_model.summaries = ['Seraphina answers again, written again.']
+    drawn = []
+    body = story_page.StoryPage._body
+    monkeypatch.setattr(story_page.StoryPage, '_body', lambda self, redraw: (drawn.append(1), body(self, redraw)))
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}/story')
+        await user.should_see('Summary of 1.')
+        assert len(drawn) == 1
+        with user.scope(marker='summary-2'):
+            user.find(marker='summary-write').click()
+        await user.should_see('Seraphina answers again, written again.')
+        assert len(drawn) == 2
+        timer = next(e for e in user.client.layout.descendants()  # (the page's, not the update notice's)
+                     if isinstance(e, ui.timer) and e.callback.__qualname__.startswith('StoryPage.'))
+        timer.callback()  # (its turn: nothing new)
+        await asyncio.sleep(0.2)  # (a redraw would be done: NiceGUI's refresh runs as the loop's next task)
+        assert len(drawn) == 2
+
+        summaries = conversations.summaries.get(conversation.id)  # (one written in the background: drawn)
+        summaries.items[found[0].fingerprint] = Summary(text='Seraphina tends to Mira.', messages=list(found[0].ids))
+        conversations.summaries.save(summaries)
+        timer.callback()
+        await user.should_see('Seraphina tends to Mira.')
+        assert len(drawn) == 3
+
+
+def test_redraws_keep_the_place():
+    """A part of a page drawn again stays where you're reading (theme.HEAD's script, on every page): while an update
+    takes elements out, the page keeps its height and the browser's scroll anchoring is off, then both are let go."""
+    from rpapp.ui.theme import HEAD
+    script = HEAD[HEAD.index('<script>') + len('<script>'):HEAD.index('</script>')]
+    start = script.index('stays where you are')
+    keep = script[start:script.index('})();', start)]
+    for piece in ("socket.onAny(", "event === 'update'", "includes(null)", "root.scrollHeight", "minHeight",
+                  "overflowAnchor = 'none'", "clearTimeout(timer)", "setTimeout(() =>"):
+        assert piece in keep, piece
 
 
 async def test_without_compaction(tmp_path, fake_model):
