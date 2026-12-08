@@ -122,6 +122,31 @@ SEND_TOUCH_END_JS = '(e) => e.stopPropagation()'
 SEND_CLICK_JS = '() => { document.activeElement && document.activeElement.blur(); emit() }'
 FOCUS_JS = 'if (window.matchMedia("(pointer: fine)").matches) runMethod({id}, "focus", [])'
 
+# Following the chat: what comes in by itself (a reply, the memories' notices) moves the page only while you're at
+# its end, as you left it. Scrolled up to read, you stay there. (A scroll, yours or the page's, notes whether it's
+# at the end; what's added below doesn't scroll: you're still "at the end" until you scroll.) Opening the chat,
+# sending, asking for a version: to the end, whatever.
+FOLLOW_JS = '''window.rpFollowing = true;
+if (!window.rpFollowWatch) {
+  window.rpFollowWatch = true;
+  addEventListener("scroll", () => {
+    window.rpFollowing = document.documentElement.scrollHeight - innerHeight - window.scrollY < 120;
+  }, {passive: true});
+}'''
+# A reply in: shown from its start, down to the end of the page at most (a long one: its start under the top bar,
+# to read from there). Without a reply (`box` null): to the end. Only while following.
+FOLLOW_REPLY_JS = '''setTimeout(() => {
+  if (window.rpFollowing === false) return;
+  const box = %(box)s === null ? null : getHtmlElement(%(box)s);
+  const end = document.documentElement.scrollHeight - innerHeight;
+  let top = end;
+  if (box) {
+    const bar = document.querySelector(".q-header");
+    top = Math.min(end, box.getBoundingClientRect().top + window.scrollY - (bar ? bar.offsetHeight : 0) - 8);
+  }
+  window.scrollTo({top: Math.max(window.scrollY, top)});
+}, 150)'''
+
 FIRST_MESSAGES = 30  # drawn when the chat opens: the last ones
 MORE_MESSAGES = 30   # drawn each time you scroll up near the first one drawn
 
@@ -313,6 +338,7 @@ class ChatPage:
         else:
             self._show_status()
             self._show_memory_box()
+        self._js(FOLLOW_JS)
         self._scroll_to_bottom()
         self._js(OLDER_JS % {'control': self.older.id, 'list': self.list.id})
         if self.replies.vectors is not None:  # what isn't vectorized yet, in the background (vectors.py)
@@ -410,6 +436,11 @@ class ChatPage:
 
     def _scroll_to_bottom(self) -> None:
         self._js('setTimeout(() => window.scrollTo({top: document.body.scrollHeight}), 150)')
+
+    def _follow(self, box: ui.element | None = None) -> None:
+        """What came in by itself: shown, if you're at the end of the chat (FOLLOW_JS): `box`, a reply, from its
+        start; else the end."""
+        self._js(FOLLOW_REPLY_JS % {'box': 'null' if box is None else box.id})
 
     def _update_empty_hint(self) -> None:
         self.empty_hint.set_visibility(not self.conversation.messages)
@@ -801,11 +832,13 @@ class ChatPage:
             if job.details and job.details.finish_reason == 'length':
                 ui.notify('The reply was cut off at the max reply length. See its ⋯ menu, Details.',
                           type='warning')
+            # The reply, from its start (the end, for one extended: its new part); if you're at the end
+            reply = None if job.extend else job.version_of or (added[-1].id if added else None)
+            self._follow(self.boxes.get(reply) if reply else None)
             if (following := self.replies.running(self.conversation.id)) and following.kind == 'memory':
-                self._wait_for_memories(following)  # old messages left the prompt: memories come next
+                self._wait_for_memories(following, scroll=False)  # old messages left the prompt: memories come next
                 return
             self._js(FOCUS_JS.format(id=self.input.id))
-            self._scroll_to_bottom()
 
     # -- memories ----------------------------------------------------------------------
 
@@ -887,7 +920,9 @@ class ChatPage:
             return 0
         return ids.index(p.last) - ids.index(p.first) + 1
 
-    def _wait_for_memories(self, job: Job) -> None:
+    def _wait_for_memories(self, job: Job, *, scroll: bool = True) -> None:
+        """`scroll`: to the end, to see the notice (asked for: Generate memories now, Retry). Not right after a
+        reply: the page shows the reply (_reply_done)."""
         self._set_busy(True, stopping='Stop writing memories')
         self._show_marker()
         count = f' from {plural(len(job.reading), "message")}' if job.reading else ''
@@ -901,7 +936,8 @@ class ChatPage:
                     .props('flat dense no-caps').mark('memory-show')
         self._link(True, pulsing=True)
         job.on_progress(lambda j: None if progress.is_deleted else progress.set_text(j.progress))
-        self._scroll_to_bottom()
+        if scroll:
+            self._scroll_to_bottom()
         job.on_done(self._memories_done)
 
     def _memories_done(self, job: Job) -> None:
@@ -911,7 +947,7 @@ class ChatPage:
             self._set_busy(False)
             self._show_memory_box(job)
             self._js(FOCUS_JS.format(id=self.input.id))
-            self._scroll_to_bottom()
+            self._follow()  # (scrolled up to read: you stay there)
 
     def _show_memory_box(self, job: Job | None = None) -> None:
         """At the bottom: the memories written since your last message, or why they weren't.

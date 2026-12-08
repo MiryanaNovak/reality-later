@@ -249,7 +249,6 @@ HEAD = f'''
   .emoji-grid .q-btn.chosen {{ background: var(--tint); }}
   .tree-items {{ border-left: 2px solid var(--line); margin: 0 0 0 19px; padding-left: 4px; align-self: stretch; }}
   .tree-items .q-item {{ border-radius: 10px; }}
-  .panel.tree-focus {{ border-color: var(--q-primary); box-shadow: 0 0 0 1px var(--q-primary); }}
   .grid-card-title {{ font-weight: 600; width: 100%; overflow-wrap: anywhere; line-height: 1.3; }}
   .dialog-card {{ width: min(480px, calc(100vw - 32px)); max-width: none; border-radius: 14px; padding: 20px; gap: 14px; }}
   .browse-list {{ max-height: 55vh; overflow-y: auto; }}
@@ -611,22 +610,26 @@ HEAD = f'''
     area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
     document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
   }};
-  // A part of the page drawn again (Write again on the Story so far, a list after a delete...) stays where you are
+  // Where you are on a page. A part of the page drawn again (Write again on the Story so far, a list after a
+  // delete...) stays where you are
   // reading. NiceGUI (4.0) takes the old part out before putting the new one in: for a moment the page is shorter,
   // and the browser scrolls up to fit, and its scroll anchoring follows what's taken out, up to the top. So while a
   // change takes something out, the page keeps its height and the anchoring is off, until it's drawn again.
   (() => {{
     let timer = null;
+    const letGo = () => {{
+      const root = document.documentElement, body = document.body;
+      clearTimeout(timer);
+      timer = null;
+      if (body) body.style.minHeight = root.style.overflowAnchor = body.style.overflowAnchor = '';
+    }};
     const hold = () => {{
       const root = document.documentElement, body = document.body;
       if (!body) return;
       body.style.minHeight = Math.max(parseFloat(body.style.minHeight) || 0, root.scrollHeight) + 'px';
       root.style.overflowAnchor = body.style.overflowAnchor = 'none';
       clearTimeout(timer);
-      timer = setTimeout(() => {{
-        body.style.minHeight = root.style.overflowAnchor = body.style.overflowAnchor = '';
-        timer = null;
-      }}, 500);
+      timer = setTimeout(letGo, 500);
     }};
     const listen = () => {{
       if (!window.socket) return setTimeout(listen, 50);
@@ -636,6 +639,56 @@ HEAD = f'''
       }});
     }};
     listen();
+
+    // A page that opens at a place (tree_view.py: back from a conversation, the Conversations page, with its row
+    // where it was on the screen as you opened it, or mid-screen; or a group, under the top bar): put there as it's
+    // drawn, before the browser shows it. A row's place is noted as it's opened (for the tab). NiceGUI scrolls a
+    // new page to its top a frame later (sub_pages.py): put back, then left alone.
+    let noted = null;
+    try {{ noted = JSON.parse(sessionStorage.getItem('rp-row') || 'null'); }} catch (error) {{}}
+    document.addEventListener('click', (e) => {{
+      const row = e.target.closest && e.target.closest('[data-key]');
+      if (!row) return;
+      noted = {{key: row.dataset.key, top: row.getBoundingClientRect().top}};
+      try {{ sessionStorage.setItem('rp-row', JSON.stringify(noted)); }} catch (error) {{}}
+    }}, true);
+    const where = (page) => {{
+      const find = (name, key) => key ? page.querySelector('[' + name + '=' + JSON.stringify(key) + ']') : null;
+      const item = page.dataset.placeItem, row = find('data-key', item);
+      const target = row || find('data-group', page.dataset.placeGroup);
+      if (!target) return null;
+      const bar = document.querySelector('.q-header'), under = (bar ? bar.offsetHeight : 0) + 8;
+      const box = target.getBoundingClientRect();
+      const at = !row ? under : noted && noted.key === item ? noted.top : Math.max(under, (innerHeight - box.height) / 2);
+      return Math.max(0, Math.round(box.top + window.scrollY - at));
+    }};
+    const place = (page) => {{
+      letGo();  // (the page left keeps its height a moment: not this one's)
+      const y = where(page);
+      if (y === null || y === 0) return;
+      window.scrollTo(0, y);
+      let frames = 30;
+      const look = () => new ResizeObserver((entries, watch) => {{  // (each frame: after its scrolls, before it's shown)
+        watch.disconnect();
+        if (window.scrollY === 0) window.scrollTo(0, y);  // (NiceGUI's scroll to the top: undone, once)
+        else if (--frames > 0) requestAnimationFrame(look);
+      }}).observe(document.body);
+      requestAnimationFrame(look);
+    }};
+    new MutationObserver((records) => {{
+      for (const record of records) {{
+        for (const node of record.addedNodes) {{
+          if (node.nodeType !== 1) continue;
+          const page = node.matches('[data-place-item], [data-place-group]') ? node
+            : node.querySelector('[data-place-item], [data-place-group]');
+          if (page && !page.rpPlaced) {{
+            page.rpPlaced = true;
+            place(page);
+            return;
+          }}
+        }}
+      }}
+    }}).observe(document.documentElement, {{childList: true, subtree: true}});
   }})();
   // Characters' cards (Row.golden): their summary cut with "…" at the last line that fits in the card. CSS can
   // only cut at a given number of lines: that number is worked out here, again whenever the card's size changes

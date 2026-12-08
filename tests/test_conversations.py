@@ -147,6 +147,9 @@ async def test_tree_order_and_opening_a_chat(setup):
 
 
 async def test_conversation_count_link_focuses_the_character(setup):
+    """A character's "2 conversations": the Conversations page opens with their group open, under the top bar
+    (theme.py, from the tree's data-place-group: drawn there, not scrolled to). Not highlighted: it's just where
+    you are."""
     user, conversations, characters, personas = setup
     seraphina, kestrel = new_character('Seraphina'), new_character('Kestrel')
     characters.save(seraphina)
@@ -163,8 +166,12 @@ async def test_conversation_count_link_focuses_the_character(setup):
         user.find(marker='conversations-link').click()
     await user.should_see(marker=f'group-{kestrel.id}')
     groups = {m: e for e in user.find(ui.expansion).elements for m in e._markers if m.startswith('group-')}
-    assert groups[f'group-{kestrel.id}'].value is True and 'tree-focus' in groups[f'group-{kestrel.id}'].classes
+    assert groups[f'group-{kestrel.id}'].value is True
     assert groups[f'group-{seraphina.id}'].value is False
+    assert not any('tree-focus' in g.classes for g in groups.values())
+    assert groups[f'group-{kestrel.id}'].props['data-group'] == kestrel.id
+    [page] = [e for e in user.client.layout.descendants() if 'data-place-group' in e.props]
+    assert (page.props['data-place-group'], page.props['data-place-item']) == (kestrel.id, '')
 
 
 async def test_delete_and_missing_profiles(setup):

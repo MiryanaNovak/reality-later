@@ -247,6 +247,41 @@ async def test_memories_after_old_messages_leave_the_prompt(tmp_path, fake_model
         assert prompt.report.memories[0].reason == 'keyword "Brann" in the last message'
 
 
+async def test_what_comes_in_by_itself_follows_only_at_the_end(tmp_path, fake_model, monkeypatch):
+    """A reply, then the memories' notices: the page shows them only while you're at the end of the chat, as you
+    left it (FOLLOW_JS notes it as you scroll): the reply from its start, not the end of the page; the memories,
+    being generated then generated, don't scroll to the end. Sending does, whatever."""
+    from rpapp.ui import chat_page
+    sent = []
+    monkeypatch.setattr(chat_page.ChatPage, '_js', lambda self, code: sent.append(code))
+    to_end = 'window.scrollTo({top: document.body.scrollHeight})'
+    conversations, conversation = make_chat(tmp_path, context=390)
+    fake_model.memory_answers = [ADD_BRANN]
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await user.should_see(marker='chat-input')
+        assert chat_page.FOLLOW_JS in sent  # (following, as it opens at the end)
+        await send(user, 'Hello.')
+
+        fake_model.memory_gate = asyncio.Event()
+        del sent[:]
+        user.find(marker='chat-input').type(LONG + 'Brann helped me cross.')
+        user.find(marker='send').click()
+        await user.should_see('Generating memories from 3 messages')
+        reply = conversations.load(conversation.id).messages[-1]
+        box = next(e for e in user.client.layout.descendants() if f'message-{reply.id}' in e._markers)
+        sending, *rest = [code for code in sent if to_end in code or 'rpFollowing' in code]
+        assert to_end in sending  # (sent: to the end, to see "Replying…")
+        assert rest == [chat_page.FOLLOW_REPLY_JS % {'box': box.id}]  # (in: from its start, if following)
+
+        del sent[:]
+        fake_model.memory_gate.set()
+        await settled(user)
+        await user.should_see('Memories generated from 3 messages: 1 new.')
+        assert [code for code in sent if to_end in code or 'rpFollowing' in code] == \
+            [chat_page.FOLLOW_REPLY_JS % {'box': 'null'}]  # (to the end, only if you're there)
+
+
 async def test_memory_calls_know_what_the_lore_books_say(tmp_path, fake_model):
     """The entries the messages bring in, as a reply would get them: the character's books and the persona's,
     those always in, all the messages scanned whatever the scan depth. Not the others, nor those switched off."""

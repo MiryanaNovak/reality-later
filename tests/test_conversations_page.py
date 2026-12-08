@@ -91,20 +91,43 @@ async def test_the_device_keeps_it(setup):  # noqa: F811
 
 
 async def test_the_group_to_open(setup):  # noqa: F811
-    """From a chat, back: its character's group, or its persona's, as they're grouped."""
+    """From a chat, back: its character's group, or its persona's, as they're grouped, open; the page opens
+    where that conversation is (theme.py, from the tree's data-place-item and data-place-group: its row where
+    it was on the screen as you opened it), as it opens: the tree's own element, not redrawn with the list (after
+    a delete), or grouped otherwise. Nothing highlighted."""
     user, conversations, characters, personas = setup
     (seraphina, kestrel), (mira, wren), chats = cast(conversations, characters, personas)
-    await user.open(f'/conversations/{chats["k-mira"].id}')
+    chat = chats['k-mira']
+
+    def page():
+        [element] = [e for e in user.client.layout.descendants() if 'data-place-item' in e.props]
+        return element
+
+    await user.open(f'/conversations/{chat.id}')
     await user.should_see(marker='chat-input')
     user.find(marker='bar-back').click()
     await user.should_see(marker=f'group-{kestrel.id}')
-    assert one(user, f'group-{kestrel.id}').value is True and 'tree-focus' in one(user, f'group-{kestrel.id}').classes
+    assert one(user, f'group-{kestrel.id}').value is True and 'tree-focus' not in one(user, f'group-{kestrel.id}').classes
     assert one(user, f'group-{seraphina.id}').value is False
+    assert one(user, f'row-{chat.id}').props['data-key'] == chat.id  # (what theme.py looks for)
+    placing = page()
+    assert (placing.props['data-place-group'], placing.props['data-place-item']) == (kestrel.id, chat.id)
+
+    open_groups(user, seraphina.id)  # deleting another one: the page redrawn, where you are
+    with user.scope(marker=f'row-{chats["s-mira"].id}'):
+        user.find(marker='actions').click()  # (its ⋮: the menu, built as it opens)
+        user.find(marker='menu-delete').click()
+    await user.should_see(marker='confirm-dialog')
+    with user.scope(marker='confirm-dialog'):
+        user.find(kind=ui.button, content='Delete').click()
+    await user.should_not_see(marker=f'row-{chats["s-mira"].id}')
+    assert page() is placing
 
     one(user, 'conversations-by').set_value('persona')
     await user.should_see(marker=f'group-{mira.id}')
-    assert one(user, f'group-{mira.id}').value is True and 'tree-focus' in one(user, f'group-{mira.id}').classes
+    assert one(user, f'group-{mira.id}').value is True and 'tree-focus' not in one(user, f'group-{mira.id}').classes
     assert one(user, f'group-{wren.id}').value is False
+    assert page() is placing
 
     user.http_client.cookies.set('rp_conversations_by', 'persona')
     await user.open(f'/conversations?character={kestrel.id}')  # (a character's link, grouped by persona)

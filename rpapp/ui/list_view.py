@@ -176,6 +176,7 @@ def render_row(item: T, row: Row, *, key: str, on_open: Callable[[T], Any] | Non
     """A row. `lazy_menu`: its ⋮ menu built as it's opened (actions_menu), for long lists."""
     open_item = (lambda: on_open(item)) if on_open else None
     with ui.item(on_click=open_item).mark(f'row-{key}').classes('opacity-60' if row.dimmed else '') as element:
+        element.props['data-key'] = key  # (its place on the screen as it's opened, noted: theme.py, tree_view.py)
         if row.thumb:
             with ui.item_section().props('avatar'):
                 picture = thumbnail(row.thumb_label or row.title, row.image)

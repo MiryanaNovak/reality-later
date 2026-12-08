@@ -178,7 +178,14 @@ def test_redraws_keep_the_place():
     start = script.index('stays where you are')
     keep = script[start:script.index('})();', start)]
     for piece in ("socket.onAny(", "event === 'update'", "includes(null)", "root.scrollHeight", "minHeight",
-                  "overflowAnchor = 'none'", "clearTimeout(timer)", "setTimeout(() =>"):
+                  "overflowAnchor = 'none'", "clearTimeout(timer)", "setTimeout(letGo, 500)"):
+        assert piece in keep, piece
+    # A page that opens at a place (tree_view.py): put there as it's drawn (a MutationObserver, as NiceGUI adds
+    # the page), at the row noted as it was opened; NiceGUI's scroll to the top of a new page undone
+    for piece in ("closest('[data-key]')", "sessionStorage.setItem('rp-row'", "page.dataset.placeItem",
+                  "'data-group'", "noted.key === item ? noted.top", "new MutationObserver(",
+                  "'[data-place-item], [data-place-group]'", "page.rpPlaced", "letGo();",
+                  "if (window.scrollY === 0) window.scrollTo(0, y);"):
         assert piece in keep, piece
 
 

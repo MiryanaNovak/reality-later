@@ -6,12 +6,18 @@
         row=lambda conversation: Row(title=conversation.title, ...),
         on_open=open_chat,
         actions=[Action('Delete', delete, danger=True)],
-        focus='seraphina',   # this group starts open, highlighted and scrolled into view
+        focus='seraphina',   # this group starts open, and in view
+        focus_item=conversation_id,  # and this item: where it was on the screen when it was opened
         search=lambda conversation: conversation.title,   # optional
         noun='conversation',
     )
 
 Groups and items are drawn with the same Row description as ListView (see list_view.py).
+Coming back to the tree from an item (a conversation, then its back arrow), the page opens where that item is:
+its row where it was on the screen as you opened it (in the same tab), or mid-screen; it's drawn there, not
+scrolled to (theme.py, from the tree's data-place-item and data-place-group). Only as the page opens: redrawn
+(after a delete...), it stays where you are.
+
 Groups show in the order given; which ones are open is kept when the tree is refreshed, and, with `opened`
 (opened.py), while you go to another page and back (for the browser tab) and in a cookie (for the device).
 A row's or a group's picture can open a page of its own (Row.thumb_link): a click on it doesn't open the row,
@@ -54,6 +60,7 @@ class TreeView(Generic[T]):
                  on_open: Callable[[T], Any] | None = None,
                  actions: Sequence[Action[T]] = (),
                  focus: str = '',
+                 focus_item: str = '',
                  empty_title: str = 'Nothing here yet',
                  empty_text: str = '',
                  search: Callable[[T], str] | None = None,
@@ -62,14 +69,15 @@ class TreeView(Generic[T]):
                  opened: Opened | None = None) -> None:
         self._groups, self._key, self._row, self._on_open = groups, key, row, on_open
         self._actions = list(actions)
-        self._focus = focus
         self._opened = opened
         self._open: set[str] = opened.keys() if opened is not None else set()  # (opened's own: kept as it changes)
         if focus:
             self._set_open(focus, True)
         self._empty_title, self._empty_text = empty_title, empty_text
         self._search, self._search_from, self._noun = search, search_from, noun
-        with ui.column().classes('w-full gap-3'):
+        with ui.column().classes('w-full gap-3') as page:
+            if focus or focus_item:  # (where the page opens: theme.py; as it opens, not when it's redrawn)
+                page.props['data-place-group'], page.props['data-place-item'] = focus, focus_item
             self.search_box = ui.input(placeholder='Search').props('clearable outlined dense debounce=250') \
                 .classes('w-full').mark(f'{noun}-search')
             with self.search_box.add_slot('prepend'):
@@ -78,8 +86,7 @@ class TreeView(Generic[T]):
             self._render()
 
     def focus(self, key: str) -> None:
-        """Open, highlight and bring into view this group from the next refresh on ('': none)."""
-        self._focus = key
+        """Open this group from the next refresh on ('': none). (Not scrolled to: where you are stays.)"""
         if key:
             self._set_open(key, True)
 
@@ -116,14 +123,12 @@ class TreeView(Generic[T]):
         else:
             query, shown = '', [(group, group.items) for group in groups]
 
-        focused = None
         filled: set[str] = set()  # (the groups whose rows are built)
         with ui.column().classes('w-full gap-3'):
             for group, items in shown:
-                is_focus = group.key == self._focus and not query
                 expansion = ui.expansion(value=bool(query) or group.key in self._open) \
-                    .classes('panel fold tree-group' + (' tree-focus' if is_focus else '')) \
-                    .mark(f'group-{group.key}')
+                    .classes('panel fold tree-group').mark(f'group-{group.key}')
+                expansion.props['data-group'] = group.key  # (where the page opens: theme.py)
 
                 def fill(expansion: ui.expansion = expansion, items: list[T] = items, key: str = group.key) -> None:
                     """The group's rows, built the first time it's open."""
@@ -150,12 +155,6 @@ class TreeView(Generic[T]):
                     self._group_header(row)
                 if expansion.value:
                     fill()
-                if is_focus:
-                    focused = expansion
-
-        if focused is not None:  # once the page is drawn in the browser, bring the group into view
-            ui.timer(0.3, lambda: ui.run_javascript(
-                f'getHtmlElement({focused.id})?.scrollIntoView({{block: "start", behavior: "smooth"}})'), once=True)
 
     @staticmethod
     def _group_header(row: Row) -> None:

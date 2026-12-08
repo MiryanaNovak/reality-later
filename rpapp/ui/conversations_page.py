@@ -3,6 +3,7 @@
     /conversations                     the tree; groups and their conversations, most recently updated first
     /conversations?character=<id>      the same, with that character's group open and in view
         &persona=<id>                  (and that persona's, when they're grouped by persona)
+        &conversation=<id>             (and the page where that conversation is: back from its chat)
     /conversations/<conversation id>   the chat (see chat_page.py)
     /conversations/<conversation id>/memories   what the AI remembers of it (memories_page.py)
 
@@ -61,9 +62,10 @@ class ConversationsSection:
 
     # -- the tree --------------------------------------------------------------------
 
-    def list_page(self, character: str = '', persona: str = '') -> None:
+    def list_page(self, character: str = '', persona: str = '', conversation: str = '') -> None:
         """`character` and `persona` (from ?character=...&persona=...): the group to open and bring into view, the
-        one of the grouping chosen."""
+        one of the grouping chosen. `conversation` (back from its chat): the page opens where it is, its row where
+        it was on the screen as you opened it (tree_view.py)."""
         page_bar('Conversations')
         wanted = {'character': character, 'persona': persona}
 
@@ -82,6 +84,7 @@ class ConversationsSection:
             on_open=lambda conversation: ui.navigate.to(f'{self.path}/{conversation.id}'),
             actions=self._actions(lambda: tree.refresh()),
             focus=wanted[self.grouping.get()],
+            focus_item=conversation,
             empty_title='No conversations yet',
             empty_text='Start one from a character: open Characters and press New chat on a card.',
             search=self._search_text,
@@ -239,4 +242,5 @@ class ConversationsSection:
             return
         ChatPage(conversation, store=self.store, characters=self.characters, personas=self.personas,
                  replies=self.replies,
-                 back=f'{self.path}?character={conversation.character.id}&persona={conversation.persona.id}').build()
+                 back=f'{self.path}?character={conversation.character.id}&persona={conversation.persona.id}'
+                      f'&conversation={conversation.id}').build()
