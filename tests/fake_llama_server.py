@@ -4,6 +4,7 @@
 It records what it was started with and each request it got beside the model file (<model>.starts.jsonl,
 <model>.requests.jsonl). FAKE_LLAMA in its environment makes it misbehave: 'no-run' (it can't run on this
 computer), 'crash-start' (it stops while loading the model), 'crash-answer' (it stops when asked something).
+FAKE_CARDS: the graphics cards --list-devices finds, "Vulkan0=its name=MiB=MiB free;Vulkan1=..." (none if empty).
 """
 import json
 import os
@@ -21,6 +22,8 @@ HELP = '''usage: llama-server [options]
 -a, --alias STRING       model name for the API
 --api-key KEY            API key to use for authentication
 --no-webui               disable the Web UI
+-dev, --device <dev1,..>  comma-separated list of devices to use for offloading
+--list-devices           print list of available devices and exit
 '''
 LOADING = 0.3  # seconds of 503 at /health
 SUMMARY = 'Mira asks for Brann; Seraphina says he left for Eldmoor, so they must cross the old bridge before dusk.'
@@ -43,6 +46,15 @@ def main(args):
         return
     if '--help' in args:
         print(HELP)
+        return
+    if '--list-devices' in args:  # (as llama.cpp prints them)
+        cards = [c.split('=') for c in os.environ.get('FAKE_CARDS', '').split(';') if c]
+        print(f'ggml_vulkan: Found {len(cards)} Vulkan devices:', file=sys.stderr)
+        print('Available devices:')
+        for card, name, total, free in cards:
+            print(f'  {card}: {name} ({total} MiB, {free} MiB free)')
+        if not cards:
+            print('  (none)')
         return
     model = option(args, '-m', '--model')
     with open(model + '.starts.jsonl', 'a', encoding='utf-8') as f:

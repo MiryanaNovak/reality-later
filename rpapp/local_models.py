@@ -2,9 +2,11 @@
 
 What it takes, downloaded from the connection's page into the models folder (paths.Places.models), once:
 
-    llama.cpp       the program that runs the models: its ready-made CPU build for this computer (Linux x64,
-                    Windows x64, macOS), from its releases on GitHub, unpacked
-                        <models>/llama.cpp/<release>-<platform>/
+    llama.cpp       the program that runs the models: its ready-made build for this computer (Linux x64,
+                    Windows x64, macOS), from its releases on GitHub, unpacked; the one for the processor (CPU),
+                    or, on Linux and Windows, the one for graphics cards (Vulkan), as the connection says
+                        <models>/llama.cpp/<release>-<platform>/          (linux-x64, windows-x64...)
+                        <models>/llama.cpp/<release>-<platform>-vulkan/   (linux-x64-vulkan, windows-x64-vulkan)
     the model       one file (GGUF), from Hugging Face (or its mirror, as for vector search's models)
                         <models>/local/<key>/<file>.gguf
 
@@ -18,7 +20,10 @@ Running it
 ----------
 When a call comes (LocalConnection), llama.cpp's server is started with the model (LocalModels.use()): on
 127.0.0.1, on a free port, with a random key (other programs on the computer can't use it), and the
-connection's context size and threads; one request at a time. The call waits until the model is loaded. The
+connection's context size and threads; one request at a time. On a graphics card (runs_on 'vulkan'): the
+Vulkan build, with --device, the card the connection names (its name kept beside its number, which can change:
+found again by its name); llama.cpp puts as much of the model on it as its memory holds (its --fit), the rest
+on the processor. Which cards there are, llama.cpp's Vulkan build says (--list-devices: cards()). The call waits until the model is loaded. The
 server is stopped once it's been idle for the connection's idle time (its memory freed), when the app quits,
 or to start it again with other settings; if it stopped by itself (crashed), the next call starts it again.
 What it printed is kept in <models>/llama.cpp/server.log, for when something goes wrong.
@@ -35,6 +40,7 @@ import json
 import logging
 import os
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -147,6 +153,10 @@ def size_text(megabytes: float) -> str:
     return f'{megabytes / 1000:.1f} GB' if megabytes >= 1000 else f'{megabytes:.0f} MB'
 
 
+RunsOn = Literal['cpu', 'vulkan']
+RUNS_ON: dict[str, str] = {'cpu': 'Processor (CPU)', 'vulkan': 'Graphics card (Vulkan)'}
+
+
 def platform_key(system: str | None = None, machine: str | None = None) -> str:
     """This computer, as the catalog names llama.cpp's builds: 'linux-x64', 'windows-x64', 'macos-arm64'..."""
     system = system or sys.platform
@@ -157,12 +167,20 @@ def platform_key(system: str | None = None, machine: str | None = None) -> str:
     return f'{name}-{arch}'
 
 
+def build_key(runs_on: str = 'cpu', platform_key_: str | None = None) -> str:
+    """The build of llama.cpp for this computer that runs on that: 'linux-x64', or 'linux-x64-vulkan'."""
+    key = platform_key_ or platform_key()
+    return f'{key}-vulkan' if runs_on == 'vulkan' else key
+
+
 PLATFORM_NAMES = {'linux': 'Linux', 'windows': 'Windows', 'macos': 'macOS'}
 
 
 def platform_name(key: str) -> str:
+    """'Linux (x64)'; a Vulkan build's: 'Linux (x64), for graphics cards (Vulkan)'."""
+    key, vulkan = (key[:-len('-vulkan')], True) if key.endswith('-vulkan') else (key, False)
     system, _, arch = key.partition('-')
-    return f'{PLATFORM_NAMES.get(system, system)} ({arch})'
+    return f'{PLATFORM_NAMES.get(system, system)} ({arch})' + (', for graphics cards (Vulkan)' if vulkan else '')
 
 
 # --- downloading --------------------------------------------------------------------------------------
@@ -302,6 +320,56 @@ def try_server(server: Path) -> tuple[str, list[str]]:
 OPTIONAL = ('--no-webui', '--alias', '--parallel')  # used only when this llama.cpp knows them
 
 
+@dataclass(frozen=True)
+class Card:
+    """A graphics card llama.cpp's Vulkan build can use."""
+    id: str          # 'Vulkan0': what --device takes (the number can change: a card added, a driver updated)
+    name: str        # 'NVIDIA GeForce RTX 3060'
+    memory_mb: int   # its memory (MiB; shared with the processor for one built in)
+    free_mb: int
+
+    @property
+    def label(self) -> str:
+        """'NVIDIA GeForce RTX 3060 · 12 GB of memory' (as cards are sold: 1 GB, 1024 MiB)."""
+        gb = f'{self.memory_mb / 1024:.1f}'.removesuffix('.0')
+        return f'{self.name} · {gb} GB of memory' if self.memory_mb >= 1024 else \
+            f'{self.name} · {self.memory_mb} MB of memory'
+
+
+CARD_LINE = re.compile(r'^\s*([A-Za-z][\w-]*\d+):\s+(.+?)\s+\((\d+) MiB, (\d+) MiB free\)\s*$')
+
+
+def parse_cards(text: str) -> list[Card]:
+    """From what --list-devices prints: "  Vulkan0: NVIDIA GeForce RTX 3060 (12288 MiB, 11800 MiB free)" (none:
+    "  (none)")."""
+    return [Card(m[1], m[2], int(m[3]), int(m[4])) for line in text.splitlines() if (m := CARD_LINE.match(line))]
+
+
+def list_cards(server: Path) -> list[Card]:
+    """The graphics cards this llama.cpp can use (DownloadError: it couldn't say)."""
+    try:
+        done = subprocess.run([str(server), '--list-devices'], capture_output=True, text=True, timeout=60,
+                              cwd=server.parent, env=_environment(server.parent), errors='replace',
+                              **_child_options())
+    except (OSError, subprocess.SubprocessError) as e:
+        raise DownloadError(f'llama.cpp couldn\'t look for graphics cards: {e}') from None
+    if done.returncode != 0:
+        said = (done.stdout + done.stderr).strip()
+        raise DownloadError(f'llama.cpp couldn\'t look for graphics cards: {said[-400:] or done.returncode}')
+    return parse_cards(done.stdout)
+
+
+def pick_card(cards: Sequence[Card], card: str = '', card_name: str = '') -> Card | None:
+    """The card a connection names: by its name (the same number first, of two alike), else its number; none
+    named, the first. None: it isn't there (or there's none)."""
+    if card_name:
+        alike = [c for c in cards if c.name == card_name]
+        return next((c for c in alike if c.id == card), alike[0] if alike else None)
+    if card:
+        return next((c for c in cards if c.id == card), None)
+    return cards[0] if cards else None
+
+
 # --- the installed files ------------------------------------------------------------------------------
 
 def program_folder(models_dir: Path, llama: LlamaCpp, platform_key_: str) -> Path:
@@ -345,6 +413,7 @@ def model_installed(models_dir: Path, model: LocalModel) -> bool:
 class Download:
     """A model (and llama.cpp, if it isn't there yet) being downloaded."""
     model: LocalModel
+    runs_on: str = 'cpu'      # which llama.cpp: for the processor, or graphics cards
     total: int = 0
     done: int = 0
     step: str = ''            # what's being downloaded: 'llama.cpp', the model's name; 'trying llama.cpp'
@@ -355,7 +424,7 @@ class Download:
 class Server:
     """llama.cpp's server running, with a model."""
     model: LocalModel
-    settings: tuple             # (context, threads): to start it again when they change
+    settings: tuple             # (context, threads, runs on, card): to start it again when they change
     process: subprocess.Popen
     port: int
     key: str
@@ -382,6 +451,7 @@ class LocalModels:
         self.downloads: dict[str, Download] = {}
         self.problems: dict[str, str] = {}  # by model: why the last download or start failed
         self.servers: dict[str, Server] = {}
+        self.cards: dict[str, list[Card]] = {}  # by build: the graphics cards its llama.cpp found (find_cards())
         self._locks: dict[int, asyncio.Lock] = {}  # (by event loop: the tests run several)
         self._watcher: asyncio.Task | None = None
         self.catalog: Callable[[], Catalog] = catalog
@@ -391,43 +461,63 @@ class LocalModels:
 
     # -- state
 
-    def state(self, model: LocalModel) -> Literal['unsupported', 'unpinned', 'downloading', 'installed',
-                                                  'missing']:
-        llama = self.catalog().llama_cpp
+    def state(self, model: LocalModel, runs_on: str = 'cpu') -> Literal['unsupported', 'unpinned', 'downloading',
+                                                                        'installed', 'missing']:
+        """The model and the llama.cpp it runs with (for the processor, or graphics cards): 'unsupported', none
+        for this computer; 'unpinned', not recorded yet (tools/pin_local_models.py)..."""
+        llama, key = self.catalog().llama_cpp, build_key(runs_on)
         if self.downloads.get(model.key):
             return 'downloading'
-        if llama.release and llama.builds.get(platform_key()) is None:
+        if llama.release and llama.builds.get(key) is None:
             return 'unsupported'
-        if not model.pinned or llama.build(platform_key()) is None:
+        if not model.pinned or llama.build(key) is None:
             return 'unpinned'
-        return 'installed' if self.installed(model) else 'missing'
+        return 'installed' if self.installed(model, runs_on) else 'missing'
 
-    def installed(self, model: LocalModel) -> bool:
-        if self.models_dir is None:
-            return False
-        return bool(installed_program(self.models_dir, self.catalog().llama_cpp, platform_key())) and \
+    def offers(self, runs_on: str) -> bool:
+        """Whether there's a llama.cpp for this computer that runs on that (recorded yet or not)."""
+        return build_key(runs_on) in self.catalog().llama_cpp.builds
+
+    def installed(self, model: LocalModel, runs_on: str = 'cpu') -> bool:
+        return self.program_installed(runs_on) and self.models_dir is not None and \
             model_installed(self.models_dir, model)
 
-    def to_download(self, model: LocalModel) -> int:
+    def program_installed(self, runs_on: str = 'cpu') -> bool:
+        return self.models_dir is not None and \
+            bool(installed_program(self.models_dir, self.catalog().llama_cpp, build_key(runs_on)))
+
+    def to_download(self, model: LocalModel, runs_on: str = 'cpu') -> int:
         """Bytes to download for it: the model's, and llama.cpp's if it isn't there yet."""
-        llama = self.catalog().llama_cpp
-        build = llama.build(platform_key())
-        program = 0 if self.models_dir and installed_program(self.models_dir, llama, platform_key()) or \
-            build is None else build.size
+        build = self.catalog().llama_cpp.build(build_key(runs_on))
+        program = 0 if self.program_installed(runs_on) or build is None else build.size
         return program + (0 if self.models_dir and model_installed(self.models_dir, model) else model.file.size)
+
+    async def find_cards(self, *, again: bool = False) -> list[Card]:
+        """The graphics cards llama.cpp's Vulkan build finds here: asked once (`again`: asked again). DownloadError:
+        that build isn't downloaded, or it couldn't say."""
+        key = build_key('vulkan')
+        if not again and key in self.cards:
+            return self.cards[key]
+        info = installed_program(self.models_dir, self.catalog().llama_cpp, key) if self.models_dir else {}
+        if not info:
+            raise DownloadError('llama.cpp\'s build for graphics cards isn\'t downloaded yet')
+        folder = program_folder(self.models_dir, self.catalog().llama_cpp, key)
+        self.cards[key] = await asyncio.to_thread(list_cards, folder / info['server'])
+        return self.cards[key]
 
     # -- downloading
 
-    def start_download(self, model: LocalModel, source: str = 'huggingface') -> Download:
-        """Download it, in the background (the one already going, if it is)."""
+    def start_download(self, model: LocalModel, source: str = 'huggingface', runs_on: str = 'cpu') -> Download:
+        """Download it, and the llama.cpp it runs with, in the background (the download of it already going, if
+        one is)."""
         if (going := self.downloads.get(model.key)) is not None:
             return going
-        state = self.downloads[model.key] = Download(model)
+        state = self.downloads[model.key] = Download(model, runs_on)
         self.problems.pop(model.key, None)
 
         async def run() -> None:
             try:
-                await self.install(model, source, state)
+                await self.install(model, source, state, runs_on=runs_on)
             except asyncio.CancelledError:
                 pass
             except DownloadError as e:
@@ -446,22 +536,24 @@ class LocalModels:
             going.task.cancel()
 
     async def install(self, model: LocalModel, source: str = 'huggingface', state: Download | None = None, *,
-                      client: httpx.AsyncClient | None = None) -> None:
-        """llama.cpp for this computer if it isn't there yet (tried at once), then the model: downloaded, checked."""
+                      runs_on: str = 'cpu', client: httpx.AsyncClient | None = None) -> None:
+        """llama.cpp for this computer if it isn't there yet (tried at once), the one for the processor or for
+        graphics cards, then the model: downloaded, checked."""
         from .embeddings import SOURCES
         if self.models_dir is None:
             raise DownloadError('Local models aren\'t set up in this app')
-        llama, key = self.catalog().llama_cpp, platform_key()
+        llama, key = self.catalog().llama_cpp, build_key(runs_on)
         build = llama.build(key)
         if build is None:
             raise DownloadError(f'There\'s no ready-made llama.cpp for this computer ({platform_name(key)})'
                                 if llama.release and key not in llama.builds else
-                                'llama.cpp can\'t be downloaded yet: its files\' fingerprints aren\'t recorded '
-                                '(tools/pin_local_models.py)')
+                                f'llama.cpp{" for graphics cards" if runs_on == "vulkan" else ""} can\'t be '
+                                'downloaded yet: its files\' fingerprints aren\'t recorded (tools/pin_local_models.py'
+                                f'{" --builds" if runs_on == "vulkan" else ""})')
         if not model.pinned:
             raise DownloadError(f'{model.name} can\'t be downloaded yet: its file\'s fingerprint isn\'t recorded '
                                 '(tools/pin_local_models.py)')
-        state = state or Download(model)
+        state = state or Download(model, runs_on)
         need_program = not installed_program(self.models_dir, llama, key)
         state.total = (build.size if need_program else 0) + model.file.size
         owned = client is None
@@ -504,6 +596,7 @@ class LocalModels:
                 raise DownloadError(f'{build.file} has no {SERVER} in it: refused')
             server.chmod(server.stat().st_mode | stat.S_IXUSR)
             version, known = await asyncio.to_thread(try_server, server)
+            self.cards.pop(key, None)  # (its cards: asked again, of this one)
             (partial / INSTALLED).write_text(json.dumps({
                 'file': build.file, 'sha256': build.sha256, 'server': server.relative_to(partial).as_posix(),
                 'version': version, 'options': known}, indent=2), encoding='utf-8')
@@ -561,10 +654,15 @@ class LocalModels:
                              f'one on the connection\'s page')
         if self.models_dir is None:
             raise ModelError('Local models aren\'t set up in this app')
-        if not self.installed(model):
-            raise ModelError(f'{model.name} isn\'t downloaded yet: download it on the page of the connection '
+        if not self.installed(model, connection.runs_on):
+            program = 'llama.cpp for graphics cards' if connection.runs_on == 'vulkan' else 'llama.cpp'
+            what = program if model_installed(self.models_dir, model) else model.name
+            raise ModelError(f'{what} isn\'t downloaded yet: download it on the page of the connection '
                              f'"{connection.name}" (Connections)')
-        settings = (connection.context_window or DEFAULT_CONTEXT, connection.threads)
+        card = ''
+        if connection.runs_on == 'vulkan':
+            card = (await self._card(connection)).id
+        settings = (connection.context_window or DEFAULT_CONTEXT, connection.threads, connection.runs_on, card)
         async with self._locks.setdefault(id(asyncio.get_running_loop()), asyncio.Lock()):
             server = self.servers.get(model.key)
             if server is not None and (not server.alive or (server.settings != settings and not server.busy)):
@@ -585,13 +683,30 @@ class LocalModels:
                 self._watcher = asyncio.create_task(self._unload_idle(), name='local models: unload idle')
             return server
 
+    async def _card(self, connection: LocalConnection) -> Card:
+        """The graphics card the connection names (ModelError: there's none, or not that one)."""
+        try:
+            cards = await self.find_cards()
+        except DownloadError as e:
+            raise ModelError(str(e)) from None
+        found = pick_card(cards, connection.card, connection.card_name)
+        if found is None:
+            self.cards.pop(build_key('vulkan'), None)  # (asked again next time: a card may come back)
+            page = f'on the page of the connection "{connection.name}" (Connections)'
+            if not cards:
+                raise ModelError(f'llama.cpp finds no graphics card it can use (Vulkan): is the card\'s driver '
+                                 f'installed? Or choose the processor {page}')
+            raise ModelError(f'The graphics card "{connection.card_name or connection.card}" isn\'t found: choose '
+                             f'one of those there are ({", ".join(c.name for c in cards)}) {page}')
+        return found
+
     async def _start(self, model: LocalModel, settings: tuple) -> Server:
         assert self.models_dir is not None
-        llama, key = self.catalog().llama_cpp, platform_key()
+        context, threads, runs_on, card = settings
+        llama, key = self.catalog().llama_cpp, build_key(runs_on)
         folder = program_folder(self.models_dir, llama, key)
         info = installed_program(self.models_dir, llama, key)
         program = folder / info['server']
-        context, threads = settings
         port, secret = free_port(), secrets.token_urlsafe(24)
         options = set(info.get('options') or [])
         args = [str(program), '-m', str(model_folder(self.models_dir, model) / model.file.path),
@@ -600,6 +715,7 @@ class LocalModels:
         args += ['--alias', model.name] if '--alias' in options else []
         args += ['--no-webui'] if '--no-webui' in options else []
         args += ['-t', str(threads)] if threads else []
+        args += ['--device', card] if card else []  # (as much of it on the card as fits: llama.cpp's --fit)
         log_path = Path(self.models_dir) / 'llama.cpp' / 'server.log'
         with open(log_path, 'wb') as log_file:
             try:
@@ -612,6 +728,8 @@ class LocalModels:
         async with httpx.AsyncClient() as http:
             while True:
                 if not server.alive:
+                    if card:
+                        self.cards.pop(key, None)  # (the card gone, perhaps: asked again next time)
                     raise ModelError(f'llama.cpp stopped while loading {model.name}: {_tail(log_path)}')
                 try:
                     answer = await http.get(f'http://127.0.0.1:{port}/health', timeout=2,
@@ -688,6 +806,9 @@ class LocalConnection(OpenAIStyleConnection):
     context_window: int | None = DEFAULT_CONTEXT         # what llama.cpp is started with
     base_url: str = ''                                   # (the server's own, when it runs)
     threads: int | None = None                           # of the processor: None, llama.cpp's choice
+    runs_on: RunsOn = 'cpu'                              # which llama.cpp: for the processor, or graphics cards
+    card: str = ''                                       # on a graphics card: which ('Vulkan1'; '': the first)
+    card_name: str = ''                                  # and its name, to find it again if its number changes
     idle_minutes: int = Field(5, ge=1, le=1440)          # unloaded after that long unused
     thinking: bool = False                               # for models that can think: let them (slower)
     timeout: float = 600                                 # a processor is slow, and calls wait their turn
@@ -725,6 +846,7 @@ class LocalConnection(OpenAIStyleConnection):
 
     @property
     def model_name(self) -> str:
-        """Its model's name, for the list of connections."""
+        """Its model's name, for the list of connections (and on what it runs, on a graphics card)."""
         found = RUNTIME.catalog().model(self.model)
-        return found.name if found else self.model
+        name = found.name if found else self.model
+        return f'{name} · on a graphics card' if self.runs_on == 'vulkan' else name

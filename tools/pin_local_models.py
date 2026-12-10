@@ -3,6 +3,10 @@
     python tools/pin_local_models.py                  llama.cpp's latest release, every model's latest version
     python tools/pin_local_models.py --release b7123  that release of llama.cpp
     python tools/pin_local_models.py --install        and install them for the app, and try them: a summary
+    python tools/pin_local_models.py --install --vulkan   tried on a graphics card (llama.cpp's Vulkan build;
+                                                      --card "its name": that one, else the first)
+    python tools/pin_local_models.py --builds         the builds of llama.cpp the file lists but hasn't recorded,
+                                                      of its release (a platform added): the rest as it is
 
     python tools/pin_local_models.py --list           the models the app offers, and the others it could (MODELS)
     python tools/pin_local_models.py --add qwen3.5-4b-q8_0 qwen3-4b-instruct-2507-q6_k --install
@@ -12,8 +16,9 @@
     python tools/pin_local_models.py --remove qwen3.5-4b-q6_k   no longer offered
 
 llama.cpp: it asks GitHub for its releases, takes the newest with a file for every platform in the catalog
-(each found by its pattern), downloads them, and records their names, sizes and SHA-256. The one for this
-computer is unpacked and tried (it must start).
+(each found by its pattern: for the processor, and for graphics cards, "-vulkan"), downloads them, and records
+their names, sizes and SHA-256. Those for this computer are unpacked and tried (they must start); the Vulkan
+one says which graphics cards it finds.
 
 The models: it asks Hugging Face for the latest version (commit) of each repository, finds the model's file
 (.gguf, of its quantization: the file name ends with it, so Q6_K isn't Q6_K_L), and records its size and SHA-256
@@ -46,7 +51,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from rpapp.local_models import (  # noqa: E402
-    CATALOG, Catalog, LocalConnection, LocalModels, find_server, platform_key, platform_name, try_server, unpack,
+    CATALOG, Catalog, LocalConnection, LocalModels, build_key, find_server, list_cards, platform_name, try_server,
+    unpack,
 )
 
 # The models the app can offer, besides those it does: each quantization its own entry (and download). --add
@@ -105,15 +111,16 @@ async def fetch(http: httpx.AsyncClient, url: str, target: Path) -> tuple[int, s
 
 
 async def pin_llama(http: httpx.AsyncClient, llama: dict, api: str, github: str, release: str | None,
-                    folder: Path) -> dict:
-    """llama.cpp's entry: the release, and each platform's file recorded (this computer's: unpacked and tried)."""
+                    folder: Path, only: set[str] | None = None) -> dict:
+    """llama.cpp's entry: the release, and each platform's file recorded (this computer's: unpacked and tried).
+    `only`: those builds recorded, of `release`; the others kept as they are."""
     url = f'{api}/repos/{llama["repo"]}/releases/tags/{release}' if release else \
         f'{api}/repos/{llama["repo"]}/releases?per_page=20'
     answer = await http.get(url, headers={'Accept': 'application/vnd.github+json'})
     if answer.status_code != 200:
         raise SystemExit(f'{url}: the server answered {answer.status_code}')
     releases = [answer.json()] if release else answer.json()
-    builds = llama['builds']
+    builds = {k: b for k, b in llama['builds'].items() if only is None or k in only}
     for found in releases:
         names = [a['name'] for a in found.get('assets') or []]
         chosen = {key: next((n for n in names if re.search(b['pattern'], n)), None) for key, b in builds.items()}
@@ -132,19 +139,23 @@ async def pin_llama(http: httpx.AsyncClient, llama: dict, api: str, github: str,
         size, sha256 = await fetch(http, f'{github}/{llama["repo"]}/releases/download/{tag}/{name}', folder / name)
         pinned[key] = {**build, 'file': name, 'size': size, 'sha256': sha256}
         print(f'    {platform_name(key)}: {name}, {size / 1e6:.1f} MB, {sha256}')
-    mine = platform_key()
-    if mine in pinned:
-        unpacked = folder / 'unpacked'
-        unpack(folder / pinned[mine]['file'], unpacked)
+    mine = [k for k in (build_key('cpu'), build_key('vulkan')) if k in pinned]
+    for key in mine:
+        unpacked = folder / f'unpacked-{key}'
+        unpack(folder / pinned[key]['file'], unpacked)
         server = find_server(unpacked)
         if server is None:
-            raise SystemExit(f'{pinned[mine]["file"]} has no llama-server in it')
+            raise SystemExit(f'{pinned[key]["file"]} has no llama-server in it')
         server.chmod(server.stat().st_mode | 0o100)
         version, options = try_server(server)
-        print(f'    this computer\'s runs: {version or "(no version said)"}; options: {", ".join(options) or "none"}')
-    else:
-        print(f'    (no file for this computer, {platform_name(mine)}: none tried)')
-    return {**llama, 'release': tag, 'builds': pinned}
+        print(f'    this computer\'s, {platform_name(key)}, runs: {version or "(no version said)"}; options: '
+              f'{", ".join(options) or "none"}')
+        if key.endswith('-vulkan'):
+            cards = list_cards(server)
+            print(f'        graphics cards found: {"; ".join(c.label for c in cards) or "none"}')
+    if not mine and only is None:
+        print(f'    (no file for this computer, {platform_name(build_key())}: none tried)')
+    return {**llama, 'release': tag, 'builds': {k: pinned.get(k, b) for k, b in llama['builds'].items()}}
 
 
 async def pin_model(http: httpx.AsyncClient, model: dict, endpoint: str) -> dict:
@@ -214,19 +225,23 @@ def write(catalog: dict, path: Path) -> None:
     path.write_text(text + '\n', encoding='utf-8')
 
 
-async def try_model(runtime: LocalModels, model_key: str) -> None:
-    """Install it for the app, then load it and ask it for a summary: each timed."""
+async def try_model(runtime: LocalModels, model_key: str, runs_on: str = 'cpu', card_name: str = '') -> None:
+    """Install it for the app, then load it and ask it for a summary: each timed. `runs_on` 'vulkan': on a graphics
+    card (`card_name`'s, else the first)."""
     from rpapp.compaction import summarize
     pinned = runtime.catalog()
     model = pinned.model(model_key)
     assert model is not None
-    if runtime.installed(model):
+    if runtime.installed(model, runs_on):
         print(f'{model.label}: already installed, in {runtime.models_dir}')
     else:
         print(f'Installing {model.label} for the app, in {runtime.models_dir}…')
-        await runtime.install(model, state=None)
-    connection = LocalConnection(name='Pinning', model=model.key)
+        await runtime.install(model, state=None, runs_on=runs_on)
+    connection = LocalConnection(name='Pinning', model=model.key, runs_on=runs_on, card_name=card_name)
     try:
+        if runs_on == 'vulkan':
+            card = await runtime._card(connection)
+            print(f'    on {card.label}')
         started = time.monotonic()
         await runtime._ensure(connection)
         loaded = time.monotonic() - started
@@ -245,6 +260,10 @@ async def main() -> None:
     parser.add_argument('--add', nargs='+', metavar='KEY', help='pin these models (or all) and offer them: '
                         'llama.cpp and the other models stay as they are')
     parser.add_argument('--remove', nargs='+', metavar='KEY', help='no longer offer these models')
+    parser.add_argument('--builds', action='store_true', help='record the builds of llama.cpp listed but not '
+                        'recorded yet, of the release recorded: nothing else changes')
+    parser.add_argument('--vulkan', action='store_true', help='with --install: try them on a graphics card')
+    parser.add_argument('--card', default='', help='with --vulkan: the graphics card\'s name (default: the first)')
     parser.add_argument('--api', default='https://api.github.com')
     parser.add_argument('--github', default='https://github.com')
     parser.add_argument('--endpoint', default='https://huggingface.co')
@@ -268,6 +287,21 @@ async def main() -> None:
         print(f'No longer offered: {", ".join(sorted(keys))}. Written: {args.catalog}')
         print('(Connections using one of them ask for another model; their downloaded files stay until deleted '
               'from the connection\'s page, or by hand.)')
+        return
+    if args.builds:
+        llama = catalog['llama_cpp']
+        missing = {k for k, b in llama['builds'].items() if not (b.get('file') and b.get('size') and b.get('sha256'))}
+        if not llama.get('release'):
+            raise SystemExit('No release recorded yet: run it without --builds')
+        if not missing:
+            print(f'Every build listed is recorded, for llama.cpp {llama["release"]}: nothing to do')
+            return
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=300), follow_redirects=True) as http:
+            with tempfile.TemporaryDirectory() as tmp:
+                catalog['llama_cpp'] = await pin_llama(http, llama, args.api.rstrip('/'), args.github.rstrip('/'),
+                                                       llama['release'], Path(tmp), only=missing)
+        write(catalog, args.catalog)
+        print(f'Written: {args.catalog}')
         return
     to_add = added(catalog, args.add) if args.add else []
     async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=300), follow_redirects=True) as http:
@@ -295,7 +329,7 @@ async def main() -> None:
         import rpapp.local_models as local_models
         local_models.RUNTIME = runtime  # (the connection's)
         for key in tried:
-            await try_model(runtime, key)
+            await try_model(runtime, key, 'vulkan' if args.vulkan else 'cpu', args.card)
 
 
 if __name__ == '__main__':

@@ -27,7 +27,8 @@ from rpapp import local_models
 from rpapp.compaction import summarize
 from rpapp.connections import GenerationParams, Message, ModelError, connection_store
 from rpapp.local_models import (
-    RUNTIME, Catalog, DownloadError, LocalConnection, fetch, platform_key, platform_name, unpack,
+    RUNTIME, Card, Catalog, DownloadError, LocalConnection, build_key, fetch, parse_cards, pick_card, platform_key,
+    platform_name, unpack,
 )
 from rpapp.ui.app import build_root
 
@@ -35,13 +36,18 @@ TESTS = Path(__file__).parent
 RELEASE = 'b9999'
 FILES = {  # llama.cpp's release files, by platform: the pattern the catalog finds each with, and its name
     'linux-x64': (r'-bin-ubuntu-x64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-ubuntu-x64.tar.gz'),
+    'linux-x64-vulkan': (r'-bin-ubuntu-vulkan-x64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-ubuntu-vulkan-x64.tar.gz'),
     'windows-x64': (r'-bin-win-cpu-x64\.zip$', f'llama-{RELEASE}-bin-win-cpu-x64.zip'),
+    'windows-x64-vulkan': (r'-bin-win-vulkan-x64\.zip$', f'llama-{RELEASE}-bin-win-vulkan-x64.zip'),
     'macos-arm64': (r'-bin-macos-arm64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-macos-arm64.tar.gz'),
     'macos-x64': (r'-bin-macos-x64\.(tar\.gz|zip)$', f'llama-{RELEASE}-bin-macos-x64.tar.gz'),
 }
 HERE = platform_key()
 WINDOWS = sys.platform == 'win32'
 ARCHIVE = FILES.get(HERE, FILES['linux-x64'])[1]  # this computer's (a .zip on Windows, else a .tar.gz)
+VULKAN = build_key('vulkan', HERE if HERE in FILES else 'linux-x64')  # its build for graphics cards
+VULKAN_ARCHIVE = FILES[VULKAN][1]
+CARDS = 'Vulkan0=Intel(R) Graphics (RPL-P)=15926=14335;Vulkan1=NVIDIA GeForce RTX 3060=12288=11800'  # (FAKE_CARDS)
 INSIDE = 'llama-server.exe' if WINDOWS else f'llama-{RELEASE}/build/bin/llama-server'  # the server, in it
 REPO = 'lmstudio-community/Qwen3-4B-Instruct-2507-GGUF'
 REVISION = 'f' * 40
@@ -139,25 +145,31 @@ def archive_of(members: dict[str, tuple[bytes, int]]) -> bytes:
     return zipped(members) if ARCHIVE.endswith('.zip') else tar_gz(members)
 
 
-def release_archive(server: bytes | None = None) -> bytes:
+def release_archive(server: bytes | None = None, *, vulkan: bool = False) -> bytes:
     """llama.cpp's release for this computer, as the stand-in's: the server program (deep inside, but on Windows),
-    with a library."""
+    with a library (`vulkan`: its build for graphics cards, with Vulkan's library too)."""
     program = server if server is not None else fake_server_program()
     if WINDOWS:
-        return archive_of({'llama-server.exe': (program, 0o755), 'ggml.dll': (b'MZ fake library', 0o644)})
+        return archive_of({'llama-server.exe': (program, 0o755), 'ggml.dll': (b'MZ fake library', 0o644),
+                           **({'ggml-vulkan.dll': (b'MZ fake Vulkan', 0o644)} if vulkan else {})})
     folder = f'llama-{RELEASE}/build/bin'
-    return archive_of({f'{folder}/llama-server': (program, 0o755), f'{folder}/libggml.so': (b'\x7fELF fake', 0o644)})
+    return archive_of({f'{folder}/llama-server': (program, 0o755), f'{folder}/libggml.so': (b'\x7fELF fake', 0o644),
+                       **({f'{folder}/libggml-vulkan.so': (b'\x7fELF fake Vulkan', 0o644)} if vulkan else {})})
 
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def pinned_catalog(archive: bytes, model: bytes) -> Catalog:
+def pinned_catalog(archive: bytes, model: bytes, vulkan: bytes | None = None) -> Catalog:
+    """llama.cpp (this computer's builds: `archive`, and `vulkan` for graphics cards) and one model, pinned."""
     builds = {key: {'pattern': pattern, 'file': name, 'size': 1, 'sha256': '0' * 64}
               for key, (pattern, name) in FILES.items()}
     builds[HERE] = {'pattern': FILES.get(HERE, FILES['linux-x64'])[0], 'file': ARCHIVE, 'size': len(archive),
                     'sha256': sha(archive)}
+    if vulkan is not None:
+        builds[VULKAN] = {'pattern': FILES[VULKAN][0], 'file': VULKAN_ARCHIVE, 'size': len(vulkan),
+                          'sha256': sha(vulkan)}
     return Catalog.model_validate({
         'llama_cpp': {'repo': 'ggml-org/llama.cpp', 'release': RELEASE, 'builds': builds},
         'models': [{'key': 'qwen3-4b-instruct-2507', 'name': 'Qwen3 4B Instruct 2507', 'about': 'Small.',
@@ -186,10 +198,11 @@ def stand_in():
 @pytest.fixture
 async def local(tmp_path, stand_in):
     """The app's local models, with llama.cpp and the model pinned, served by the stand-in."""
-    archive, model = release_archive(), os.urandom(300_000)
+    archive, vulkan, model = release_archive(), release_archive(vulkan=True), os.urandom(300_000)
     stand_in.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{ARCHIVE}'] = archive
+    stand_in.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{VULKAN_ARCHIVE}'] = vulkan
     stand_in.files[f'/{REPO}/resolve/{REVISION}/{GGUF}'] = model
-    pinned = pinned_catalog(archive, model)
+    pinned = pinned_catalog(archive, model, vulkan)
     saved = RUNTIME.models_dir, RUNTIME.github, RUNTIME.sources, RUNTIME.catalog
     RUNTIME.setup(tmp_path / 'models')
     RUNTIME.github, RUNTIME.sources, RUNTIME.catalog = stand_in.url, {'huggingface': stand_in.url}, lambda: pinned
@@ -198,6 +211,7 @@ async def local(tmp_path, stand_in):
     await RUNTIME.stop_all()
     RUNTIME.downloads.clear()
     RUNTIME.problems.clear()
+    RUNTIME.cards.clear()
     RUNTIME.models_dir, RUNTIME.github, RUNTIME.sources, RUNTIME.catalog = saved
 
 
@@ -214,9 +228,12 @@ def test_platforms_and_the_catalog():
     assert platform_key('darwin', 'arm64') == 'macos-arm64'
     assert platform_key('linux', 'aarch64') == 'linux-arm64'
     assert platform_name('macos-arm64') == 'macOS (arm64)'
+    assert build_key('cpu', 'linux-x64') == 'linux-x64' and build_key('vulkan', 'windows-x64') == 'windows-x64-vulkan'
+    assert platform_name('windows-x64-vulkan') == 'Windows (x64), for graphics cards (Vulkan)'
 
     shipped = local_models.catalog()
-    assert set(shipped.llama_cpp.builds) == {'linux-x64', 'windows-x64', 'macos-arm64', 'macos-x64'}
+    assert set(shipped.llama_cpp.builds) == {'linux-x64', 'linux-x64-vulkan', 'windows-x64', 'windows-x64-vulkan',
+                                             'macos-arm64', 'macos-x64'}  # (no Vulkan build for Macs)
     assert shipped.models and len({m.key for m in shipped.models}) == len(shipped.models)
     assert LocalConnection(name='Local').model == shipped.models[0].key  # (the first, for a new connection)
     known = {m['key']: m for m in pin_tool().MODELS}
@@ -353,6 +370,88 @@ async def test_download_then_replies(local):
     assert [m.id for m in await connection.list_models()] == ['qwen3-4b-instruct-2507']
 
 
+# --- on a graphics card --------------------------------------------------------------------------------
+
+def test_the_cards_llama_cpp_finds():
+    """As llama.cpp's Vulkan build lists them (b12870, here with a software driver; and with none), and the one a
+    connection names: by its name, the number changing; the same number first, of two alike; none named, the
+    first."""
+    listed = parse_cards('Available devices:\n  Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (8023 MiB, 7662 MiB free)\n'
+                         '  Vulkan1: NVIDIA GeForce RTX 3060 (12288 MiB, 11800 MiB free)\n')
+    assert listed == [Card('Vulkan0', 'llvmpipe (LLVM 20.1.2, 256 bits)', 8023, 7662),
+                      Card('Vulkan1', 'NVIDIA GeForce RTX 3060', 12288, 11800)]
+    assert listed[1].label == 'NVIDIA GeForce RTX 3060 · 12 GB of memory'
+    assert listed[0].label == 'llvmpipe (LLVM 20.1.2, 256 bits) · 7.8 GB of memory'
+    assert Card('Vulkan0', 'Small', 512, 500).label == 'Small · 512 MB of memory'
+    assert parse_cards('Available devices:\n  (none)\n') == []
+
+    nvidia = Card('Vulkan2', 'NVIDIA GeForce RTX 3060', 12288, 11800)
+    intel = Card('Vulkan0', 'Intel(R) Graphics', 15926, 14335)
+    twin = Card('Vulkan1', 'NVIDIA GeForce RTX 3060', 12288, 12000)
+    assert pick_card([intel, nvidia], 'Vulkan1', 'NVIDIA GeForce RTX 3060') is nvidia  # (its number changed)
+    assert pick_card([intel, twin, nvidia], 'Vulkan2', 'NVIDIA GeForce RTX 3060') is nvidia  # (two alike: its own)
+    assert pick_card([intel], 'Vulkan1', 'NVIDIA GeForce RTX 3060') is None  # (gone)
+    assert pick_card([intel, nvidia], 'Vulkan2') is nvidia and pick_card([intel, nvidia]) is intel
+    assert pick_card([]) is None
+
+
+async def test_on_a_graphics_card(local, monkeypatch):
+    """runs_on 'vulkan': llama.cpp's build for graphics cards downloaded (its own, beside the processor's), the cards
+    it finds, the server started on the connection's (--device; as much of the model on it as fits: llama.cpp's
+    choice), found again by its name; gone, or none: said."""
+    monkeypatch.setenv('FAKE_CARDS', CARDS)
+    model, vulkan = local.model, local.catalog.llama_cpp.build(VULKAN)
+    assert RUNTIME.offers('vulkan') and RUNTIME.state(model, 'vulkan') == 'missing'
+    assert RUNTIME.to_download(model, 'vulkan') == vulkan.size + model.file.size
+    await RUNTIME.install(model, runs_on='vulkan')
+    assert RUNTIME.state(model, 'vulkan') == 'installed'
+    assert RUNTIME.state(model) == 'missing' and RUNTIME.to_download(model) == local.catalog.llama_cpp.build(
+        HERE).size  # (the processor's llama.cpp: not downloaded; the model: there)
+    folder = local.models / 'llama.cpp' / f'{RELEASE}-{VULKAN}'
+    assert json.loads((folder / 'installed.json').read_text())['sha256'] == vulkan.sha256
+    assert [c.label for c in await RUNTIME.find_cards()] == [
+        'Intel(R) Graphics (RPL-P) · 15.6 GB of memory', 'NVIDIA GeForce RTX 3060 · 12 GB of memory']
+
+    connection = LocalConnection(name='Local', runs_on='vulkan', card='Vulkan1', card_name='NVIDIA GeForce RTX 3060')
+    assert connection.model_name == 'Qwen3 4B Instruct 2507 · on a graphics card'
+    reply = await connection.generate([Message(role='user', content='Hi.')])
+    assert reply.text == 'Hello from the local model.'
+    [start] = records(local.gguf, 'starts')
+    args = start['args']
+    assert args[args.index('--device') + 1] == 'Vulkan1' and '-ngl' not in args
+    assert os.path.samefile(start['cwd'], (folder / INSIDE).parent)  # (the Vulkan build's server)
+
+    # A card added before it: its number changes, it's found by its name (and the server started again on it)
+    monkeypatch.setenv('FAKE_CARDS', 'Vulkan0=AMD Radeon RX 7600=8176=8000;' + CARDS.replace('Vulkan1', 'Vulkan2')
+                       .replace('Vulkan0=Intel', 'Vulkan1=Intel'))
+    await RUNTIME.find_cards(again=True)
+    await connection.generate([Message(role='user', content='Hi.')])
+    args = records(local.gguf, 'starts')[-1]['args']
+    assert args[args.index('--device') + 1] == 'Vulkan2' and len(records(local.gguf, 'starts')) == 2
+
+    monkeypatch.setenv('FAKE_CARDS', 'Vulkan0=Intel(R) Graphics (RPL-P)=15926=14335')  # (taken out)
+    await RUNTIME.find_cards(again=True)
+    with pytest.raises(ModelError, match=r'The graphics card "NVIDIA GeForce RTX 3060" isn.t found: choose one of '
+                                         r'those there are \(Intel\(R\) Graphics \(RPL-P\)\) on the page of the '
+                                         r'connection "Local"'):
+        await connection.generate([Message(role='user', content='Hi.')])
+    monkeypatch.setenv('FAKE_CARDS', '')  # (no driver)
+    with pytest.raises(ModelError, match='llama.cpp finds no graphics card it can use'):  # (asked again: none)
+        await connection.generate([Message(role='user', content='Hi.')])
+
+    connection.runs_on = 'cpu'  # (back on the processor: its own llama.cpp)
+    with pytest.raises(ModelError, match=r'^llama.cpp isn.t downloaded yet: download it on the page'):
+        await connection.generate([Message(role='user', content='Hi.')])
+    await RUNTIME.install(model)
+    await connection.generate([Message(role='user', content='Hi.')])
+    start = records(local.gguf, 'starts')[-1]
+    assert '--device' not in start['args'] and os.path.samefile(
+        start['cwd'], (local.models / 'llama.cpp' / f'{RELEASE}-{HERE}' / INSIDE).parent)
+
+    await RUNTIME.uninstall(model)  # (no model left: both llama.cpp builds go)
+    assert not (local.models / 'llama.cpp').exists()
+
+
 async def test_unloaded_when_idle(local, monkeypatch):
     monkeypatch.setattr(local_models, 'IDLE_CHECK', 0.05)
     monkeypatch.setattr(local_models, 'MIN_IDLE', 0.2)
@@ -477,6 +576,74 @@ async def test_the_connection_page(local, tmp_path):
         assert not local.gguf.exists() and not (local.models / 'llama.cpp').exists()  # (no model left: llama.cpp too)
 
 
+async def test_the_connection_page_on_a_graphics_card(local, tmp_path, monkeypatch):
+    """Runs on: the processor, or a graphics card: its llama.cpp downloaded with the model; then the cards llama.cpp
+    finds, to choose from (kept with its name); none: said, and looked for again."""
+    monkeypatch.setenv('FAKE_CARDS', CARDS)
+    store = connection_store(tmp_path)
+    connection = LocalConnection(name='My laptop')
+    store.save(connection)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/connections/{connection.id}')
+        await user.should_see(marker='local-missing')
+        runs_on = the(user, 'local-runs-on')
+        assert runs_on.options == {'cpu': 'Processor (CPU)', 'vulkan': 'Graphics card (Vulkan)'}
+        runs_on.set_value('vulkan')
+        assert store.load(connection.id).runs_on == 'vulkan'
+        size = (len(local.stand_in.files[f'/{REPO}/resolve/{REVISION}/{GGUF}'])
+                + local.catalog.llama_cpp.build(VULKAN).size) / 1e6
+        await user.should_see(f'Download ({size:.0f} MB)')
+        await user.should_see('With llama.cpp for graphics cards, the program that runs it')
+        user.find(marker='local-download').click()
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            if any('local-installed' in e._markers for e in user.client.layout.descendants()):
+                break
+        await user.should_see(marker='local-card', retries=40)  # (the cards: asked of llama.cpp, in the background)
+        card = the(user, 'local-card')
+        assert card.options == {'Vulkan0': 'Intel(R) Graphics (RPL-P) · 15.6 GB of memory',
+                                'Vulkan1': 'NVIDIA GeForce RTX 3060 · 12 GB of memory'}
+        assert card.value == 'Vulkan0'  # (none chosen yet: the first)
+        card.set_value('Vulkan1')
+        saved = store.load(connection.id)
+        assert (saved.card, saved.card_name) == ('Vulkan1', 'NVIDIA GeForce RTX 3060')
+
+        user.find('Send test message').click()
+        await user.should_see('Hello from the local model.', retries=100)
+        args = records(local.gguf, 'starts')[-1]['args']
+        assert args[args.index('--device') + 1] == 'Vulkan1'
+
+        monkeypatch.setenv('FAKE_CARDS', '')
+        user.find(marker='local-cards-again').click()
+        await user.should_see(marker='local-no-card', retries=40)
+        await user.should_see('llama.cpp finds no graphics card it can use')
+
+        await user.open('/connections')
+        await user.should_see('Qwen3 4B Instruct 2507 · on a graphics card')
+
+
+async def test_no_graphics_cards_build_here(local, tmp_path):
+    """Where llama.cpp has no build for graphics cards (Macs): no choice; a connection that says so anyway (made
+    elsewhere) is told, and can choose the processor."""
+    without = local.catalog.model_copy(deep=True)
+    del without.llama_cpp.builds[VULKAN]
+    RUNTIME.catalog = lambda: without
+    store = connection_store(tmp_path)
+    plain, moved = LocalConnection(name='Plain'), LocalConnection(name='Moved', runs_on='vulkan')
+    store.save(plain)
+    store.save(moved)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/connections/{plain.id}')
+        await user.should_see(marker='local-missing')
+        assert not any('local-runs-on' in e._markers for e in user.client.layout.descendants())
+        await user.open(f'/connections/{moved.id}')
+        await user.should_see(marker='local-unsupported')
+        await user.should_see(f'There\'s no ready-made llama.cpp for this computer ({platform_name(VULKAN)}). '
+                              'Choose the processor.')
+        the(user, 'local-runs-on').set_value('cpu')
+        await user.should_see(marker='local-missing')
+
+
 async def test_not_pinned_yet(local, tmp_path):
     store = connection_store(tmp_path)
     connection = LocalConnection(name='Local')
@@ -496,12 +663,15 @@ async def test_pinning_tool(local, tmp_path):
     quantization; with --install, installed for the app and tried (a summary)."""
     s = local.stand_in
     archive = s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{ARCHIVE}']
-    others = {name: f'for {key}'.encode() for key, (_, name) in FILES.items() if name != ARCHIVE}  # (only hashed)
+    vulkan = s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{VULKAN_ARCHIVE}']
+    others = {name: f'for {key}'.encode() for key, (_, name) in FILES.items()
+              if name not in (ARCHIVE, VULKAN_ARCHIVE)}  # (only hashed)
     for name, data in others.items():
         s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{name}'] = data
     s.json['/repos/ggml-org/llama.cpp/releases?per_page=20'] = [
         {'tag_name': 'b10000', 'assets': [{'name': 'llama-b10000-bin-ubuntu-x64.tar.gz'}]},  # (not all there yet)
-        {'tag_name': RELEASE, 'assets': [{'name': n} for n in [ARCHIVE, *others, 'cudart-llama-bin-win.zip']]},
+        {'tag_name': RELEASE, 'assets': [{'name': n} for n in [ARCHIVE, VULKAN_ARCHIVE, *others,
+                                                                'cudart-llama-bin-win.zip']]},
     ]
     model = s.files[f'/{REPO}/resolve/{REVISION}/{GGUF}']
     s.json[f'/api/models/{REPO}/revision/main?blobs=true'] = {'sha': REVISION, 'siblings': [
@@ -514,24 +684,82 @@ async def test_pinning_tool(local, tmp_path):
     done = await asyncio.to_thread(subprocess.run, [
         sys.executable, str(TESTS.parent / 'tools' / 'pin_local_models.py'), '--api', s.url, '--github', s.url,
         '--endpoint', s.url, '--catalog', str(catalog), '--install', '--models-dir', str(tmp_path / 'pinned')],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=120, env={**os.environ, 'FAKE_CARDS': CARDS})
     assert done.returncode == 0, done.stderr + done.stdout
     out = done.stdout
-    assert 'release b10000: no file for Windows (x64), macOS (arm64), macOS (x64), skipped' in out
-    assert 'this computer\'s runs: version: 9999 (fake); options: --no-webui, --alias, --parallel' in out
+    missing = ', '.join(platform_name(k) for k in FILES if k != 'linux-x64')
+    assert f'release b10000: no file for {missing}, skipped' in out
+    assert f'this computer\'s, {platform_name(HERE)}, runs: version: 9999 (fake); options: --no-webui, --alias, ' \
+           '--parallel' in out
+    assert f'this computer\'s, {platform_name(VULKAN)}, runs: version: 9999 (fake)' in out
+    assert 'graphics cards found: Intel(R) Graphics (RPL-P) · 15.6 GB of memory; NVIDIA GeForce RTX 3060 · 12 GB ' \
+           'of memory' in out
     assert 'a summary in' in out and 'Mira asks for Brann' in out
     written = json.loads(catalog.read_text())
     llama = written['llama_cpp']
     assert llama['release'] == RELEASE
     assert llama['builds'][HERE] == {'pattern': FILES[HERE][0], 'file': ARCHIVE, 'size': len(archive),
                                      'sha256': sha(archive)}  # (this computer's: unpacked, and tried)
+    assert llama['builds'][VULKAN]['sha256'] == sha(vulkan)
     for key, (_, name) in FILES.items():
-        if name != ARCHIVE:
+        if name not in (ARCHIVE, VULKAN_ARCHIVE):
             assert llama['builds'][key]['sha256'] == sha(f'for {key}'.encode())
     assert written['models'][0]['revision'] == REVISION
     assert written['models'][0]['file'] == {'path': GGUF, 'size': len(model), 'sha256': sha(model)}
     assert f'"file": {{"path": "{GGUF}"' in catalog.read_text()  # (a line per file)
     assert (tmp_path / 'pinned' / 'local' / 'qwen3-4b-instruct-2507' / GGUF).read_bytes() == model
+
+
+async def test_pinning_the_builds_added(local, tmp_path):
+    """--builds: the builds of llama.cpp the file lists but hasn't recorded (here, for graphics cards), of its
+    release: the rest as it is; this computer's tried, with the cards it finds. --install --vulkan --card: the models
+    tried on that card."""
+    s = local.stand_in
+    vulkan = s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{VULKAN_ARCHIVE}']
+    other = next(k for k in FILES if k.endswith('-vulkan') and k != VULKAN)
+    s.files[f'/ggml-org/llama.cpp/releases/download/{RELEASE}/{FILES[other][1]}'] = b'for the other'
+    s.json[f'/repos/ggml-org/llama.cpp/releases/tags/{RELEASE}'] = {'tag_name': RELEASE, 'assets': [
+        {'name': name} for _, name in FILES.values()]}
+    model = s.files[f'/{REPO}/resolve/{REVISION}/{GGUF}']
+    s.json[f'/api/models/{REPO}/revision/main?blobs=true'] = {'sha': REVISION, 'siblings': [
+        {'rfilename': GGUF, 'size': len(model), 'lfs': {'sha256': sha(model), 'size': len(model)}}]}
+    before = local.catalog.model_dump(mode='json')
+    for key in (VULKAN, other):  # (listed: not recorded)
+        before['llama_cpp']['builds'][key] = {'pattern': FILES[key][0], 'file': '', 'size': 0, 'sha256': ''}
+    catalog = tmp_path / 'local_models.json'
+    catalog.write_text(json.dumps(before))
+    tool = [sys.executable, str(TESTS.parent / 'tools' / 'pin_local_models.py'), '--api', s.url, '--github', s.url,
+            '--endpoint', s.url, '--catalog', str(catalog), '--models-dir', str(tmp_path / 'pinned')]
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*tool, *args], capture_output=True, text=True, timeout=120,
+                              env={**os.environ, 'FAKE_CARDS': CARDS})
+
+    await RUNTIME.stop_all()
+    done = await asyncio.to_thread(run, '--builds')
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert f'this computer\'s, {platform_name(VULKAN)}, runs: version: 9999 (fake)' in done.stdout
+    assert 'graphics cards found: Intel(R) Graphics (RPL-P) · 15.6 GB of memory; NVIDIA GeForce RTX 3060' in done.stdout
+    written = json.loads(catalog.read_text())
+    builds = written['llama_cpp']['builds']
+    assert builds[VULKAN] == {'pattern': FILES[VULKAN][0], 'file': VULKAN_ARCHIVE, 'size': len(vulkan),
+                              'sha256': sha(vulkan)}
+    assert builds[other]['sha256'] == sha(b'for the other')
+    assert {k: b for k, b in builds.items() if k not in (VULKAN, other)} == {
+        k: b for k, b in before['llama_cpp']['builds'].items() if k not in (VULKAN, other)}  # (as they were)
+    assert written['llama_cpp']['release'] == RELEASE and written['models'] == before['models']
+    assert list(builds) == list(before['llama_cpp']['builds'])  # (in their order)
+
+    again = await asyncio.to_thread(run, '--builds')
+    assert again.returncode == 0 and 'Every build listed is recorded' in again.stdout
+
+    tried = await asyncio.to_thread(run, '--add', 'qwen3-4b-instruct-2507', '--install', '--vulkan', '--card',
+                                    'NVIDIA GeForce RTX 3060')
+    assert tried.returncode == 0, tried.stderr + tried.stdout
+    assert 'on NVIDIA GeForce RTX 3060 · 12 GB of memory' in tried.stdout and 'a summary in' in tried.stdout
+    gguf = tmp_path / 'pinned' / 'local' / 'qwen3-4b-instruct-2507' / GGUF
+    args = records(gguf, 'starts')[-1]['args']
+    assert args[args.index('--device') + 1] == 'Vulkan1'
 
 
 def pin_tool():

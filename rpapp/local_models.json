@@ -5,7 +5,9 @@
     "release": "b12870",
     "builds": {
       "linux-x64": {"pattern": "-bin-ubuntu-x64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-ubuntu-x64.tar.gz", "size": 23601285, "sha256": "e62c3cf9c50a2f6824e6f0eebf878a43fd78272af0c312517e672b0876a34775"},
+      "linux-x64-vulkan": {"pattern": "-bin-ubuntu-vulkan-x64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-ubuntu-vulkan-x64.tar.gz", "size": 37478787, "sha256": "a572bb330e1a3cd617648a5d76f9691af2a222a93f9deee7415a8a5d5cbb4cb9"},
       "windows-x64": {"pattern": "-bin-win-cpu-x64\\.zip$", "file": "llama-b12870-bin-win-cpu-x64.zip", "size": 25420815, "sha256": "438a0cd2fb300cc5c98ca9297b7be1f28a9325580ba4aed303b26ee3dc7c1332"},
+      "windows-x64-vulkan": {"pattern": "-bin-win-vulkan-x64\\.zip$", "file": "llama-b12870-bin-win-vulkan-x64.zip", "size": 39466617, "sha256": "7f24623bb33948e04ca9310343cb9da4bc7c4a46e3993a58ff011d02ff201ed0"},
       "macos-arm64": {"pattern": "-bin-macos-arm64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-macos-arm64.tar.gz", "size": 16968473, "sha256": "1851d7467a18c632bf720b7c99b2d32f181c51be6210e33e03ed6db8e8063660"},
       "macos-x64": {"pattern": "-bin-macos-x64\\.(tar\\.gz|zip)$", "file": "llama-b12870-bin-macos-x64.tar.gz", "size": 12700844, "sha256": "ab8b07000f395e02469dea9b842629492e839b943dd105bfe07ef49c03b2781e"}
     }

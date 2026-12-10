@@ -17,7 +17,10 @@ from ..connections import (
     Connection, ModelError, ModelInfo, OpenAICompatibleConnection, OpenAIStyleConnection, OpenRouterConnection,
 )
 from ..embeddings import SOURCES
-from ..local_models import RUNTIME, Download, LocalConnection, LocalModel, platform_key, platform_name, size_text
+from ..local_models import (
+    RUNS_ON, RUNTIME, Card, Download, DownloadError, LocalConnection, LocalModel, build_key, pick_card, platform_name,
+    size_text,
+)
 from .form import Form
 from .widgets import Dialog, confirm, folding_panel, panel
 
@@ -144,10 +147,24 @@ def local_editor(conn: LocalConnection, form: Form) -> None:
         choice = form.select(conn, 'model', 'Model', options).mark('local-model')
 
         @ui.refreshable
-        def state() -> None:
-            _local_state(models.get(conn.model), state.refresh)
+        def about() -> None:
+            _about(models.get(conn.model))
 
-        choice.on_value_change(lambda: state.refresh())
+        about()
+        runs_on = None
+        if RUNTIME.offers('vulkan') or conn.runs_on != 'cpu':  # (not on a Mac: no Vulkan build)
+            build = RUNTIME.catalog().llama_cpp.build(build_key('vulkan'))
+            runs_on = form.select(conn, 'runs_on', 'Runs on', RUNS_ON,
+                                  hint='A graphics card is much faster. Its own llama.cpp is downloaded the first time'
+                                  + (f' ({size_text(build.size / 1e6)})' if build else '')).mark('local-runs-on')
+
+        @ui.refreshable
+        def state() -> None:
+            _local_state(conn, models.get(conn.model), form, state.refresh)
+
+        choice.on_value_change(lambda: (about.refresh(), state.refresh()))
+        if runs_on is not None:
+            runs_on.on_value_change(lambda: state.refresh())
         state()
     with panel('Running it', 'Changes apply from the next call.'):
         with ui.element('div').classes('field-grid'):
@@ -171,19 +188,26 @@ def local_editor(conn: LocalConnection, form: Form) -> None:
                     hint='How long a call may wait: its turn (one call at a time), then the model')
 
 
-def _local_state(model: LocalModel | None, refresh: Callable[[], None]) -> None:
-    """The model chosen: downloaded or not (with the button to), loaded or not, and what went wrong."""
+def _about(model: LocalModel | None) -> None:
+    """The model chosen: what it's like (or that this version doesn't know it)."""
     if model is None:
         ui.label('This model isn\'t one this version of the app knows: choose another one.') \
-            .classes('text-sm text-negative').mark('local-unknown')
+            .classes('text-sm text-negative -mt-2').mark('local-unknown')
+    else:
+        ui.label(f'{model.about} Needs about {model.memory_gb:g} GB of memory. License: {model.license}.') \
+            .classes('text-sm muted -mt-2')
+
+
+def _local_state(conn: LocalConnection, model: LocalModel | None, form: Form, refresh: Callable[[], None]) -> None:
+    """The model chosen, and the llama.cpp it runs with (for the processor, or graphics cards): downloaded or not
+    (with the button to), loaded or not, and what went wrong; on a graphics card, which."""
+    if model is None:
         return
-    ui.label(f'{model.about} Needs about {model.memory_gb:g} GB of memory. License: {model.license}.') \
-        .classes('text-sm muted')
-    state = RUNTIME.state(model)
+    state = RUNTIME.state(model, conn.runs_on)
     with ui.column().classes('w-full gap-1').mark('local-state', f'local-{state}'):
         if state == 'unsupported':
-            ui.label(f'There\'s no ready-made llama.cpp for this computer ({platform_name(platform_key())}).') \
-                .classes('text-sm text-negative')
+            ui.label(f'There\'s no ready-made llama.cpp for this computer ({platform_name(build_key(conn.runs_on))})'
+                     + ('. Choose the processor.' if conn.runs_on != 'cpu' else '.')).classes('text-sm text-negative')
         elif state == 'unpinned':
             ui.label('It can\'t be downloaded yet: its files\' fingerprints aren\'t recorded in the app '
                      '(tools/pin_local_models.py records them).').classes('text-sm text-negative')
@@ -191,6 +215,8 @@ def _local_state(model: LocalModel | None, refresh: Callable[[], None]) -> None:
             _download_progress(RUNTIME.downloads[model.key], refresh)
         elif state == 'installed':
             _installed(model, refresh)
+            if conn.runs_on == 'vulkan':
+                _cards(conn, form)
         else:
             source = {'value': 'huggingface'}
             with ui.row().classes('w-full items-end no-wrap gap-2'):
@@ -198,12 +224,13 @@ def _local_state(model: LocalModel | None, refresh: Callable[[], None]) -> None:
                           on_change=lambda e: source.update(value=e.value)).classes('grow').mark('local-source')
 
                 def start() -> None:
-                    RUNTIME.start_download(model, source['value'])
+                    RUNTIME.start_download(model, source['value'], conn.runs_on)
                     refresh()
 
-                ui.button(f'Download ({size_text(RUNTIME.to_download(model) / 1e6)})', icon='download',
+                ui.button(f'Download ({size_text(RUNTIME.to_download(model, conn.runs_on) / 1e6)})', icon='download',
                           on_click=start).props('unelevated no-caps').mark('local-download')
-            ui.label('With llama.cpp, the program that runs it, if it isn\'t there yet. Each file is checked before '
+            program = 'llama.cpp for graphics cards' if conn.runs_on == 'vulkan' else 'llama.cpp'
+            ui.label(f'With {program}, the program that runs it, if it isn\'t there yet. Each file is checked before '
                      'it\'s used: one that isn\'t exactly the expected one is refused.').classes('text-sm muted')
         if problem := RUNTIME.problems.get(model.key):
             ui.label(problem).classes('text-sm text-negative break-words').mark('local-problem')
@@ -239,6 +266,67 @@ def _installed(model: LocalModel, refresh: Callable[[], None]) -> None:
     ui.timer(2, show)
 
 
+def _cards(conn: LocalConnection, form: Form) -> None:
+    """Which graphics card it runs on: those llama.cpp's Vulkan build finds (asked once, in the background; again
+    with "Look again")."""
+    found: dict[str, list[Card] | str] = {}
+
+    @ui.refreshable
+    def section() -> None:
+        cards = found.get('cards')
+        if cards is None:
+            if 'problem' in found:
+                ui.label(str(found['problem'])).classes('text-sm text-negative').mark('local-cards-problem')
+            else:
+                with ui.row().classes('items-center gap-2'):
+                    ui.spinner(size='sm')
+                    ui.label('Looking for graphics cards…').classes('text-sm muted')
+                return
+        elif not cards:
+            ui.label('llama.cpp finds no graphics card it can use. Is the card\'s driver installed (with Vulkan: on '
+                     'Linux, Mesa\'s mesa-vulkan-drivers, or NVIDIA\'s own)? Until then, choose the processor.') \
+                .classes('text-sm text-negative').mark('local-no-card')
+        else:
+            assert isinstance(cards, list)
+            chosen = pick_card(cards, conn.card, conn.card_name)
+            options = {c.id: c.label for c in cards}
+            if chosen is None:
+                options[''] = f'{conn.card_name or conn.card} (not found)'
+
+            def choose(card_id: str) -> None:
+                card = next((c for c in cards if c.id == card_id), None)
+                if card is not None:
+                    conn.card, conn.card_name = card.id, card.name
+
+            form.choice('Graphics card', options, lambda: chosen.id if chosen else '', choose,
+                        hint='Its memory holds as much of the model as fits; the rest runs on the processor') \
+                .mark('local-card')
+            if chosen is None:
+                ui.label('This graphics card isn\'t found: choose one of those there are.') \
+                    .classes('text-sm text-negative').mark('local-card-gone')
+        with ui.row().classes('items-center gap-2'):
+            ui.button('Look again', icon='refresh', on_click=lambda: look(again=True)) \
+                .props('flat dense no-caps').mark('local-cards-again')
+            ui.label('If its answers come out garbled, choose the processor: some graphics chips built into '
+                     'processors have had bugs.').classes('text-sm muted')
+
+    async def look(again: bool = False) -> None:
+        found.clear()
+        section.refresh()
+        try:
+            found['cards'] = await RUNTIME.find_cards(again=again)
+        except DownloadError as e:
+            found['problem'] = str(e)
+        section.refresh()
+
+    if (known := RUNTIME.cards.get(build_key('vulkan'))) is not None:
+        found['cards'] = known
+    with ui.column().classes('w-full gap-1 mt-2').mark('local-cards'):
+        section()
+    if known is None:
+        ui.timer(0, look, once=True)
+
+
 def _download_progress(state: Download, refresh: Callable[[], None]) -> None:
     bar = ui.linear_progress(value=0, show_value=False).props('rounded size=8px').mark('local-progress')
     with ui.row().classes('w-full items-center justify-between no-wrap'):
@@ -253,7 +341,8 @@ def _download_progress(state: Download, refresh: Callable[[], None]) -> None:
             return
         if state.total:
             bar.value = state.done / state.total
-            what = 'llama.cpp, the program that runs it' if state.step == 'llama.cpp' else state.step
+            program = 'llama.cpp for graphics cards' if state.runs_on == 'vulkan' else 'llama.cpp'
+            what = f'{program}, the program that runs it' if state.step == 'llama.cpp' else state.step
             text.text = f'Downloading {what}… {state.done / 1e6:,.0f} / {state.total / 1e6:,.0f} MB'
 
     timer = ui.timer(0.3, update)
