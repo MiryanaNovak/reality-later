@@ -395,6 +395,60 @@ def test_the_cards_llama_cpp_finds():
     assert pick_card([]) is None
 
 
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux\'s devices (/dev/dri)')
+def test_why_no_card(tmp_path, monkeypatch):
+    """No card found: why, as far as the app can tell, from what its own process can reach. Its devices hidden (a
+    systemd service's PrivateDevices=yes, a Flatpak without --device=dri), kept out (a service's DevicePolicy=), not
+    allowed (its user not in the device's group; or added to it after the app started); else, the driver."""
+    import errno
+    why = local_models.why_no_card
+    root = tmp_path / 'root'
+    (root / 'dev').mkdir(parents=True)
+    assert why(root, {}).startswith('The app sees no graphics card on this computer (no /dev/dri)')
+    service = {'INVOCATION_ID': '1f2e'}
+    said = why(root, service)
+    assert 'system service that hides the computer\'s devices' in said and 'set PrivateDevices=no' in said
+    assert 'DevicePolicy=closed and DeviceAllow=char-drm rw)' in said and 'nvidia' not in said
+    (root / 'proc/driver/nvidia').mkdir(parents=True)
+    (root / 'proc/driver/nvidia/version').write_text('NVRM version: 575')
+    assert 'DeviceAllow=char-drm rw and DeviceAllow=char-nvidia-frontend rw' in why(root, service)
+    (root / '.flatpak-info').write_text('[Application]')
+    assert why(root, {'FLATPAK_ID': 'io.example.App'}) == (
+        'This Flatpak can\'t reach the graphics card: install its latest version (it asks for it), or allow it: '
+        'flatpak override --user --device=dri io.example.App.')
+
+    (root / 'dev/dri').mkdir()
+    node = root / 'dev/dri/renderD128'
+    node.write_bytes(b'')
+    assert why(root, {}) == ('The app can reach the graphics card, but llama.cpp finds none it can use. Is the '
+                             'card\'s Vulkan driver installed (on Linux, Mesa\'s mesa-vulkan-drivers, or NVIDIA\'s own)?')
+
+    def refused(code):
+        def opener(path):
+            raise OSError(code, os.strerror(code), str(path))
+        return opener
+
+    monkeypatch.setattr(local_models, '_try_device', refused(errno.EPERM))  # (a device policy)
+    assert why(root, service).startswith(f'The app runs as a system service that isn\'t allowed to use the graphics '
+                                         f'card ({node}): in its unit, add DevicePolicy=closed and DeviceAllow=char-drm')
+    assert 'something keeps it out' in why(root, {})
+
+    import grp
+    import pwd
+    monkeypatch.setattr(local_models, '_try_device', refused(errno.EACCES))  # (its permissions)
+    gid = node.stat().st_gid
+    group, user = grp.getgrgid(gid).gr_name, pwd.getpwuid(os.getuid()).pw_name
+    monkeypatch.setattr(os, 'getgrouplist', lambda name, base: [])
+    assert why(root, {}) == (f'The app\'s user ({user}) isn\'t allowed to use the graphics card ({node}): add it to '
+                             f'the "{group}" group (sudo usermod -aG {group} {user}), then restart the app.')
+    monkeypatch.setattr(os, 'getgrouplist', lambda name, base: [gid])  # (in it: since the app started)
+    monkeypatch.setattr(os, 'getgroups', lambda: [])
+    assert why(root, {}) == (f'The app\'s user ({user}) is in the "{group}" group that may use the graphics card, '
+                             'but the app started before it joined: restart the app.')
+    monkeypatch.setattr(local_models, '_try_device', refused(errno.ENODEV))
+    assert why(root, {}) == f'The app can\'t open the graphics card ({node}: {os.strerror(errno.ENODEV)}).'
+
+
 async def test_on_a_graphics_card(local, monkeypatch):
     """runs_on 'vulkan': llama.cpp's build for graphics cards downloaded (its own, beside the processor's), the cards
     it finds, the server started on the connection's (--device; as much of the model on it as fits: llama.cpp's
@@ -436,7 +490,9 @@ async def test_on_a_graphics_card(local, monkeypatch):
                                          r'connection "Local"'):
         await connection.generate([Message(role='user', content='Hi.')])
     monkeypatch.setenv('FAKE_CARDS', '')  # (no driver)
-    with pytest.raises(ModelError, match='llama.cpp finds no graphics card it can use'):  # (asked again: none)
+    monkeypatch.setattr(local_models, 'why_no_card', lambda: 'Its service hides it.')
+    with pytest.raises(ModelError, match=r'llama.cpp finds no graphics card it can use \(Vulkan\). Its service hides '
+                                         r'it. Or choose the processor on the page'):  # (asked again: none)
         await connection.generate([Message(role='user', content='Hi.')])
 
     connection.runs_on = 'cpu'  # (back on the processor: its own llama.cpp)
@@ -614,9 +670,12 @@ async def test_the_connection_page_on_a_graphics_card(local, tmp_path, monkeypat
         assert args[args.index('--device') + 1] == 'Vulkan1'
 
         monkeypatch.setenv('FAKE_CARDS', '')
+        from rpapp.ui import connection_editors
+        monkeypatch.setattr(connection_editors, 'why_no_card', lambda: 'Its service hides it.')
         user.find(marker='local-cards-again').click()
         await user.should_see(marker='local-no-card', retries=40)
-        await user.should_see('llama.cpp finds no graphics card it can use')
+        await user.should_see('llama.cpp finds no graphics card it can use. Its service hides it. Until then, choose '
+                              'the processor.')
 
         await user.open('/connections')
         await user.should_see('Qwen3 4B Instruct 2507 · on a graphics card')

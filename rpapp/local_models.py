@@ -34,6 +34,7 @@ connection says otherwise: on a processor, it takes long.
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import hashlib
 import json
@@ -357,6 +358,74 @@ def list_cards(server: Path) -> list[Card]:
         said = (done.stdout + done.stderr).strip()
         raise DownloadError(f'llama.cpp couldn\'t look for graphics cards: {said[-400:] or done.returncode}')
     return parse_cards(done.stdout)
+
+
+DRIVER = 'Is the card\'s Vulkan driver installed (on Linux, Mesa\'s mesa-vulkan-drivers, or NVIDIA\'s own)?'
+FLATPAK_APP = 'io.github.MiryanaNovak.RealityLater'
+
+
+def why_no_card(root: Path = Path('/'), environ: Any = None) -> str:
+    """Why llama.cpp may find no graphics card, as far as the app can tell. On Linux, whether this process can
+    reach one at all: its devices hidden (a systemd service's PrivateDevices=yes, a Flatpak without --device=dri),
+    not allowed (its user not in the device's group, or added after it started), or kept out (a service's
+    DevicePolicy=); else, the driver. (`root`, `environ`: the tests'.)"""
+    if not sys.platform.startswith('linux'):
+        return DRIVER
+    env = os.environ if environ is None else environ
+    service = bool(env.get('INVOCATION_ID'))  # (systemd sets it for the services it starts)
+    nvidia = (root / 'proc/driver/nvidia/version').exists()  # (NVIDIA's own driver: its devices too)
+    nodes = sorted((root / 'dev/dri').glob('renderD*')) + \
+        [n for n in (root / 'dev/nvidiactl', root / 'dev/nvidia0') if nvidia and n.exists()]
+    restart = 'then restart the app'
+    allow = ('add DevicePolicy=closed and DeviceAllow=char-drm rw' + (' and DeviceAllow=char-nvidia-frontend rw'
+                                                                         if nvidia else ''))
+    if not nodes:
+        if (root / '.flatpak-info').exists():
+            return ('This Flatpak can\'t reach the graphics card: install its latest version (it asks for it), or '
+                    f'allow it: flatpak override --user --device=dri {env.get("FLATPAK_ID", FLATPAK_APP)}.')
+        if service:
+            return ('The app runs as a system service that hides the computer\'s devices from it, the graphics card '
+                    'included (PrivateDevices=yes in its unit). In the unit, set PrivateDevices=no (to keep the others '
+                    f'hidden: {allow}), run systemctl daemon-reload, {restart}.')
+        return ('The app sees no graphics card on this computer (no /dev/dri): no graphics driver is loaded, or the '
+                'app runs where devices are hidden (a container).')
+    failed: list[tuple[Path, int]] = []
+    for node in nodes:
+        try:
+            _try_device(node)
+        except OSError as e:
+            failed.append((node, e.errno or 0))
+        else:
+            return f'The app can reach the graphics card, but llama.cpp finds none it can use. {DRIVER}'
+    node, error = failed[0]
+    if error == errno.EPERM:  # (kept out whatever the permissions: a service's, or a container's, device policy)
+        return ((f'The app runs as a system service that isn\'t allowed to use the graphics card ({node}): in its '
+                 f'unit, {allow}, run systemctl daemon-reload, {restart}.') if service else
+                f'The app isn\'t allowed to use the graphics card ({node}): something keeps it out (a container?).')
+    if error == errno.EACCES:  # (its permissions: the user, its groups)
+        import grp
+        import pwd
+        info = node.stat()
+        try:
+            group = grp.getgrgid(info.st_gid).gr_name
+        except KeyError:
+            group = str(info.st_gid)
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+            member = info.st_gid in os.getgrouplist(user, os.getgid())
+        except KeyError:
+            user, member = str(os.getuid()), False
+        if member and info.st_gid not in os.getgroups():
+            return (f'The app\'s user ({user}) is in the "{group}" group that may use the graphics card, but the app '
+                    f'started before it joined: restart the app.')
+        return (f'The app\'s user ({user}) isn\'t allowed to use the graphics card ({node}): add it to the "{group}" '
+                f'group (sudo usermod -aG {group} {user}), {restart}.')
+    return f'The app can\'t open the graphics card ({node}: {os.strerror(error)}).'
+
+
+def _try_device(node: Path) -> None:
+    """Opened and closed at once, as llama.cpp's driver would (OSError: it can't be)."""
+    os.close(os.open(node, os.O_RDWR | getattr(os, 'O_CLOEXEC', 0)))
 
 
 def pick_card(cards: Sequence[Card], card: str = '', card_name: str = '') -> Card | None:
@@ -694,8 +763,8 @@ class LocalModels:
             self.cards.pop(build_key('vulkan'), None)  # (asked again next time: a card may come back)
             page = f'on the page of the connection "{connection.name}" (Connections)'
             if not cards:
-                raise ModelError(f'llama.cpp finds no graphics card it can use (Vulkan): is the card\'s driver '
-                                 f'installed? Or choose the processor {page}')
+                raise ModelError(f'llama.cpp finds no graphics card it can use (Vulkan). {why_no_card()} Or choose '
+                                 f'the processor {page}.')
             raise ModelError(f'The graphics card "{connection.card_name or connection.card}" isn\'t found: choose '
                              f'one of those there are ({", ".join(c.name for c in cards)}) {page}')
         return found

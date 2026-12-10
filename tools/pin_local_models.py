@@ -52,7 +52,7 @@ sys.path.insert(0, str(ROOT))
 
 from rpapp.local_models import (  # noqa: E402
     CATALOG, Catalog, LocalConnection, LocalModels, build_key, find_server, list_cards, platform_name, try_server,
-    unpack,
+    unpack, why_no_card,
 )
 
 # The models the app can offer, besides those it does: each quantization its own entry (and download). --add
@@ -152,7 +152,7 @@ async def pin_llama(http: httpx.AsyncClient, llama: dict, api: str, github: str,
               f'{", ".join(options) or "none"}')
         if key.endswith('-vulkan'):
             cards = list_cards(server)
-            print(f'        graphics cards found: {"; ".join(c.label for c in cards) or "none"}')
+            print(f'        graphics cards found: {"; ".join(c.label for c in cards) or "none. " + why_no_card()}')
     if not mine and only is None:
         print(f'    (no file for this computer, {platform_name(build_key())}: none tried)')
     return {**llama, 'release': tag, 'builds': {k: pinned.get(k, b) for k, b in llama['builds'].items()}}

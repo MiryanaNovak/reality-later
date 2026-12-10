@@ -8,6 +8,7 @@ Adding a field to a connection class? Add one form.xxx(...) line here.
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 from nicegui import ui
@@ -19,7 +20,7 @@ from ..connections import (
 from ..embeddings import SOURCES
 from ..local_models import (
     RUNS_ON, RUNTIME, Card, Download, DownloadError, LocalConnection, LocalModel, build_key, pick_card, platform_name,
-    size_text,
+    size_text, why_no_card,
 )
 from .form import Form
 from .widgets import Dialog, confirm, folding_panel, panel
@@ -283,9 +284,8 @@ def _cards(conn: LocalConnection, form: Form) -> None:
                     ui.label('Looking for graphics cards…').classes('text-sm muted')
                 return
         elif not cards:
-            ui.label('llama.cpp finds no graphics card it can use. Is the card\'s driver installed (with Vulkan: on '
-                     'Linux, Mesa\'s mesa-vulkan-drivers, or NVIDIA\'s own)? Until then, choose the processor.') \
-                .classes('text-sm text-negative').mark('local-no-card')
+            ui.label(f'llama.cpp finds no graphics card it can use. {found.get("why", "")} Until then, choose the '
+                     'processor.').classes('text-sm text-negative break-words').mark('local-no-card')
         else:
             assert isinstance(cards, list)
             chosen = pick_card(cards, conn.card, conn.card_name)
@@ -307,20 +307,25 @@ def _cards(conn: LocalConnection, form: Form) -> None:
         with ui.row().classes('items-center gap-2'):
             ui.button('Look again', icon='refresh', on_click=lambda: look(again=True)) \
                 .props('flat dense no-caps').mark('local-cards-again')
-            ui.label('If its answers come out garbled, choose the processor: some graphics chips built into '
-                     'processors have had bugs.').classes('text-sm muted')
+            if cards:
+                ui.label('If its answers come out garbled, choose the processor: some graphics chips built into '
+                         'processors have had bugs.').classes('text-sm muted')
 
     async def look(again: bool = False) -> None:
         found.clear()
         section.refresh()
         try:
             found['cards'] = await RUNTIME.find_cards(again=again)
+            if not found['cards']:
+                found['why'] = await asyncio.to_thread(why_no_card)
         except DownloadError as e:
             found['problem'] = str(e)
         section.refresh()
 
     if (known := RUNTIME.cards.get(build_key('vulkan'))) is not None:
         found['cards'] = known
+        if not known:
+            found['why'] = why_no_card()
     with ui.column().classes('w-full gap-1 mt-2').mark('local-cards'):
         section()
     if known is None:
