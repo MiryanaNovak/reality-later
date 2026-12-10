@@ -416,7 +416,11 @@ Environment=HOME=/var/lib/reality-later
 
 # Temporary files and hardware
 PrivateTmp=yes
-PrivateDevices=yes
+
+# Devices (allow GPU only)
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-drm rw
 
 # Protect the host
 ProtectKernelTunables=yes
