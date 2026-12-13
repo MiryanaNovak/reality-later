@@ -317,8 +317,9 @@ python3.13 --version
 ##### Create the service account
 
 ```bash
-sudo adduser --system --group \
-    --home /var/lib/reality-later --no-create-home \
+sudo useradd --system --user-group \
+    --home-dir /var/lib/reality-later --no-create-home \
+    --shell /usr/sbin/nologin \
     reality-later
 ```
 
