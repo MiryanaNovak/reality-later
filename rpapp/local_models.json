@@ -36,6 +36,90 @@
       "memory_gb": 6,
       "revision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
       "file": {"path": "Qwen_Qwen3.5-4B-Q8_0.gguf", "size": 4622131168, "sha256": "5c74c0ede371924357dff0cb6ba145bd67208b9b2389ded681adfff3f7608db7"}
+    },
+    {
+      "key": "qwen3.5-4b",
+      "name": "Qwen3.5 4B",
+      "about": "The newer generation (2026), better at understanding at the same size. Thinking stays off unless you turn it on.",
+      "license": "Apache-2.0",
+      "repo": "bartowski/Qwen_Qwen3.5-4B-GGUF",
+      "quantization": "Q4_K_M",
+      "approx_mb": 3010,
+      "memory_gb": 4,
+      "revision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+      "file": {"path": "Qwen_Qwen3.5-4B-Q4_K_M.gguf", "size": 3013027808, "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983"}
+    },
+    {
+      "key": "gemma-4-e4b",
+      "name": "Gemma 4 E4B",
+      "about": "Google's small 2026 model: it works like a 4B model, with a bigger file (8 billion parameters in all). Thinking stays off unless you turn it on.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-E4B-it-GGUF",
+      "quantization": "Q4_K_M",
+      "approx_mb": 5340,
+      "memory_gb": 7,
+      "revision": "99210a71094c6aa8559f764e0cadedd7d89de94d",
+      "file": {"path": "gemma-4-E4B-it-Q4_K_M.gguf", "size": 5335291936, "sha256": "0ffb122c8b6921f13cbc34186e052524d0b5803b17f4867b7197a561400b3770"}
+    },
+    {
+      "key": "gemma-4-e4b-q6_k",
+      "name": "Gemma 4 E4B",
+      "about": "The same model, stored more precisely: fewer slips, for a little more time per summary.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-E4B-it-GGUF",
+      "quantization": "Q6_K",
+      "approx_mb": 6220,
+      "memory_gb": 8,
+      "revision": "99210a71094c6aa8559f764e0cadedd7d89de94d",
+      "file": {"path": "gemma-4-E4B-it-Q6_K.gguf", "size": 6217260864, "sha256": "17f0e51b02f755f85c5e5c865dd44f86306cccaa2acfa2ef4a90456acf526c54"}
+    },
+    {
+      "key": "gemma-4-e4b-q8_0",
+      "name": "Gemma 4 E4B",
+      "about": "The same model, stored almost exactly as it was made: the most faithful, and the slowest of the three.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-E4B-it-GGUF",
+      "quantization": "Q8_0",
+      "approx_mb": 8030,
+      "memory_gb": 10,
+      "revision": "99210a71094c6aa8559f764e0cadedd7d89de94d",
+      "file": {"path": "gemma-4-E4B-it-Q8_0.gguf", "size": 8031240000, "sha256": "6f6904e2925d5389ed51390d6c731f752914025fd2d7ad7df9d45f9c24164397"}
+    },
+    {
+      "key": "gemma-4-12b",
+      "name": "Gemma 4 12B",
+      "about": "Google's bigger 2026 model: more capable, and about three times the work of a 4B model, so best on a graphics card. Thinking stays off unless you turn it on.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-12B-it-GGUF",
+      "quantization": "Q4_K_M",
+      "approx_mb": 7380,
+      "memory_gb": 9,
+      "revision": "40b870babe39398ce917bbf4b4ff9b5a1f12710e",
+      "file": {"path": "gemma-4-12B-it-Q4_K_M.gguf", "size": 7381382944, "sha256": "95d83ba36642b1f385fb906b5962a71763361be3bac930a709945f72d97473f8"}
+    },
+    {
+      "key": "gemma-4-12b-q6_k",
+      "name": "Gemma 4 12B",
+      "about": "The same model, stored more precisely: fewer slips, for about a third more time per summary.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-12B-it-GGUF",
+      "quantization": "Q6_K",
+      "approx_mb": 9790,
+      "memory_gb": 12,
+      "revision": "40b870babe39398ce917bbf4b4ff9b5a1f12710e",
+      "file": {"path": "gemma-4-12B-it-Q6_K.gguf", "size": 9786023584, "sha256": "383372016e2f801719e4042aecc895c6731f54402f7ec5d88867970856df6161"}
+    },
+    {
+      "key": "gemma-4-12b-q8_0",
+      "name": "Gemma 4 12B",
+      "about": "The same model, stored almost exactly as it was made: the most faithful, and the slowest; a graphics card with 16 GB holds it whole.",
+      "license": "Apache-2.0",
+      "repo": "lmstudio-community/gemma-4-12B-it-GGUF",
+      "quantization": "Q8_0",
+      "approx_mb": 12700,
+      "memory_gb": 15,
+      "revision": "40b870babe39398ce917bbf4b4ff9b5a1f12710e",
+      "file": {"path": "gemma-4-12B-it-Q8_0.gguf", "size": 12669648544, "sha256": "2faa985631539ea4007adfdfd73565bf99ee3c31b22f7b9fa9508ca1db993603"}
     }
   ]
 }
