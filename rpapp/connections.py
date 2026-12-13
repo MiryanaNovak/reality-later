@@ -160,6 +160,9 @@ class GenerationParams(BaseModel):
 # Base class and registry
 # ---------------------------------------------------------------------------
 
+ContinueLast = bool | Literal['prefill']  # (Connection.generate())
+
+
 class Connection(StoredModel, ABC):
     """What the rest of the app relies on, whatever the provider."""
 
@@ -197,16 +200,22 @@ class Connection(StoredModel, ABC):
         return ''.join([piece async for piece in self.stream(messages, params, client=client)])
 
     async def generate(self, messages: Sequence[Message], params: GenerationParams | None = None, *,
-                       client: httpx.AsyncClient | None = None, continue_last: bool = False) -> Reply:
+                       client: httpx.AsyncClient | None = None, continue_last: ContinueLast = False) -> Reply:
         """The whole reply with its details (model, tokens, cost...) where the provider gives them.
 
         Streamed underneath, so cancelling the task closes the connection, which stops the
         generation (and its cost) at providers that support it. Subclasses can do better than this.
 
-        `continue_last`: the last message is the model's own, unfinished: it writes the rest of it
-        (prefill). The reply is only what it adds.
+        `continue_last`: the last message is the model's own, unfinished: it writes the rest of it. True, its
+        answer (a reply extended); 'prefill', the start of what it writes next (a prefill): of its thinking, for one
+        that thinks first (thinks_first()), else of its answer. The reply is only what it adds.
         """
         return Reply(text=await self.complete(messages, params, client=client))
+
+    def thinks_first(self) -> bool:
+        """Whether its answers start with thinking the app turned on (a local model's "Let it think"): a prefill
+        then starts its thinking, not its answer (no <think> needed), and the answer has room for both."""
+        return False
 
 
 CONNECTION_TYPES: dict[str, type[Connection]] = {}
@@ -269,7 +278,7 @@ class OpenAIStyleConnection(Connection):
         return headers
 
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
-              continue_last: bool = False) -> dict[str, Any]:
+              continue_last: ContinueLast = False) -> dict[str, Any]:
         body: dict[str, Any] = {
             'messages': [m.model_dump() for m in messages],
             'stream': True,
@@ -290,7 +299,7 @@ class OpenAIStyleConnection(Connection):
                     yield text
 
     async def generate(self, messages: Sequence[Message], params: GenerationParams | None = None, *,
-                       client: httpx.AsyncClient | None = None, continue_last: bool = False) -> Reply:
+                       client: httpx.AsyncClient | None = None, continue_last: ContinueLast = False) -> Reply:
         reply = Reply()
         text: list[str] = []
         thinking: list[str] = []
@@ -334,7 +343,7 @@ class OpenAIStyleConnection(Connection):
     # -- plumbing ----------------------------------------------------------
 
     async def _chunks(self, messages: Sequence[Message], params: GenerationParams | None,
-                      client: httpx.AsyncClient | None, *, continue_last: bool = False) -> AsyncIterator[dict]:
+                      client: httpx.AsyncClient | None, *, continue_last: ContinueLast = False) -> AsyncIterator[dict]:
         """The decoded events of a streamed /chat/completions reply."""
         async with self._request('POST', '/chat/completions', client,
                                  json=self._body(messages, params, continue_last=continue_last)) as response:
@@ -389,7 +398,7 @@ class OpenAICompatibleConnection(OpenAIStyleConnection):
     display_name: ClassVar[str] = 'OpenAI-compatible server'
 
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
-              continue_last: bool = False) -> dict[str, Any]:
+              continue_last: ContinueLast = False) -> dict[str, Any]:
         # Ask for token counts at the end of the reply (OpenRouter always sends them).
         body = {**super()._body(messages, params), 'stream_options': {'include_usage': True}}
         if continue_last:  # vLLM's flags, also understood by llama.cpp: go on with the last message
@@ -444,7 +453,7 @@ class OpenRouterConnection(OpenAIStyleConnection):
         return headers
 
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
-              continue_last: bool = False) -> dict[str, Any]:
+              continue_last: ContinueLast = False) -> dict[str, Any]:
         # (continue_last: OpenRouter needs nothing more than the model's message last, see its "assistant prefill")
         body = super()._body(messages, params)
         if prefs := self.provider.values_set():
@@ -461,18 +470,18 @@ class OpenRouterConnection(OpenAIStyleConnection):
 # ---------------------------------------------------------------------------
 
 async def generate_plainly(connection: Connection, messages: Sequence[Message],
-                           params: GenerationParams | None = None, *, continue_last: bool = False) -> Reply:
+                           params: GenerationParams | None = None, *, continue_last: ContinueLast = False) -> Reply:
     """A reply for background work (reformatting, summaries), with thinking turned off where it can be (OpenRouter):
     it only takes time, and the room of the answer (a reply's maximum length counts both). Models that must think
     refuse that: they're asked to think as little as they can, then as they like. `connection` is changed: give a
-    copy. `continue_last`: the last message is the start of the answer (a prefill), to go on from."""
+    copy. `continue_last`: the last message is the start of the answer to go on from (Connection.generate())."""
     efforts: list[str | None] = ['none', 'minimal', None] if isinstance(connection, OpenRouterConnection) else [None]
     for effort in efforts:
         if isinstance(connection, OpenRouterConnection):
             connection.reasoning_effort = effort
         try:
             if continue_last:
-                return await connection.generate(messages, params, continue_last=True)
+                return await connection.generate(messages, params, continue_last=continue_last)
             return await connection.generate(messages, params)
         except ModelError as e:
             if e.status != 400 or effort == efforts[-1]:

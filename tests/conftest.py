@@ -29,6 +29,7 @@ class FakeModel:
         self.reformat_error = ''              # if set, reformat calls fail with it
         self.summary_calls: list[list[Message]] = []  # summaries (compaction.py): they answer these in order,
         self.summary_continued: list[bool] = []  # (for each: asked to go on from its last message, a prefill)
+        self.summary_params: list = []        # (for each: its GenerationParams)
         self.summaries: list[str] = []        # then "Summary 1", "Summary 2"... (by call)
         self.summary_error = ''               # if set, summary calls fail with it
         self.summary_gate: asyncio.Event | None = None
@@ -67,6 +68,10 @@ FAKE = FakeModel()
 class FakeConnection(Connection):
     kind: Literal['fake'] = 'fake'
     display_name: ClassVar[str] = 'Fake model'
+    thinks: bool = False  # (as a local model let think: thinks_first())
+
+    def thinks_first(self) -> bool:
+        return self.thinks
 
     async def stream(self, messages, params=None, *, client=None) -> AsyncIterator[str]:
         yield (await FAKE.generate(messages)).text
@@ -77,6 +82,7 @@ class FakeConnection(Connection):
     async def generate(self, messages, params=None, *, client=None, continue_last=False) -> Reply:
         if messages[0].content.endswith(SUMMARY_ANSWER):
             FAKE.summary_continued.append(continue_last)
+            FAKE.summary_params.append(params)
         elif 'Answer with a JSON array of changes' not in messages[0].content:
             FAKE.continued.append(continue_last)
         return await FAKE.generate(messages)

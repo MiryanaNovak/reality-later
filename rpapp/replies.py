@@ -394,14 +394,20 @@ class Replies:
 
         started = time.monotonic()
         prefill = prompt.report.prefill if prompt.report else ''  # (the prompt's: presets.py)
-        reply = await connection.generate(prompt.messages(), continue_last=extend == 'prefill' or bool(prefill))
+        # Extended by prefill: the model goes on with its answer. A prefill: the start of what it writes next, its
+        # thinking for one that thinks first (a local model's: then it's the start of the thinking, not the reply)
+        thought = bool(prefill) and extend != 'prefill' and connection.thinks_first()
+        reply = await connection.generate(prompt.messages(), continue_last=True if extend == 'prefill' else
+                                          'prefill' if prefill else False)
         seconds = time.monotonic() - started
         char = (character.name or character.title) if character else conversation.character.title
         text = clean(reply.text, char)
         if not text:
             raise ReplyError(empty_reply_reason(reply))
-        if prefill and prompt.report.keep_prefill:  # what the model wrote goes on from it, as it wrote it
-            text = clean(prefill + reply.text, char)
+        if thought:
+            reply.reasoning = after_prefill(prefill, reply.reasoning)
+        elif prefill and prompt.report.keep_prefill:  # what the model wrote goes on from it, as it wrote it
+            text = clean(after_prefill(prefill, reply.text), char)
         if extend:
             text = extended(base, reply.text if extend == 'prefill' else text, prefill=extend == 'prefill')
             if text == base.rstrip():
@@ -719,6 +725,11 @@ def continues_scene(messages: list[ChatMessage], index: int) -> bool:
     if message.role != 'assistant' or message.greeting:
         return False
     return index == 0 or messages[index - 1].role == 'assistant'
+
+
+def after_prefill(prefill: str, text: str) -> str:
+    """What the model wrote, after the prefill it went on from (once: some servers send it back with it)."""
+    return text if text.startswith(prefill) else prefill + text
 
 
 def clean(text: str, char: str) -> str:

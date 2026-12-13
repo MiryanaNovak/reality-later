@@ -370,6 +370,31 @@ async def test_download_then_replies(local):
     assert [m.id for m in await connection.list_models()] == ['qwen3-4b-instruct-2507']
 
 
+def test_a_prefill_and_thinking():
+    """llama.cpp goes on with the last message (continue_final_message: "content" or "reasoning_content", as b12870
+    takes it): a prefill, the start of the answer; for a model let think, the start of its thinking (no <think>: its
+    chat template adds that). A reply extended goes on with the answer, thinking or not."""
+    messages = [Message(role='system', content='Summarize.'), Message(role='user', content='Mira: Hi.'),
+                Message(role='assistant', content='<think>\nWho: Mira.')]
+    plain = LocalConnection(name='Local')._body(messages, None, continue_last='prefill')
+    assert (plain['continue_final_message'], plain['add_generation_prompt']) == ('content', False)
+    assert plain['messages'][-1] == {'role': 'assistant', 'content': '<think>\nWho: Mira.'}
+    assert plain['chat_template_kwargs'] == {'enable_thinking': False}
+
+    thinking = LocalConnection(name='Local', thinking=True)
+    assert thinking.thinks_first() and not LocalConnection(name='Local').thinks_first()
+    body = thinking._body(messages, None, continue_last='prefill')
+    assert body['continue_final_message'] == 'reasoning_content' and body['add_generation_prompt'] is False
+    assert body['messages'][-1] == {'role': 'assistant', 'content': '', 'reasoning_content': 'Who: Mira.'}
+    assert body['messages'][:2] == plain['messages'][:2] and 'chat_template_kwargs' not in body
+
+    extending = thinking._body([*messages[:2], Message(role='assistant', content='*She smiles')], None,
+                               continue_last=True)
+    assert extending['continue_final_message'] == 'content'
+    assert extending['messages'][-1] == {'role': 'assistant', 'content': '*She smiles'}
+    assert 'continue_final_message' not in thinking._body(messages[:2], None)
+
+
 # --- on a graphics card --------------------------------------------------------------------------------
 
 def test_the_cards_llama_cpp_finds():

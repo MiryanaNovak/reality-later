@@ -158,8 +158,9 @@ class PresetsSection:
                      'reply by prefill (the reply is the start of the AI\'s message then), nor for memories, '
                      'summaries and reformatting. Empty, or only spaces: no prefill.').classes('text-sm muted -mt-2')
             form.switch(preset, 'keep_prefill', 'Keep it in the reply').mark('keep-prefill')
-            ui.label('On, the reply in the chat starts with it. Off, it\'s only what the AI wrote after it.') \
-                .classes('text-sm muted -mt-3')
+            ui.label('On, the reply in the chat starts with it. Off, it\'s only what the AI wrote after it. With a '
+                     'local model that\'s let think, the prefill is the start of its thinking: never kept in the '
+                     'reply.').classes('text-sm muted -mt-3')
 
         with self._part('modules', 'Modules', 'Instructions to add, that each chat turns on or off', audience='ai',
                         about='In the chats where a module is on, its instructions come after the prompt\'s '

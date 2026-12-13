@@ -10,8 +10,8 @@ from nicegui.testing import user_simulation
 from test_memory import make_chat, send
 from test_prompts import cast, chat
 
-from rpapp.compaction import ANSWER, DEFAULT_INSTRUCTIONS, HEADER, Summary, SummaryStore, exchanges, \
-    summarize, summary_messages
+from rpapp.compaction import ANSWER, DEFAULT_INSTRUCTIONS, HEADER, MAX_TOKENS, MAX_TOKENS_THINKING, Summary, \
+    SummaryStore, exchanges, summarize, summary_messages
 from rpapp.connections import Message, OpenRouterConnection, connection_store, session_for
 from rpapp.conversations import ConversationStore
 from rpapp.prompts import PromptPart, _compacted, build_prompt
@@ -113,7 +113,8 @@ async def test_summarize_with_a_prefill(fake_model):
 
     assert await summary('{{user}}  ') == 'asks for Brann; Seraphina points.'  # (only what it added)
     assert fake_model.summary_calls[-1][-1] == Message(role='assistant', content='Mira')  # (filled, trimmed)
-    assert fake_model.summary_continued[-1] is True  # (asked to go on with it)
+    assert fake_model.summary_continued[-1] == 'prefill'  # (asked to go on from it)
+    assert fake_model.summary_params[-1].max_tokens == MAX_TOKENS
     assert await summary('{{user}}', keep=True) == 'Mira asks for Brann; Seraphina points.'
 
     # A prefill that opens the model's thinking: the summary is what follows it, kept or not
@@ -124,6 +125,26 @@ async def test_summarize_with_a_prefill(fake_model):
 
     with pytest.raises(ValueError, match='empty answer'):  # (the prefill alone isn't a summary)
         await summary('Mira asks', keep=True, answer='   ')
+
+    # A prefill that opens the thinking, cut short before it ends: no summary (not the thinking as one), and room
+    with pytest.raises(ValueError, match='empty answer'):
+        await summary('<think>\nWho: Mira, Seraphina.', keep=True, answer='\nMira asks; Seraphina points; Mira')
+    assert fake_model.summary_params[-1].max_tokens == MAX_TOKENS_THINKING
+
+
+async def test_summarize_with_a_model_that_thinks(fake_model):
+    """A connection whose model thinks first (a local model's "Let it think": thinks_first()): the prefill is the
+    start of its thinking (the connection sends it so), never kept in the summary; room to think."""
+    lines = ['Mira: Where is Brann?', 'Seraphina: *She points at the river.* "At the ferry."']
+    connection = FakeConnection(name='Fake', thinks=True)
+    for keep in (False, True):
+        fake_model.summaries = ['Mira asks for Brann; Seraphina points to the ferry.']
+        assert await summarize(lines, [], connection=connection, instructions='', char='Seraphina', user='Mira',
+                               prefill='Who: {{user}}, {{char}}.', keep_prefill=keep) == \
+            'Mira asks for Brann; Seraphina points to the ferry.'
+        assert fake_model.summary_calls[-1][-1] == Message(role='assistant', content='Who: Mira, Seraphina.')
+        assert fake_model.summary_continued[-1] == 'prefill'
+        assert fake_model.summary_params[-1].max_tokens == MAX_TOKENS_THINKING
 
 
 # --- in the prompt ------------------------------------------------------------------------------------------

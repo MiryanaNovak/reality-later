@@ -179,7 +179,8 @@ def local_editor(conn: LocalConnection, form: Form) -> None:
                         optional=False, hint='Frees its memory. Loading it again takes a few seconds') \
                 .mark('local-idle')
         form.switch(conn, 'thinking', 'Let it think before answering').mark('local-thinking')
-        ui.label('Only for models that can. Much slower on a processor.').classes('text-sm muted -mt-3 ml-12')
+        ui.label('Only for models that can. Much slower on a processor. A prefill (the prompt\'s, the summaries\') is '
+                 'then the start of its thinking.').classes('text-sm muted -mt-3 ml-12')
         form.select(conn, 'system_in_chat', 'Instructions inside the chat', SYSTEM_IN_CHAT)
         form.select(conn, 'extend_method', 'Extending a reply', EXTEND_METHODS,
                     hint='Prefill is the most seamless, and llama.cpp allows it')

@@ -117,7 +117,7 @@ async def test_a_reply(setup, fake_model):
     await user.open(f'/conversations/{conversation.id}')
     await send(user, 'Where am I?')
     assert fake_model.calls[-1][-1] == Message(role='assistant', content='*Seraphina smiles')
-    assert fake_model.continued[-1] is True  # (asked to go on with it: connections.py)
+    assert fake_model.continued[-1] == 'prefill'  # (asked to go on from it: connections.py)
     assert store.load(conversation.id).messages[-1].content == 'softly.* "Rest now."'  # only what it wrote
     question = store.load(conversation.id).messages[-2]
     assert store.prompts.get(conversation.id, question.id).report.prefill == '*Seraphina smiles'
@@ -133,13 +133,40 @@ async def test_a_reply(setup, fake_model):
     user.find(marker='reply-next').click()  # (past the last one: a new one)
     await settled(user)
     assert store.load(conversation.id).messages[-1].content == '*Seraphina smiles.* "Sleep."'
-    assert fake_model.continued[-1] is True
+    assert fake_model.continued[-1] == 'prefill'
 
     # Emptied: none, as before
     set_prefill(presets, preset, '   ', keep=True)
     await send(user, 'Goodnight.')
     assert fake_model.calls[-1][-1].role == 'user' and fake_model.continued[-1] is False
     assert store.load(conversation.id).messages[-1].content == FIRST
+
+
+async def test_a_model_that_thinks_first(setup, fake_model):
+    """A connection whose model thinks first (a local model's "Let it think"): the prefill is the start of its
+    thinking (the connection sends it so: local_models.py), so the reply is only its answer, kept or not; the
+    thinking in the reply's details starts with it (once, if the server sent it back)."""
+    user, store, conversation, presets, preset, tmp_path = setup
+    connections = connection_store(tmp_path)
+    [conn] = connections.list()
+    conn.thinks = True
+    connections.save(conn)
+    set_prefill(presets, preset, 'Who is {{user}} to {{char}}?', keep=True)
+    fake_model.replies = [Reply(text='"Rest now."', reasoning=' A friend, hurt.')]
+    await user.open(f'/conversations/{conversation.id}')
+    await send(user, 'Where am I?')
+    assert fake_model.calls[-1][-1] == Message(role='assistant', content='Who is Mira to Seraphina?')
+    assert fake_model.continued[-1] == 'prefill'
+    reply = store.load(conversation.id).messages[-1]
+    assert reply.content == '"Rest now."'
+    [details] = store.replies.get(conversation.id, reply.id).versions
+    assert details.reasoning == 'Who is Mira to Seraphina? A friend, hurt.'
+
+    fake_model.replies = [Reply(text='"Sleep."', reasoning='Who is Mira to Seraphina? Someone to protect.')]
+    await send(user, 'Thank you.')
+    reply = store.load(conversation.id).messages[-1]
+    [details] = store.replies.get(conversation.id, reply.id).versions
+    assert (reply.content, details.reasoning) == ('"Sleep."', 'Who is Mira to Seraphina? Someone to protect.')
 
 
 async def test_nothing_written_after_it(setup, fake_model):
@@ -167,7 +194,7 @@ async def test_extending_and_continuing(setup, fake_model):
     await settled(user)
     assert fake_model.calls[-1][-2:] == [Message(role='user', content=EXTEND_INSTRUCTION),
                                          Message(role='assistant', content='And then')]
-    assert fake_model.continued[-1] is True
+    assert fake_model.continued[-1] == 'prefill'
     assert store.load(conversation.id).messages[-1].content == f'{FIRST} she hums, softly.'
 
     # By prefill: the reply alone goes last, no prompt prefill

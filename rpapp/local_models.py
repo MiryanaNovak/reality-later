@@ -61,7 +61,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from .connections import (
-    GenerationParams, Message, ModelError, ModelInfo, OpenAIStyleConnection, register,
+    ContinueLast, GenerationParams, Message, ModelError, ModelInfo, OpenAIStyleConnection, register,
 )
 
 log = logging.getLogger(__name__)
@@ -883,14 +883,22 @@ class LocalConnection(OpenAIStyleConnection):
     timeout: float = 600                                 # a processor is slow, and calls wait their turn
 
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
-              continue_last: bool = False) -> dict[str, Any]:
+              continue_last: ContinueLast = False) -> dict[str, Any]:
         body = {**super()._body(messages, params), 'stream_options': {'include_usage': True}}
         body.pop('model', None)  # (one model per server)
-        if continue_last:  # (llama.cpp: go on with the last message)
-            body.update(continue_final_message=True, add_generation_prompt=False)
+        if continue_last:  # llama.cpp goes on with the last message: its answer, or its thinking
+            part = 'reasoning_content' if continue_last == 'prefill' and self.thinking else 'content'
+            if part == 'reasoning_content':  # (a prefill, for a model that thinks: the start of its thinking)
+                last = body['messages'][-1]
+                started = re.sub(r'^\s*<think>\s*', '', last.get('content') or '')  # (its template adds that)
+                body['messages'][-1] = {**last, 'content': '', 'reasoning_content': started}
+            body.update(continue_final_message=part, add_generation_prompt=False)
         if not self.thinking:
             body['chat_template_kwargs'] = {'enable_thinking': False}
         return body
+
+    def thinks_first(self) -> bool:
+        return self.thinking
 
     @asynccontextmanager
     async def _request(self, method: str, path: str, client: httpx.AsyncClient | None,

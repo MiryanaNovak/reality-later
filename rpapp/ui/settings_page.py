@@ -627,7 +627,8 @@ class SettingsSection:
         form.switch(compaction, 'keep_prefill', 'Keep it in the summary').mark('compaction-keep-prefill')
         ui.label('On, the summary starts with it. Off, it\'s only what the AI wrote after it. Either way, if the AI '
                  'thinks first (a prefill can open its thinking: <think>), the summary is what follows its '
-                 'thinking.').classes('text-sm muted -mt-3')
+                 'thinking. With a local model that\'s let think, the prefill is the start of its thinking: no '
+                 '<think> needed, and it\'s never kept.').classes('text-sm muted -mt-3')
 
     # -- the message format ------------------------------------------------------------------------------
 

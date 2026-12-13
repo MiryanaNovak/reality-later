@@ -74,6 +74,7 @@ ANSWER = 'Answer with the summary only: no title, no comments.'  # (always added
 HEADER = 'The story so far, in short (the earlier messages, summarized):'
 TEMPERATURE = 0.3
 MAX_TOKENS = 1200   # a paragraph, and room to think for models that can't do without
+MAX_TOKENS_THINKING = 6000  # thinking first, as asked (a local model's "Let it think", or a prefill that opens it)
 CONTEXT = 2         # summaries before the exchange, sent with it
 
 
@@ -245,21 +246,27 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     it to go on from (its placeholders filled, trailing spaces trimmed: some providers refuse them). The summary is
     what the model adds, or the prefill and then that, as written, with `keep_prefill`. When the answer has a
     </think> (a prefill that opens the model's thinking, or thinking left in though asked not to), the summary is
-    what follows it, never the thinking."""
+    what follows it, never the thinking; a prefill that opens it and an answer cut short before it ends: none.
+    A connection whose model thinks first (a local model's "Let it think"): the prefill starts its thinking (no
+    <think> needed), never kept in the summary. Thinking gets room: MAX_TOKENS_THINKING instead of MAX_TOKENS."""
     connection = connection.model_copy(deep=True)
     connection.params.stop = []  # (stop sequences are for chat replies)
     messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns)
     prefill = fill(prefill, char=char, user=user, pronouns=pronouns).rstrip() if prefill.strip() else ''
     if prefill:
         messages.append(Message(role='assistant', content=prefill))
-    reply = await generate_plainly(connection, messages, GenerationParams(temperature=TEMPERATURE,
-                                                                          max_tokens=MAX_TOKENS),
-                                   continue_last=bool(prefill))
+    thinks = connection.thinks_first()  # (a local model's thinking: the prefill starts it, then the summary)
+    opens = '<think>' in prefill and '</think>' not in prefill  # (a prefill that opens it, in the answer)
+    room = MAX_TOKENS_THINKING if thinks or opens else MAX_TOKENS
+    reply = await generate_plainly(connection, messages, GenerationParams(temperature=TEMPERATURE, max_tokens=room),
+                                   continue_last='prefill' if prefill else False)
     text = reply.text
     if '</think>' in text:  # (what's after the thinking: the prefill was part of it, if any)
         text = text.rsplit('</think>', 1)[1]
-    elif prefill and keep_prefill and text.strip():
-        text = prefill + text
+    elif opens and not thinks:  # (its thinking never ended: cut short, it isn't a summary)
+        text = ''
+    elif prefill and keep_prefill and not thinks and text.strip():
+        text = prefill + text if not text.startswith(prefill) else text
     text = re.sub(r'^\s*(?:\*\*)?summary(?:\*\*)?\s*:\s*', '', text.strip(), flags=re.IGNORECASE).strip()
     if not text:
         raise ValueError('the model spent all its room thinking, and wrote no summary' if reply.finish_reason ==
