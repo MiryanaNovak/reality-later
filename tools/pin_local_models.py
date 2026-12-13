@@ -88,6 +88,35 @@ MODELS: list[dict] = [
               'slower.',
      'license': 'Apache-2.0', 'repo': 'bartowski/Qwen_Qwen3.5-4B-GGUF', 'quantization': 'Q8_0',
      'approx_mb': 4620, 'memory_gb': 6},
+    # Google's Gemma 4 (2026): thinking off unless asked (its chat template's enable_thinking, false by default)
+    {'key': 'gemma-4-e4b', 'name': 'Gemma 4 E4B',
+     'about': 'Google\'s small 2026 model: it works like a 4B model, with a bigger file (8 billion parameters in '
+              'all). Thinking stays off unless you turn it on.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-E4B-it-GGUF', 'quantization': 'Q4_K_M',
+     'approx_mb': 5340, 'memory_gb': 7},
+    {'key': 'gemma-4-e4b-q6_k', 'name': 'Gemma 4 E4B',
+     'about': 'The same model, stored more precisely: fewer slips, for a little more time per summary.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-E4B-it-GGUF', 'quantization': 'Q6_K',
+     'approx_mb': 6220, 'memory_gb': 8},
+    {'key': 'gemma-4-e4b-q8_0', 'name': 'Gemma 4 E4B',
+     'about': 'The same model, stored almost exactly as it was made: the most faithful, and the slowest of the '
+              'three.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-E4B-it-GGUF', 'quantization': 'Q8_0',
+     'approx_mb': 8030, 'memory_gb': 10},
+    {'key': 'gemma-4-12b', 'name': 'Gemma 4 12B',
+     'about': 'Google\'s bigger 2026 model: more capable, and about three times the work of a 4B model, so best on '
+              'a graphics card. Thinking stays off unless you turn it on.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-12B-it-GGUF', 'quantization': 'Q4_K_M',
+     'approx_mb': 7380, 'memory_gb': 9},
+    {'key': 'gemma-4-12b-q6_k', 'name': 'Gemma 4 12B',
+     'about': 'The same model, stored more precisely: fewer slips, for about a third more time per summary.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-12B-it-GGUF', 'quantization': 'Q6_K',
+     'approx_mb': 9790, 'memory_gb': 12},
+    {'key': 'gemma-4-12b-q8_0', 'name': 'Gemma 4 12B',
+     'about': 'The same model, stored almost exactly as it was made: the most faithful, and the slowest; a '
+              'graphics card with 16 GB holds it whole.',
+     'license': 'Apache-2.0', 'repo': 'lmstudio-community/gemma-4-12B-it-GGUF', 'quantization': 'Q8_0',
+     'approx_mb': 12700, 'memory_gb': 15},
 ]
 
 EXCHANGE = ['Mira: Is Brann still at the crossing? He promised to take us over before nightfall.',
