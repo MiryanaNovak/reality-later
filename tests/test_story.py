@@ -88,7 +88,7 @@ async def test_see_summary_edit_and_write_again(tmp_path, fake_model):
         again = conversations.summaries.get(conversation.id).items[found[1].fingerprint]
         assert (again.text, again.edited) == ('Mira asks; Seraphina answers, again.', False)
         [call] = fake_model.summary_calls
-        assert call[1].content.endswith('Mira: Mira asks question 1.\n\nSeraphina: Seraphina answers 1.')
+        assert call[1].content.endswith('Mira: Mira asks question 1.\n\nNarrator: Seraphina answers 1.')
         assert '- Summary of 1.' in call[1].content  # (with the one before, for context)
 
         # The last messages always go in full.
@@ -191,7 +191,7 @@ async def test_prompt_and_thinking(tmp_path, fake_model):
         await user.should_see(marker='request-dialog')
         with user.scope(marker='request-dialog'):
             await user.should_see(marker='request-system')
-            await user.should_see('You summarize roleplay chats between Mira and Seraphina')
+            await user.should_see('Each message starts with its sender: Mira or Narrator.')
             await user.should_see(marker='request-user')
             await user.should_see('What happened just before, already summarized')  # (the summary before it)
             await user.should_see('Mira: Mira asks question 1.')

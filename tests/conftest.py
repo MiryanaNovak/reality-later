@@ -7,7 +7,6 @@ from typing import ClassVar, Literal
 
 import pytest
 
-from rpapp.compaction import ANSWER as SUMMARY_ANSWER
 from rpapp.connections import SESSION, Connection, Message, ModelError, ModelInfo, Reply, register
 
 
@@ -41,7 +40,7 @@ class FakeModel:
             if self.reformat_error:
                 raise ModelError(self.reformat_error)
             return Reply(text=self.reformatted.get(messages[-1].content, messages[-1].content))
-        if messages[0].content.endswith(SUMMARY_ANSWER):  # a summary (compaction.py)
+        if is_summary(messages):  # a summary (compaction.py)
             self.summary_calls.append(list(messages))
             if self.summary_gate is not None:
                 await self.summary_gate.wait()
@@ -65,6 +64,11 @@ class FakeModel:
 FAKE = FakeModel()
 
 
+def is_summary(messages) -> bool:
+    """A summary's request (compaction.summary_messages), whatever its instructions."""
+    return any(m.role == 'user' and 'The exchange to summarize:' in m.content for m in messages)
+
+
 @register
 class FakeConnection(Connection):
     kind: Literal['fake'] = 'fake'
@@ -81,7 +85,7 @@ class FakeConnection(Connection):
         return []
 
     async def generate(self, messages, params=None, *, client=None, continue_last=False) -> Reply:
-        if messages[0].content.endswith(SUMMARY_ANSWER):
+        if is_summary(messages):
             FAKE.summary_continued.append(continue_last)
             FAKE.summary_params.append(params)
         elif 'Answer with a JSON array of changes' not in messages[0].content:

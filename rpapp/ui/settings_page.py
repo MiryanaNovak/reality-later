@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from nicegui import background_tasks, ui
 
 from ..access import Access
-from ..compaction import ANSWER as SUMMARY_ANSWER
 from ..compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from ..connections import Connection
 from ..embeddings import SOURCES, DownloadError, EmbeddingModel, catalog, download, is_installed, runtime_problem, \
@@ -613,11 +612,10 @@ class SettingsSection:
                 .mark('compaction-batch')
         self._instructions_editor(compaction, form, label='Summary instructions', default=SUMMARY_INSTRUCTIONS,
                                   marker='compaction', height=10)
-        ui.label('Added after your instructions, so the answer can be used as it is:') \
-            .classes('text-sm muted mt-2')
-        ui.label(SUMMARY_ANSWER).classes('prompt-text').mark('compaction-answer')
-        ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who.') \
-            .classes('text-sm muted')
+        ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who. '
+                 'In the exchange, your messages start with your persona\'s name and the AI\'s with "Narrator:". '
+                 'In your instructions, {{char}} is still the character\'s name.') \
+            .classes('text-sm muted mt-2').mark('compaction-narrator')
         form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem').props('stack-label') \
             .classes('mt-4').mark('compaction-prefill')
         ui.label('The start of each summary, written for the AI: it goes on from it, at the very end of the request. '

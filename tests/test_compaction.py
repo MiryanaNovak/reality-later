@@ -10,7 +10,7 @@ from nicegui.testing import user_simulation
 from test_memory import make_chat, send
 from test_prompts import cast, chat
 
-from rpapp.compaction import ANSWER, DEFAULT_INSTRUCTIONS, HEADER, MAX_TOKENS, MAX_TOKENS_THINKING, Summary, \
+from rpapp.compaction import DEFAULT_INSTRUCTIONS, HEADER, MAX_TOKENS, MAX_TOKENS_THINKING, Summary, \
     SummaryStore, exchanges, summarize, summary_messages
 from rpapp.connections import Message, ModelError, OpenRouterConnection, connection_store, session_for
 from rpapp.conversations import ConversationStore
@@ -65,18 +65,19 @@ def test_the_summaries_file_goes_with_its_chat(tmp_path):
 # --- writing one --------------------------------------------------------------------------------------------
 
 async def test_summarize(fake_model):
-    lines = ['Mira: Where is Brann?', 'Seraphina: *She points at the river.* "At the ferry."']
+    lines = ['Mira: Where is Brann?', 'Narrator: *Seraphina points at the river.* "At the ferry."']
     messages = summary_messages(lines, ['Mira wakes up in the glade.'], instructions='', char='Seraphina',
                                 user='Mira')
-    assert messages[0].content == DEFAULT_INSTRUCTIONS.replace('{{user}}', 'Mira').replace('{{char}}', 'Seraphina') \
-        + '\n\n' + ANSWER
+    assert messages[0].content == DEFAULT_INSTRUCTIONS.replace('{{user}}', 'Mira')  # (nothing added after them)
+    assert messages[0].content.startswith('You summarize roleplay chats.\n\nEach message starts with its sender: '
+                                          'Mira or Narrator.')
     assert messages[1].content == (
         'What happened just before, already summarized (for context: don\'t repeat it):\n'
         '- Mira wakes up in the glade.\n\n'
         'The exchange to summarize:\n\n'
-        'Mira: Where is Brann?\n\nSeraphina: *She points at the river.* "At the ferry."')
+        'Mira: Where is Brann?\n\nNarrator: *Seraphina points at the river.* "At the ferry."')
     mine = summary_messages(lines, [], instructions='Summarize {{char}}\'s scene.', char='Seraphina', user='Mira')
-    assert mine[0].content == 'Summarize Seraphina\'s scene.\n\n' + ANSWER  # (yours, and the answer's format)
+    assert mine[0].content == 'Summarize Seraphina\'s scene.'  # (yours, as they are: {{char}} still the name)
     assert mine[1].content.startswith('The exchange to summarize:')  # (nothing before: the first one)
 
     connection = FakeConnection(name='Fake')
@@ -368,8 +369,9 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         await send(user, 'Hello.')  # (now the greeting is older than the last 2 messages)
         summaries = await written(conversations, conversation.id, 1)
         [call] = fake_model.summary_calls
-        assert call[0].content.startswith('You summarize roleplay chats between Mira and Seraphina')
-        assert call[1].content == 'The exchange to summarize:\n\nSeraphina: *Seraphina kneels beside Mira.*'
+        assert call[0].content.startswith('You summarize roleplay chats.\n\nEach message starts with its sender: '
+                                          'Mira or Narrator.')
+        assert call[1].content == 'The exchange to summarize:\n\nNarrator: *Seraphina kneels beside Mira.*'
         assert session_for(conversation.id, 'summary') in fake_model.sessions  # (its calls: their own session)
         [(key, summary)] = summaries.items.items()
         assert summary.text == 'Seraphina tends to Mira.'
@@ -382,7 +384,7 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         second = fake_model.summary_calls[1]
         assert second[1].content.startswith('What happened just before, already summarized (for context: don\'t '
                                             'repeat it):\n- Seraphina tends to Mira.\n\n')  # (the one before)
-        assert second[1].content.endswith('Mira: Hello.\n\nSeraphina: *Seraphina smiles.* Rest now.')
+        assert second[1].content.endswith('Mira: Hello.\n\nNarrator: *Seraphina smiles.* Rest now.')
         messages = conversations.load(conversation.id).messages
         prompt = conversations.prompts.get(conversation.id, messages[-2].id)  # (that reply's)
         assert [p.content for p in prompt.parts if p.kind == 'summary'] == [HEADER, 'Seraphina tends to Mira.']
@@ -469,7 +471,7 @@ async def test_their_own_connection(tmp_path, fake_model):
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Hello.')
         await written(conversations, conversation.id, 1)
-        assert fake_model.summary_calls[0][0].content == f'Sum up Seraphina and Mira.\n\n{ANSWER}'
+        assert fake_model.summary_calls[0][0].content == 'Sum up Seraphina and Mira.'
         assert fake_model.summary_calls[0][-1].role == 'user'  # (no prefill set)
 
     turn_on(tmp_path, keep_full=2, batch=1, connection=ConnectionRef(id=cheap.id, name='Cheap'),
@@ -536,7 +538,8 @@ async def test_settings(tmp_path):
         instructions.set_value('Short, please.')
         await user.should_see(marker='compaction-reset')
         await user.should_see(marker='compaction-context-hint')
-        assert user.find(marker='compaction-answer').elements.pop().text == ANSWER
+        assert not any('compaction-answer' in e._markers for e in user.client.layout.descendants())  # (none added)
+        await user.should_see(marker='compaction-narrator')
         prefill = user.find(marker='compaction-prefill').elements.pop()
         assert prefill.value == '' and not prefill.props.get('placeholder')  # (empty: none, no default shown)
         assert user.find(marker='compaction-keep-prefill').elements.pop().value is False

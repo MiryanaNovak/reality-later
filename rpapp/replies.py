@@ -59,7 +59,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
-from .compaction import Exchange, Summaries, Summary, SummaryRequest, StoryItem, exchanges, story, summarize
+from .compaction import NARRATOR, Exchange, Summaries, Summary, SummaryRequest, StoryItem, exchanges, story, \
+    summarize
 from .descriptions import without_pictures
 from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
 from .conversations import ChatMessage, Conversation, ConversationStore
@@ -628,7 +629,7 @@ class Replies:
         persona = self.personas.get(conversation.persona.id)
         char = (character.name or character.title) if character else conversation.character.title
         user = (persona.name or persona.title) if persona else conversation.persona.title
-        names = {'user': user, 'assistant': char}
+        names = {'user': user, 'assistant': NARRATOR}  # (the AI voices several characters: compaction.py)
         connection = self._summary_connection(settings, character, conversation)
         found = exchanges(conversation.messages)
 

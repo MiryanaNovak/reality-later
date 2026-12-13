@@ -10,7 +10,8 @@ An exchange at a time (exchanges()): one of your messages and all the AI wrote a
 of their own. Once an exchange is older than the last messages kept in full (CompactionSettings.keep_full), a
 cheap model summarizes it, in the background (replies.py: after each reply, and when a chat is opened): one short
 paragraph, with the two summaries before it to know who "she" is and what "the plan" was. Memories still read the
-messages themselves.
+messages themselves. In the request, your messages are your persona's (its name), the AI's are Narrator's: the AI
+voices several characters and the world, and the summary names those who act, not the character card.
 
 Each summary is kept with the fingerprint of the exchange's text (summaries file, below): an exchange edited, or
 with another version of its reply chosen, is summarized again; one whose summary isn't written yet is sent in full.
@@ -63,15 +64,22 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DEFAULT_INSTRUCTIONS = '''\
-You summarize roleplay chats between {{user}} and {{char}}, one exchange at a time. The AI that writes {{char}}'s \
-replies reads these summaries instead of the old messages, so they must keep what matters to the story.
+You summarize roleplay chats.
 
-Summarize the exchange you're given in one short paragraph: one to three sentences, in the present tense, \
-naming {{user}} and the others by name (never "you" or "the user"). Keep who did and said what, decisions, \
-promises and plans (with their times and places), names, places, items, and the feelings or relationships that \
-changed. Leave out the style, the descriptions and what's said again. Never add anything that isn't in the \
-exchange.'''
-ANSWER = 'Answer with the summary only: no title, no comments.'  # (always added: the answer is used as it is)
+Each message starts with its sender: {{user}} or Narrator.
+Narrator voices multiple characters and describes the world.
+Attribute actions and statements to the characters performing them, not to Narrator. Narrator never voices {{user}}.
+
+READ
+- split the input into statements
+- attribute each of them to a characters
+- identify {{user}} and other characters by name only, never pronouns
+- interpret irony, sarcasm and rhetorical questions and replace them by their intended meaning
+
+SUMMARIZE
+- remove literary style, irrelevant descriptions and information already summarized, keep everything else
+- prioritize factual accuracy and information density over prose quality, use present tense'''
+NARRATOR = 'Narrator'  # who the AI's messages are from, in a summary's request (not {{char}}: it voices several)
 
 HEADER = 'The story so far, in short (the earlier messages, summarized):'
 TEMPERATURE = 0.3
@@ -254,7 +262,7 @@ def instructions_of(instructions: str) -> str:
 def summary_messages(lines: Sequence[str], before: Sequence[str], *, instructions: str, char: str, user: str,
                      pronouns: Sequence[str] | None = None) -> list[Message]:
     """The call: the instructions, then the summaries before (for context) and the exchange, as "Name: text"."""
-    system = fill(instructions_of(instructions), char=char, user=user, pronouns=pronouns) + '\n\n' + ANSWER
+    system = fill(instructions_of(instructions), char=char, user=user, pronouns=pronouns)
     context = ('What happened just before, already summarized (for context: don\'t repeat it):\n'
                + '\n'.join(f'- {s}' for s in before) + '\n\n') if before else ''
     return [Message(role='system', content=system),
