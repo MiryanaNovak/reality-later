@@ -1,6 +1,7 @@
 """Story so far: the summaries of a chat's older exchanges (compaction.py), each with where it stands in the
 prompt the next reply gets, to read, correct (Edit: kept, marked as yours) or write again. And the same for one
-exchange, in a dialog, from a message's ⋯ menu (See summary).
+exchange, in a dialog, from a message's ⋯ menu (See summary). Each summary's last request, to see what the model
+was given, what it thought and what it answered (Prompt and thinking: compaction.SummaryRequest), written or not.
 
     /conversations/<conversation id>/story
 
@@ -9,12 +10,13 @@ The page redraws itself when summaries are written in the background, unless you
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from nicegui import ui
 
-from ..compaction import StoryItem, exchange_of, messages_text
+from ..compaction import Exchange, StoryItem, SummaryRequest, exchange_of, messages_text
 from ..connections import ModelError
 from ..conversations import Conversation, ConversationStore
 from ..replies import Replies, ReplyError
@@ -41,6 +43,7 @@ class _Story:
     names: dict[str, str]          # by role
     refresh: Callable[[], None]
     editing: set[str]              # exchanges being edited (by fingerprint): the page waits before redrawing
+    requests: set[str] = field(default_factory=set)  # exchanges whose last summary request is kept (by fingerprint)
 
 
 def _status(item: StoryItem, story: _Story) -> tuple[str, bool]:
@@ -73,6 +76,10 @@ def _card(item: StoryItem, story: _Story, *, whole: bool = False) -> None:
             if summary is not None and key not in story.editing:
                 ui.button(icon='edit', on_click=lambda: edit()) \
                     .props('flat round dense aria-label="Edit"').tooltip('Edit').mark('summary-edit')
+            if key in story.requests and key not in story.editing:
+                ui.button(icon='receipt_long', on_click=lambda: show_request(story, exchange)) \
+                    .props('flat round dense aria-label="Prompt and thinking"').tooltip('Prompt and thinking') \
+                    .mark('summary-request')
             if enabled and key not in story.editing:
                 write_button = ui.button(icon='refresh' if summary else 'edit_note', on_click=lambda: write()) \
                     .props(f'flat round dense aria-label="{"Write again" if summary else "Write now"}"') \
@@ -184,7 +191,8 @@ class StoryPage:
             ui.label('This chat was deleted.').classes('muted')
             return
         items, settings, summaries = self.replies.story(conversation)
-        story = _Story(conversation.id, self.store, self.replies, self.names, refresh, self.editing)
+        story = _Story(conversation.id, self.store, self.replies, self.names, refresh, self.editing,
+                       set(self.store.summary_requests.ids(conversation.id)))
         compaction = settings.compaction
         if not compaction.enabled:
             with ui.row().classes('items-center gap-1').mark('story-off'):
@@ -240,7 +248,8 @@ def show_summary(conversation_id: str, message_id: str, *, store: ConversationSt
                 return
             items, _, _ = replies.story(conversation)
             item = next(i for i in items if i.exchange == exchange)
-            _card(item, _Story(conversation_id, store, replies, names, content.refresh, editing), whole=True)
+            _card(item, _Story(conversation_id, store, replies, names, content.refresh, editing,
+                               set(store.summary_requests.ids(conversation_id))), whole=True)
 
         content()
         with ui.row().classes('w-full justify-end'):
@@ -249,6 +258,78 @@ def show_summary(conversation_id: str, message_id: str, *, store: ConversationSt
                 .props('flat no-caps').mark('summary-story')
     dialog.on_value_change(lambda e: _delete(dialog) if not e.value else None)
     dialog.open()
+
+
+ROLES = {'system': 'Instructions', 'user': 'The exchange, with the summaries before it'}
+PREFILL_IN = {'answer': 'Prefill: the start of its answer', 'thinking': 'Prefill: the start of its thinking'}
+
+
+def show_request(story: _Story, exchange: Exchange) -> None:
+    """How the exchange's summary was last asked for: the messages sent, the model's thinking (if it showed it), and
+    its answer as it came; each part to copy (to try it elsewhere: tools/ask_llama.py, say)."""
+    request = story.store.summary_requests.get(story.conversation_id, exchange.fingerprint)
+    with ui.context.client.layout, Dialog() as dialog, \
+            ui.card().classes('dialog-card summary-dialog').mark('request-dialog'):
+        with ui.row().classes('w-full items-center no-wrap'):
+            ui.label(f'Prompt and thinking · {messages_text(exchange)}').classes('panel-title')
+            ui.space()
+            ui.button(icon='close', on_click=dialog.close).props('flat round dense aria-label="Close"') \
+                .mark('request-close')
+        if request is None:
+            ui.label('Not kept: its summary was written before this was.').classes('muted').mark('request-none')
+        else:
+            _request(request)
+    dialog.on_value_change(lambda e: _delete(dialog) if not e.value else None)
+    dialog.open()
+
+
+def _request(request: SummaryRequest) -> None:
+    made = request.made_at.astimezone()  # (this computer's time zone)
+    when = f'{made.day} {made:%b %Y, %H:%M}'
+    said = [when, request.connection, request.model + (f' ({request.provider})' if request.provider else ''),
+            f'{request.seconds:.1f} s']
+    usage = request.usage
+    if usage is not None and (usage.prompt_tokens is not None or usage.completion_tokens is not None):
+        said.append(f'{usage.prompt_tokens if usage.prompt_tokens is not None else "?"} tokens read, '
+                    f'{usage.completion_tokens if usage.completion_tokens is not None else "?"} written'
+                    + (f' ({usage.reasoning_tokens} thinking)' if usage.reasoning_tokens else ''))
+    if request.max_tokens:
+        said.append(f'room: {request.max_tokens} tokens' + (', cut short' if request.finish_reason == 'length'
+                                                             else ''))
+    if request.temperature is not None:
+        said.append(f'temperature {request.temperature:g}')
+    ui.label(' · '.join(s for s in said if s)).classes('text-sm muted').mark('request-details')
+    if request.problem:
+        ui.label(f'No summary: {request.problem}').classes('text-sm text-negative').mark('request-problem')
+
+    ui.label('The prompt').classes('panel-title mt-2')
+    for index, message in enumerate(request.messages):
+        last = index == len(request.messages) - 1
+        role = PREFILL_IN.get(request.prefill_in, 'Prefill') if message.role == 'assistant' and last \
+            else ROLES.get(message.role, message.role.capitalize())
+        _block(role, message.content, f'request-{message.role}')
+    ui.label('Its thinking').classes('panel-title mt-2')
+    if request.reasoning.strip():
+        _block('As the model showed it', request.reasoning, 'request-thinking')
+    else:
+        ui.label('None shown: it didn\'t think, or its provider doesn\'t show it.').classes('text-sm muted') \
+            .mark('request-no-thinking')
+    ui.label('Its answer').classes('panel-title mt-2')
+    if request.answer.strip():
+        _block('As it came (the summary is made from it)', request.answer, 'request-answer')
+    else:
+        ui.label('Nothing.').classes('text-sm muted').mark('request-no-answer')
+
+
+def _block(title: str, text: str, marker: str) -> None:
+    """A part of it, as it was, with a button to copy it."""
+    with ui.column().classes('w-full gap-1').mark(marker):
+        with ui.row().classes('w-full items-center no-wrap gap-1'):
+            ui.label(title).classes('prompt-role')
+            ui.space()
+            ui.button(icon='content_copy').props('flat round dense size=sm aria-label="Copy"').tooltip('Copy') \
+                .on('click', js_handler=f'() => window.rpCopy({json.dumps(text)})').mark(f'{marker}-copy')
+        ui.label(text).classes('prompt-text')
 
 
 def _delete(dialog: ui.dialog) -> None:

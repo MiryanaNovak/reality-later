@@ -30,7 +30,7 @@ class FakeModel:
         self.summary_calls: list[list[Message]] = []  # summaries (compaction.py): they answer these in order,
         self.summary_continued: list[bool] = []  # (for each: asked to go on from its last message, a prefill)
         self.summary_params: list = []        # (for each: its GenerationParams)
-        self.summaries: list[str] = []        # then "Summary 1", "Summary 2"... (by call)
+        self.summaries: list[str | Reply] = []  # then "Summary 1", "Summary 2"... (by call); a Reply: as it is
         self.summary_error = ''               # if set, summary calls fail with it
         self.summary_gate: asyncio.Event | None = None
 
@@ -47,7 +47,8 @@ class FakeModel:
                 await self.summary_gate.wait()
             if self.summary_error:
                 raise ModelError(self.summary_error)
-            return Reply(text=self.summaries.pop(0) if self.summaries else f'Summary {len(self.summary_calls)}')
+            answer = self.summaries.pop(0) if self.summaries else f'Summary {len(self.summary_calls)}'
+            return answer if isinstance(answer, Reply) else Reply(text=answer)
         if 'Answer with a JSON array of changes' in messages[0].content:  # a memory call
             self.memory_calls.append(list(messages))
             if self.memory_gate is not None:

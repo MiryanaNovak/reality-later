@@ -170,6 +170,56 @@ async def test_written_again_drawn_once(tmp_path, fake_model, monkeypatch):
         assert len(drawn) == 3
 
 
+async def test_prompt_and_thinking(tmp_path, fake_model):
+    """Each summary's last request (compaction.SummaryRequest), from its card: the prompt sent (the instructions,
+    the exchange with the summaries before it), the model's thinking, its answer as it came; each to copy. A try
+    that failed: why. Gone with its exchange; copied with a fork; deleted with the chat."""
+    from rpapp.connections import Reply
+    conversations, conversation, found = a_chat(tmp_path)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}/story')
+        await user.should_see('Summary of 1.')
+        assert not any('summary-request' in e._markers for e in user.client.layout.descendants())  # (none kept)
+
+        fake_model.summaries = [Reply(text='Summary: Mira asks again; Seraphina answers.',
+                                      reasoning='Mira asks; Seraphina answers. Short.', finish_reason='stop')]
+        with user.scope(marker='summary-2'):
+            user.find(marker='summary-write').click()
+        await user.should_see('Mira asks again; Seraphina answers.')
+        with user.scope(marker='summary-2'):
+            user.find(marker='summary-request').click()
+        await user.should_see(marker='request-dialog')
+        with user.scope(marker='request-dialog'):
+            await user.should_see(marker='request-system')
+            await user.should_see('You summarize roleplay chats between Mira and Seraphina')
+            await user.should_see(marker='request-user')
+            await user.should_see('What happened just before, already summarized')  # (the summary before it)
+            await user.should_see('Mira: Mira asks question 1.')
+            await user.should_see('Mira asks; Seraphina answers. Short.')  # (its thinking)
+            await user.should_see('Summary: Mira asks again; Seraphina answers.')  # (its answer, as it came)
+            await user.should_see(marker='request-thinking-copy')
+            await user.should_see('Fake')  # (the connection)
+            user.find(marker='request-close').click()
+
+        fake_model.summary_error = 'Rate limited.'  # (a try that failed: why, from the card still)
+        with user.scope(marker='summary-1'):
+            user.find(marker='summary-write').click()
+        await user.should_see('Not written: Rate limited.')
+        with user.scope(marker='summary-1'):
+            user.find(marker='summary-request').click()
+        with user.scope(marker='request-dialog'):
+            await user.should_see('No summary: Rate limited.')
+            await user.should_see(marker='request-no-thinking')
+            await user.should_see(marker='request-no-answer')
+
+    requests = conversations.summary_requests
+    assert requests.ids(conversation.id) == sorted([found[0].fingerprint, found[1].fingerprint])
+    fork = conversations.fork(conversation.id, conversation.messages[-1].id)
+    assert requests.ids(fork.id) == requests.ids(conversation.id)
+    conversations.delete(fork.id)
+    assert requests.ids(fork.id) == [] and not (requests.folder / fork.id).exists()
+
+
 def test_redraws_keep_the_place():
     """A part of a page drawn again stays where you're reading (theme.HEAD's script, on every page): while an update
     takes elements out, the page keeps its height and the browser's scroll anchoring is off, then both are let go."""

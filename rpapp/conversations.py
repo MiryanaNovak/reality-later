@@ -254,6 +254,11 @@ class MessageFiles(Generic[S]):
         for message_id in message_ids:
             store.delete(message_id)
 
+    def ids(self, conversation_id: str) -> list[str]:
+        """Those there are, for the conversation."""
+        folder = self.folder / conversation_id
+        return sorted(p.stem for p in folder.glob('*.json')) if folder.is_dir() else []
+
     def copy(self, from_id: str, to_id: str, message_ids: list[str]) -> None:
         """Copy some messages' files to another conversation."""
         for message_id in message_ids:
@@ -299,11 +304,14 @@ class ConversationStore(JsonStore[Conversation]):
         from .prompts import Prompt  # here to avoid circular imports
         from .replies import ReplyRecord
         from .memory import MemoryStore
-        from .compaction import SummaryStore
+        from .compaction import SummaryRequest, SummaryStore
         self.prompts: MessageFiles[Prompt] = MessageFiles(self.folder / 'prompts', Prompt.model_validate)
         self.replies: MessageFiles[ReplyRecord] = MessageFiles(self.folder / 'replies', ReplyRecord.model_validate)
         self.memories = MemoryStore(self.folder / 'memories')
         self.summaries = SummaryStore(self.folder / 'summaries')
+        # how each summary was last asked for (compaction.SummaryRequest), by its exchange's fingerprint
+        self.summary_requests: MessageFiles[SummaryRequest] = MessageFiles(self.folder / 'summary-requests',
+                                                                           SummaryRequest.model_validate)
 
     def delete_message_files(self, conversation_id: str, message_ids: list[str]) -> None:
         """After deleting messages: delete their prompts and reply details, and undo what the memories learnt
@@ -339,6 +347,7 @@ class ConversationStore(JsonStore[Conversation]):
         self.replies.delete_conversation(item_id)
         self.memories.delete(item_id)
         self.summaries.delete(item_id)
+        self.summary_requests.delete_conversation(item_id)
         delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search: vector_files.py)
 
     def pictures_used(self, names: set[str]) -> set[str]:
@@ -380,6 +389,7 @@ class ConversationStore(JsonStore[Conversation]):
         self.prompts.copy(original.id, fork.id, ids)
         self.replies.copy(original.id, fork.id, ids)
         self.summaries.copy(original.id, fork.id)  # (by their exchanges' text: those it has are good)
+        self.summary_requests.copy(original.id, fork.id, self.summary_requests.ids(original.id))
         if self.memories.exists(original.id):
             self.memories.flush()
             memories = self.memories.get(original.id).as_of(message_id, original.messages, new_id=fork.id)

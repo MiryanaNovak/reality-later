@@ -12,7 +12,7 @@ from test_prompts import cast, chat
 
 from rpapp.compaction import ANSWER, DEFAULT_INSTRUCTIONS, HEADER, MAX_TOKENS, MAX_TOKENS_THINKING, Summary, \
     SummaryStore, exchanges, summarize, summary_messages
-from rpapp.connections import Message, OpenRouterConnection, connection_store, session_for
+from rpapp.connections import Message, ModelError, OpenRouterConnection, connection_store, session_for
 from rpapp.conversations import ConversationStore
 from rpapp.prompts import PromptPart, _compacted, build_prompt
 from rpapp.settings import CompactionSettings, ConnectionRef, Settings, SettingsStore
@@ -130,6 +130,50 @@ async def test_summarize_with_a_prefill(fake_model):
     with pytest.raises(ValueError, match='empty answer'):
         await summary('<think>\nWho: Mira, Seraphina.', keep=True, answer='\nMira asks; Seraphina points; Mira')
     assert fake_model.summary_params[-1].max_tokens == MAX_TOKENS_THINKING
+
+
+async def test_how_it_was_asked_for(fake_model):
+    """on_request: how each summary was asked for and what came back (Story so far shows it): the messages sent,
+    where the prefill went, the connection, the room; the thinking (starting with the prefill, for a model that
+    thinks first), the answer as it came, the summary kept; or why there's none."""
+    from rpapp.compaction import SummaryRequest
+    from rpapp.connections import Reply, Usage
+    lines = ['Mira: Where is Brann?', 'Seraphina: *She points at the river.* "At the ferry."']
+    kept: list[SummaryRequest] = []
+
+    async def summary(connection, answer, **kw) -> str:
+        fake_model.summaries = [answer]
+        return await summarize(lines, ['Mira wakes in the glade.'], connection=connection, instructions='',
+                               char='Seraphina', user='Mira', on_request=kept.append, **kw)
+
+    plain = FakeConnection(name='Fake', model='fake/one')
+    usage = Usage(prompt_tokens=420, completion_tokens=31)
+    assert await summary(plain, Reply(text='Summary: Mira asks; Seraphina points.', model='fake/one-0905',
+                                      finish_reason='stop', usage=usage)) == 'Mira asks; Seraphina points.'
+    [request] = kept
+    assert request.messages == fake_model.summary_calls[-1] and request.prefill_in == ''
+    assert (request.connection, request.model, request.temperature, request.max_tokens) == (
+        'Fake', 'fake/one-0905', 0.3, MAX_TOKENS)
+    assert (request.answer, request.summary, request.problem) == (
+        'Summary: Mira asks; Seraphina points.', 'Mira asks; Seraphina points.', '')
+    assert request.usage == usage and request.finish_reason == 'stop' and request.reasoning == ''
+    assert request.seconds >= 0 and request.made_at is not None
+
+    thinking = FakeConnection(name='Thinks', thinks=True)
+    await summary(thinking, Reply(text='Mira asks for Brann.', reasoning=' Brann: the ferry.'), prefill='Who: {{user}}.')
+    assert kept[-1].prefill_in == 'thinking' and kept[-1].reasoning == 'Who: Mira. Brann: the ferry.'
+    assert kept[-1].messages[-1] == Message(role='assistant', content='Who: Mira.')
+    await summary(plain, Reply(text=' asks.'), prefill='{{user}}')
+    assert kept[-1].prefill_in == 'answer' and kept[-1].summary == 'asks.'
+
+    with pytest.raises(ValueError):  # (none written: why, with what came)
+        await summary(thinking, Reply(text='', reasoning='Long thoughts', finish_reason='length'))
+    assert kept[-1].problem == 'the model spent all its room thinking, and wrote no summary'
+    assert kept[-1].reasoning == 'Long thoughts' and kept[-1].summary == ''
+    fake_model.summary_error = 'Rate limited.'
+    with pytest.raises(ModelError):
+        await summary(plain, 'unused')
+    assert kept[-1].problem == 'Rate limited.' and kept[-1].answer == '' and len(kept) == 5
 
 
 async def test_summarize_with_a_model_that_thinks(fake_model):
@@ -329,6 +373,8 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         assert session_for(conversation.id, 'summary') in fake_model.sessions  # (its calls: their own session)
         [(key, summary)] = summaries.items.items()
         assert summary.text == 'Seraphina tends to Mira.'
+        request = conversations.summary_requests.get(conversation.id, key)  # (how it was asked for: Story so far)
+        assert request.messages == call and request.summary == 'Seraphina tends to Mira.'
         assert summary.messages == [conversations.load(conversation.id).messages[0].id]
 
         await send(user, 'How long did I sleep?')
@@ -356,6 +402,7 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
                 break
         summaries = conversations.summaries.get(conversation.id)
         assert key not in summaries.items and len(summaries.items) == 2  # (the old one: gone)
+        assert conversations.summary_requests.ids(conversation.id) == sorted(summaries.items)  # (its request too)
         assert 'worried' in fake_model.summary_calls[2][1].content
 
 

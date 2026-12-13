@@ -59,7 +59,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
-from .compaction import Exchange, Summaries, Summary, StoryItem, exchanges, story, summarize
+from .compaction import Exchange, Summaries, Summary, SummaryRequest, StoryItem, exchanges, story, summarize
 from .descriptions import without_pictures
 from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
 from .conversations import ChatMessage, Conversation, ConversationStore
@@ -617,6 +617,8 @@ class Replies:
             if any(key not in current for key in summaries.items):
                 summaries.items = {k: v for k, v in summaries.items.items() if k in current}
                 store.save(summaries)
+            requests = self.conversations.summary_requests
+            requests.delete(conversation_id, [k for k in requests.ids(conversation_id) if k not in current])
         return done
 
     def _summary_writer(self, conversation: Conversation, settings: Settings):
@@ -637,10 +639,14 @@ class Replies:
                       if e.fingerprint in summaries.items]
             lines = [f'{names.get(m.role, "System")}: {without_pictures(m.content)}'
                      for m in conversation.messages[exchange.start:exchange.end]]
+            def keep(request: SummaryRequest) -> None:  # (how it was asked for: Story so far shows it)
+                if self.conversations.get(conversation.id) is not None:
+                    self.conversations.summary_requests.save(conversation.id, exchange.fingerprint, request)
+
             return await summarize(lines, before, connection=connection, instructions=settings.compaction.instructions,
                                    char=char, user=user, pronouns=persona.pronoun_forms if persona else None,
                                    prefill=settings.compaction.prefill,
-                                   keep_prefill=settings.compaction.keep_prefill)
+                                   keep_prefill=settings.compaction.keep_prefill, on_request=keep)
 
         return write
 

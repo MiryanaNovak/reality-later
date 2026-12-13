@@ -40,6 +40,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,7 +49,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
-from .connections import GenerationParams, Message, generate_plainly
+from .connections import GenerationParams, Message, ModelError, Usage, generate_plainly
 from .descriptions import without_pictures
 from .macros import fill
 from .storage import JsonStore, StoredModel
@@ -121,6 +123,28 @@ class Summary(BaseModel):
     messages: list[str] = Field(default_factory=list)  # the exchange's messages (their ids), when it was summarized
     made_at: datetime = Field(default_factory=_now)
     edited: bool = False  # by you (Story so far): never written again over that, unless the messages change
+
+
+class SummaryRequest(StoredModel):
+    """How an exchange's summary was last asked for, and what came back (written or not): to see what the model
+    was given and what it thought (Story so far). In <conversations>/summary-requests/<conversation id>/, one file
+    per exchange (by its fingerprint): read only to be shown."""
+    name: str = Field('', exclude=True)  # (StoredModel's: unused)
+    messages: list[Message] = Field(default_factory=list)  # as sent: the instructions, the exchange, the prefill
+    prefill_in: Literal['', 'answer', 'thinking'] = ''     # where the prefill went: the start of which ('': none)
+    connection: str = ''          # its name
+    model: str = ''
+    provider: str = ''            # (OpenRouter's)
+    temperature: float | None = None
+    max_tokens: int | None = None
+    reasoning: str = ''           # the model's thinking, as it showed it (none: '')
+    answer: str = ''              # what it wrote, as it came: the summary is made from it
+    summary: str = ''             # what was kept of it ('': none)
+    problem: str = ''             # why there's none
+    finish_reason: str = ''
+    usage: Usage | None = None
+    seconds: float = 0
+    made_at: datetime = Field(default_factory=_now)
 
 
 class Summaries(StoredModel):
@@ -239,7 +263,7 @@ def summary_messages(lines: Sequence[str], before: Sequence[str], *, instruction
 
 async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: Connection, instructions: str,
                     char: str, user: str, pronouns: Sequence[str] | None = None, prefill: str = '',
-                    keep_prefill: bool = False) -> str:
+                    keep_prefill: bool = False, on_request: Callable[[SummaryRequest], None] | None = None) -> str:
     """One exchange's summary (ModelError if the model fails; ValueError if it answers nothing).
 
     `prefill` (Settings › Compaction; empty or spaces: none): the start of the model's answer, already written, for
@@ -248,7 +272,8 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     </think> (a prefill that opens the model's thinking, or thinking left in though asked not to), the summary is
     what follows it, never the thinking; a prefill that opens it and an answer cut short before it ends: none.
     A connection whose model thinks first (a local model's "Let it think"): the prefill starts its thinking (no
-    <think> needed), never kept in the summary. Thinking gets room: MAX_TOKENS_THINKING instead of MAX_TOKENS."""
+    <think> needed), never kept in the summary. Thinking gets room: MAX_TOKENS_THINKING instead of MAX_TOKENS.
+    `on_request`: given how it was asked for, and what came back, written or not (SummaryRequest)."""
     connection = connection.model_copy(deep=True)
     connection.params.stop = []  # (stop sequences are for chat replies)
     messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns)
@@ -258,8 +283,28 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     thinks = connection.thinks_first()  # (a local model's thinking: the prefill starts it, then the summary)
     opens = '<think>' in prefill and '</think>' not in prefill  # (a prefill that opens it, in the answer)
     room = MAX_TOKENS_THINKING if thinks or opens else MAX_TOKENS
-    reply = await generate_plainly(connection, messages, GenerationParams(temperature=TEMPERATURE, max_tokens=room),
-                                   continue_last='prefill' if prefill else False)
+    record = SummaryRequest(messages=list(messages), prefill_in=('thinking' if thinks else 'answer') if prefill else '',
+                            connection=connection.name, model=connection.model, temperature=TEMPERATURE,
+                            max_tokens=room)
+    started = time.monotonic()
+
+    def report(**what: object) -> None:
+        if on_request is not None:
+            on_request(record.model_copy(update={**what, 'seconds': round(time.monotonic() - started, 2)}))
+
+    try:
+        reply = await generate_plainly(connection, messages, GenerationParams(temperature=TEMPERATURE,
+                                                                              max_tokens=room),
+                                       continue_last='prefill' if prefill else False)
+    except ModelError as e:
+        report(problem=str(e))
+        raise
+    thought = reply.reasoning
+    if prefill and thinks and not thought.startswith(prefill):  # (its thinking started with it)
+        thought = prefill + thought
+    record = record.model_copy(update=dict(model=reply.model or connection.model, provider=reply.provider,
+                                           reasoning=thought, answer=reply.text, finish_reason=reply.finish_reason,
+                                           usage=reply.usage))
     text = reply.text
     if '</think>' in text:  # (what's after the thinking: the prefill was part of it, if any)
         text = text.rsplit('</think>', 1)[1]
@@ -269,6 +314,9 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
         text = prefill + text if not text.startswith(prefill) else text
     text = re.sub(r'^\s*(?:\*\*)?summary(?:\*\*)?\s*:\s*', '', text.strip(), flags=re.IGNORECASE).strip()
     if not text:
-        raise ValueError('the model spent all its room thinking, and wrote no summary' if reply.finish_reason ==
-                         'length' else 'the model gave an empty answer')
+        problem = 'the model spent all its room thinking, and wrote no summary' if reply.finish_reason == 'length' \
+            else 'the model gave an empty answer'
+        report(problem=problem)
+        raise ValueError(problem)
+    report(summary=text)
     return text
