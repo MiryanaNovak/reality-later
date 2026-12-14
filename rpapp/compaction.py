@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from .comments import uncomment
 from .connections import GenerationParams, Message, ModelError, Usage, generate_plainly
 from .descriptions import without_pictures
 from .macros import fill
@@ -255,8 +256,8 @@ def messages_text(exchange: Exchange) -> str:
 # --- writing a summary --------------------------------------------------------------------------------------
 
 def instructions_of(instructions: str) -> str:
-    """Your instructions (Settings › Compaction), or the default ones."""
-    return instructions.strip() or DEFAULT_INSTRUCTIONS
+    """Your instructions (Settings › Compaction) without their comments (comments.py), or the default ones."""
+    return uncomment(instructions).strip() or DEFAULT_INSTRUCTIONS
 
 
 def summary_messages(lines: Sequence[str], before: Sequence[str], *, instructions: str, char: str, user: str,
@@ -285,6 +286,7 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     connection = connection.model_copy(deep=True)
     connection.params.stop = []  # (stop sequences are for chat replies)
     messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns)
+    prefill = uncomment(prefill)  # (comments are for you: comments.py)
     prefill = fill(prefill, char=char, user=user, pronouns=pronouns).rstrip() if prefill.strip() else ''
     if prefill:
         messages.append(Message(role='assistant', content=prefill))

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from nicegui import background_tasks, ui
 
 from ..access import Access
+from ..comments import uncomment
 from ..compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from ..connections import Connection
 from ..embeddings import SOURCES, DownloadError, EmbeddingModel, catalog, download, is_installed, runtime_problem, \
@@ -31,7 +32,7 @@ from ..storage import JsonStore
 from ..vector_files import delete_model_vectors
 from . import appearance, privacy, theme
 from .devices_page import DevicesSection
-from .form import NOT_SET, Form, error_text, text_stats
+from .form import COMMENTS_HINT, NOT_SET, Form, error_text, prompt_stats
 from .widgets import confirm, folding_panel, page_bar, time_ago
 
 if TYPE_CHECKING:
@@ -616,11 +617,11 @@ class SettingsSection:
                  'In the exchange, your messages start with your persona\'s name and the AI\'s with "Narrator:". '
                  'In your instructions, {{char}} is still the character\'s name.') \
             .classes('text-sm muted mt-2').mark('compaction-narrator')
-        form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem').props('stack-label') \
+        form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
             .classes('mt-4').mark('compaction-prefill')
         ui.label('The start of each summary, written for the AI: it goes on from it, at the very end of the request. '
-                 'Empty, or only spaces: no prefill. {{char}}, {{user}} and the pronoun placeholders work here too. '
-                 'Not every model or server allows it: if summaries fail, or ignore it, empty it.') \
+                 'Empty, or only spaces (or comments): no prefill. {{char}}, {{user}} and the pronoun placeholders '
+                 'work here too. Not every model or server allows it: if summaries fail, or ignore it, empty it.') \
             .classes('text-sm muted -mt-2')
         form.switch(compaction, 'keep_prefill', 'Keep it in the summary').mark('compaction-keep-prefill')
         ui.label('On, the summary starts with it. Off, it\'s only what the AI wrote after it. Either way, if the AI '
@@ -643,7 +644,7 @@ class SettingsSection:
             state.refresh()
 
         editor = ui.textarea('Your message format') \
-            .props('autogrow stack-label input-style="min-height: 9rem"').mark('format-rules')
+            .props('autogrow stack-label input-style="min-height: 9rem"').classes('rp-comments').mark('format-rules')
         form.bind(editor, lambda: fmt.rules or DEFAULT_RULES, set_rules)
 
         @ui.refreshable
@@ -653,12 +654,14 @@ class SettingsSection:
                 if not fmt.rules:
                     ui.label('The default format.').mark('format-default')
                 else:
-                    ui.label('Your own format.')
+                    ui.label('Only comments: the default format is used.' if not uncomment(fmt.rules).strip()
+                             else 'Your own format.').mark('format-own')
                     ui.button('Reset to default', icon='restart_alt',
                               on_click=lambda: editor.set_value(DEFAULT_RULES)) \
                         .props('flat dense no-caps').mark('format-reset')
 
         state()
+        ui.label(COMMENTS_HINT).classes('text-sm muted')
         self._connection_choice(fmt, connections, form, label='Reformat connection',
                                 none_label='Same as the chat\'s connection', marker='format-connection-missing',
                                 hint='A cheap model does it well: it only moves the marks. The chat\'s: the '
@@ -683,25 +686,29 @@ class SettingsSection:
             state.refresh()
 
         editor = ui.textarea(label) \
-            .props(f'autogrow stack-label input-style="min-height: {height}rem"').mark(f'{marker}-instructions')
+            .props(f'autogrow stack-label input-style="min-height: {height}rem"').classes('rp-comments') \
+            .mark(f'{marker}-instructions')
         form.bind(editor, lambda: section.instructions or default, set_value)
 
         @ui.refreshable
         def state() -> None:
             with ui.row().classes('w-full items-center gap-2 -mt-2 text-sm muted'):
-                ui.label(text_stats(editor.value or ''))
+                ui.label(prompt_stats(editor.value or ''))
                 ui.space()
                 if not section.instructions:
                     ui.label('Empty: the default instructions are used.' if not (editor.value or '').strip()
                              else 'The default instructions.').mark(f'{marker}-default')
                 else:
-                    ui.label('Your own instructions.')
+                    ui.label('Only comments: the default instructions are used.'
+                             if not uncomment(section.instructions).strip() else 'Your own instructions.') \
+                        .mark(f'{marker}-own')
                     ui.button('Reset to default', icon='restart_alt',
                               on_click=lambda: editor.set_value(default)) \
                         .props('flat dense no-caps').mark(f'{marker}-reset')
 
         state()
         editor.on_value_change(lambda: state.refresh())
+        ui.label(COMMENTS_HINT).classes('text-sm muted')
 
 
 def _ago(seconds: int) -> str:

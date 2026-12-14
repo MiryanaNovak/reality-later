@@ -34,6 +34,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from .comments import uncomment
 from .connections import GenerationParams, Message, ModelError, generate_plainly
 from .descriptions import picture_pieces, without_pictures
 from .tokens import estimate
@@ -92,8 +93,9 @@ class Outcome:
 # --- the rules ------------------------------------------------------------------------------------------
 
 def rules_of(settings: Settings) -> str:
-    """Your rules (Settings › Message format): the default ones until you change them."""
-    return settings.format.rules.strip() or DEFAULT_RULES
+    """Your rules (Settings › Message format) without their comments (comments.py): the default ones until you change
+    them. In a prompt, {{format}} stands for them (macros.py)."""
+    return uncomment(settings.format.rules).strip() or DEFAULT_RULES
 
 
 def default_rules(settings: Settings) -> bool:

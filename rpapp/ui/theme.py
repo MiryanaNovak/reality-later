@@ -68,18 +68,22 @@ ICON_LINKS = (
     '<link rel="manifest" href="/icons/manifest.json">'
 )
 
+# Comments in the texts for the AI, in green in their fields (comments.js, rpapp/comments.py): light, dark (Rider's)
+COMMENT_LIGHT, COMMENT_DARK = '#2E7D32', '#85C46C'  # (5.1:1 on the light surface, 7.9:1 on the dark one)
+COMMENTS_JS = (Path(__file__).parent / 'comments.js').read_text(encoding='utf-8')
+
 HEAD = f'''
 {ICON_LINKS}
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
   :root {{
     --ink: #1D2233; --muted: #5B6376; --page: {LIGHT_PAGE}; --surface: {LIGHT_SURFACE};
-    --line: #DDE2E8;
+    --line: #DDE2E8; --comment: {COMMENT_LIGHT};
     {SHARES_LIGHT}
   }}
   .body--dark {{
     --ink: #E7E9EE; --muted: #A2A9B7; --page: {DARK_PAGE}; --surface: {DARK_SURFACE};
-    --line: #2C313D;
+    --line: #2C313D; --comment: {COMMENT_DARK};
     {SHARES_DARK}
   }}
   body {{
@@ -598,6 +602,19 @@ HEAD = f'''
   }}
   .rp-lightbox-close:hover {{ background: rgba(255, 255, 255, .28); }}
   .rp-lightbox-close:focus-visible {{ outline: 2px solid #fff; outline-offset: 2px; }}
+  /* Comments in a text for the AI (comments.js): its text area's letters are see-through, a copy under it shows
+     them, the comments in green. Its caret and selection stay. */
+  .rp-mirror {{
+    position: absolute; z-index: 0; margin: 0; overflow: hidden; pointer-events: none; box-sizing: border-box;
+    border-style: solid; border-color: transparent; background: transparent;
+  }}
+  .rp-comment {{ color: var(--comment); }}
+  textarea.rp-commented {{ position: relative; z-index: 1; background: transparent; -webkit-text-fill-color: transparent; }}
+  textarea.rp-commented::placeholder {{ -webkit-text-fill-color: currentColor; }}
+  textarea.rp-commented::selection {{
+    background: rgba(66, 133, 244, .3); background: color-mix(in srgb, var(--q-primary) 30%, transparent);
+    -webkit-text-fill-color: transparent;
+  }}
   @keyframes rp-lightbox-in {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
   @media (prefers-reduced-motion: reduce) {{ .rp-lightbox {{ animation: none; }} }}
 </style>
@@ -802,6 +819,9 @@ HEAD = f'''
       .observe(document.documentElement, {{ childList: true, subtree: true }});
     document.addEventListener('DOMContentLoaded', () => reachable(document.body));
   }})();
+</script>
+<script>
+{COMMENTS_JS}
 </script>
 '''
 

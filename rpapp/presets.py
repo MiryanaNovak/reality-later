@@ -42,6 +42,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from .comments import uncomment
 from .settings import PresetRef, SettingsStore
 from .storage import JsonStore, StoredModel
 
@@ -110,11 +111,14 @@ class PromptPreset(StoredModel):
 
     @property
     def extend_text(self) -> str:
-        return self.extend_instruction if self.extend_instruction.strip() else EXTEND_INSTRUCTION
+        """The hidden instruction to extend the last reply, without its comments (the default one if that's all)."""
+        text = uncomment(self.extend_instruction)
+        return text if text.strip() else EXTEND_INSTRUCTION
 
     @property
     def continue_text(self) -> str:
-        return self.continue_instruction if self.continue_instruction.strip() else CONTINUE_INSTRUCTION
+        text = uncomment(self.continue_instruction)
+        return text if text.strip() else CONTINUE_INSTRUCTION
 
 
 def new_preset(name: str) -> PromptPreset:

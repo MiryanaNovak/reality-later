@@ -108,6 +108,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .comments import uncomment
 from .compaction import HEADER as SUMMARIES_HEADER
 from .compaction import Exchange, exchanges
 from .connections import Message
@@ -319,6 +320,10 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     def filled(text: str) -> str:
         return fill(text, char=char, user=user, pronouns=pronouns, format_rules=rules).strip()
 
+    def written(text: str) -> str:
+        """A text you wrote for the AI (the prompt's): filled in, without its comments (comments.py)."""
+        return filled(uncomment(text))
+
     def speaker(message: ChatMessage) -> str:
         return {'user': user, 'assistant': char}.get(message.role, 'System')
 
@@ -333,9 +338,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     chosen = chat.preset if preset_ref is SETTINGS_PRESET else preset_ref
     label = f' ({preset.name})' if preset is not None else ''
     modules = preset.modules_on(conversation.modules) if preset is not None else []  # (presets.py)
-    add('instructions', filled(preset.instructions) if preset else '', f'Instructions{label}')
+    add('instructions', written(preset.instructions) if preset else '', f'Instructions{label}')
     for module in modules:  # (after the prompt's; those empty are left out by add())
-        add('instructions', filled(module.instructions), MODULE_INSTRUCTIONS.format(module.name))
+        add('instructions', written(module.instructions), MODULE_INSTRUCTIONS.format(module.name))
     if character and character.scenario.strip():  # (their description is only for you: never sent)
         add('scenario', f'About {char} and the story:\n{filled(character.scenario)}', 'Scenario')
     if persona:
@@ -346,9 +351,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         ) if line]
         if about:
             add('persona', f'About {user}, played by the user:\n' + '\n'.join(about), f'About {user}')
-    add('final', filled(preset.final_instructions) if preset else '', f'Final instructions{label}')
+    add('final', written(preset.final_instructions) if preset else '', f'Final instructions{label}')
     for module in modules:
-        add('final', filled(module.final_instructions), MODULE_FINAL.format(module.name))
+        add('final', written(module.final_instructions), MODULE_FINAL.format(module.name))
     if extend == 'instruction':
         text = preset.extend_text if preset else EXTEND_INSTRUCTION
         blocks['hidden'] = [PromptPart(role='user', content=filled(text), kind='extend',
@@ -357,7 +362,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         text = preset.continue_text if preset else CONTINUE_INSTRUCTION
         blocks['hidden'] = [PromptPart(role='user', content=filled(text), kind='continue',
                                        source=f'Hidden instruction: continue the scene{label}')]
-    prefill = filled(preset.prefill) if preset is not None and extend != 'prefill' else ''
+    prefill = written(preset.prefill) if preset is not None and extend != 'prefill' else ''
     if prefill:  # (the start of the model's message: it writes the rest. Spaces trimmed: some providers refuse them)
         blocks['prefill'] = [PromptPart(role='assistant', content=prefill, kind='prefill', source=f'Prefill{label}')]
 

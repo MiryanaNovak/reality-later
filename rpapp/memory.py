@@ -51,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .connections import Message
 from .lorebooks import LoreBook, LoreEntry
+from .comments import uncomment
 from .macros import fill
 from .storage import JsonStore, StoredModel
 from .tokens import estimate
@@ -438,8 +439,9 @@ def memory_prompt(*, instructions: str, char: str, user: str, character: str, pe
                                       persona=filled(persona) or '(no description)',
                                       lore=known or '(none for these messages)', memories=listing,
                                       messages='\n\n'.join(lines))
-    added = [filled(text) for text in modules if text.strip()]
-    system = '\n\n'.join([filled(instructions or DEFAULT_INSTRUCTIONS), *added, filled(ANSWER_FORMAT)])
+    added = [filled(text) for text in map(uncomment, modules) if text.strip()]  # (comments: for you only)
+    system = '\n\n'.join([filled(uncomment(instructions).strip() or DEFAULT_INSTRUCTIONS), *added,
+                           filled(ANSWER_FORMAT)])
     return [Message(role='system', content=system), Message(role='user', content=material)]
 
 

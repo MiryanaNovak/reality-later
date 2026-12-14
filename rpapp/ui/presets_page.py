@@ -25,7 +25,7 @@ from ..presets import (CONTINUE_INSTRUCTION, EXTEND_INSTRUCTION, STARTER_FINAL, 
 from ..settings import PresetRef, SettingsStore
 from ..storage import JsonStore
 from .collection_page import Collection, CollectionPage
-from .form import Form
+from .form import COMMENTS_HINT, Form
 from .list_view import Row
 from .opened import Opened
 from .widgets import Audience, audience_legend, confirm, folding_panel, not_found, panel
@@ -125,26 +125,27 @@ class PresetsSection:
                 .mark('preset-description')
 
         with self._part('instructions', 'Instructions', 'The tone and the rules of the chat, and what to write now',
-                        audience='ai', about=f'Sent with every reply, in every chat. {MACROS_HINT}'):
+                        audience='ai', about=f'Sent with every reply, in every chat. {MACROS_HINT} {COMMENTS_HINT}'):
             # stack-label keeps the labels on top, so the examples show while the fields are empty
-            form.long_text(preset, 'instructions', 'Instructions', min_height='14rem',
-                           placeholder=f'For example: {STARTER_INSTRUCTIONS}').props('stack-label')
+            form.long_text(preset, 'instructions', 'Instructions', min_height='14rem', comments=True,
+                           placeholder=f'For example: {STARTER_INSTRUCTIONS}').props('stack-label') \
+                .mark('preset-instructions')
             ui.label('At the start of the prompt, before the character, your persona and the scenario: '
                      'the tone and the rules of the chat.').classes('text-sm muted -mt-2')
-            form.long_text(preset, 'final_instructions', 'Final instructions', min_height='6rem',
+            form.long_text(preset, 'final_instructions', 'Final instructions', min_height='6rem', comments=True,
                            placeholder=f'For example: {STARTER_FINAL}').props('stack-label')
             ui.label('At the very end of the prompt, right after the chat. Models follow what comes last '
                      'the most: keep it short, about what to write now.').classes('text-sm muted -mt-2')
 
         with self._part('hidden', 'Hidden instructions', 'To extend the last reply, and to continue the scene',
                         audience='ai', about='Sent only when you ask for them, at the very end of the prompt. '
-                                             'They never show in the chat.'):
-            form.long_text(preset, 'extend_instruction', 'Extend the last reply', min_height='4rem',
+                                             f'They never show in the chat. {COMMENTS_HINT}'):
+            form.long_text(preset, 'extend_instruction', 'Extend the last reply', min_height='4rem', comments=True,
                            placeholder=EXTEND_INSTRUCTION).props('stack-label').mark('extend-instruction')
             ui.label('When you ask the AI to extend its last reply (Send, with nothing written), with a connection '
                      'that extends replies with a hidden instruction. Leave it empty for the one shown greyed.') \
                 .classes('text-sm muted -mt-2')
-            form.long_text(preset, 'continue_instruction', 'Continue the scene', min_height='4rem',
+            form.long_text(preset, 'continue_instruction', 'Continue the scene', min_height='4rem', comments=True,
                            placeholder=CONTINUE_INSTRUCTION).props('stack-label').mark('continue-instruction')
             ui.label('When you ask the AI to continue the scene: it stands in for your message, so the AI writes '
                      'its next one. Leave it empty for the one shown greyed.').classes('text-sm muted -mt-2')
@@ -152,8 +153,9 @@ class PresetsSection:
         with self._part('prefill', 'Prefill', 'The start of every reply, written for the AI', audience='ai',
                         about='The AI goes on from it: at the very end of the prompt, as the start of its own '
                               'message. Not every model or server allows it: if replies fail, or ignore it, empty it. '
-                              f'{MACROS_HINT}'):
-            form.long_text(preset, 'prefill', 'Prefill', min_height='3rem').props('stack-label').mark('prefill')
+                              f'{MACROS_HINT} {COMMENTS_HINT}'):
+            form.long_text(preset, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
+                .mark('prefill')
             ui.label('Sent with every reply, continued scene, and extension by hidden instruction; not to extend a '
                      'reply by prefill (the reply is the start of the AI\'s message then), nor for memories, '
                      'summaries and reformatting. Empty, or only spaces: no prefill.').classes('text-sm muted -mt-2')
@@ -167,7 +169,7 @@ class PresetsSection:
                               'instructions, its final instructions after the final ones, and its memory instructions '
                               'after the memory instructions (Settings › Memory) when memories are written. Those '
                               'left empty are left out. Each chat turns modules on or off in its settings (its ⋮ '
-                              'menu › Settings); until it does, they\'re as set here.'):
+                              f'menu › Settings); until it does, they\'re as set here. {COMMENTS_HINT}'):
             self._modules(preset, form, changed)
 
     @contextmanager
@@ -213,11 +215,13 @@ class PresetsSection:
                     form.switch(module, 'on_by_default', 'On by default').mark('module-on-by-default')
                     ui.label('In the chats that haven\'t turned it on or off in their settings.') \
                         .classes('text-sm muted -mt-3')
-                    form.long_text(module, 'instructions', 'Instructions', min_height='6rem') \
+                    form.long_text(module, 'instructions', 'Instructions', min_height='6rem', comments=True) \
                         .props('stack-label').mark('module-instructions')
-                    form.long_text(module, 'final_instructions', 'Final instructions', min_height='4rem') \
+                    form.long_text(module, 'final_instructions', 'Final instructions', min_height='4rem',
+                                   comments=True) \
                         .props('stack-label').mark('module-final-instructions')
-                    form.long_text(module, 'memory_instructions', 'Memory instructions', min_height='4rem') \
+                    form.long_text(module, 'memory_instructions', 'Memory instructions', min_height='4rem',
+                                   comments=True) \
                         .props('stack-label').mark('module-memory-instructions')
             new.clear()
             ui.button('Add a module', icon='add', on_click=add).props('outline').mark('module-add')
