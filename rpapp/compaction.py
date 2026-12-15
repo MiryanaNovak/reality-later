@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
-from .comments import uncomment
+from .conditions import Facts, prepare
 from .connections import GenerationParams, Message, ModelError, Usage, generate_plainly
 from .descriptions import without_pictures
 from .macros import fill
@@ -255,15 +255,19 @@ def messages_text(exchange: Exchange) -> str:
 
 # --- writing a summary --------------------------------------------------------------------------------------
 
-def instructions_of(instructions: str) -> str:
-    """Your instructions (Settings › Compaction) without their comments (comments.py), or the default ones."""
-    return uncomment(instructions).strip() or DEFAULT_INSTRUCTIONS
+def instructions_of(instructions: str, facts: Facts | None = None) -> str:
+    """Your instructions (Settings › Compaction) as sent: without their comments (comments.py), with the branches
+    of their conditions the summary connection takes (`facts`: conditions.py); or the default ones. ConditionError
+    (a ModelError): a mistake in their conditions."""
+    return prepare(instructions, facts or Facts(), where='Summary instructions (Settings › Compaction)').strip() \
+        or DEFAULT_INSTRUCTIONS
 
 
 def summary_messages(lines: Sequence[str], before: Sequence[str], *, instructions: str, char: str, user: str,
-                     pronouns: Sequence[str] | None = None) -> list[Message]:
-    """The call: the instructions, then the summaries before (for context) and the exchange, as "Name: text"."""
-    system = fill(instructions_of(instructions), char=char, user=user, pronouns=pronouns)
+                     pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> list[Message]:
+    """The call: the instructions, then the summaries before (for context) and the exchange, as "Name: text".
+    `facts`: the summary connection's (conditions.py)."""
+    system = fill(instructions_of(instructions, facts), char=char, user=user, pronouns=pronouns)
     context = ('What happened just before, already summarized (for context: don\'t repeat it):\n'
                + '\n'.join(f'- {s}' for s in before) + '\n\n') if before else ''
     return [Message(role='system', content=system),
@@ -285,8 +289,10 @@ async def summarize(lines: Sequence[str], before: Sequence[str], *, connection: 
     `on_request`: given how it was asked for, and what came back, written or not (SummaryRequest)."""
     connection = connection.model_copy(deep=True)
     connection.params.stop = []  # (stop sequences are for chat replies)
-    messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns)
-    prefill = uncomment(prefill)  # (comments are for you: comments.py)
+    facts = Facts.of(connection, background=True)  # (for the conditions: conditions.py. Thinking off, if it can be)
+    messages = summary_messages(lines, before, instructions=instructions, char=char, user=user, pronouns=pronouns,
+                                facts=facts)
+    prefill = prepare(prefill, facts, where='Summary prefill (Settings › Compaction)')  # (as sent: comments out...)
     prefill = fill(prefill, char=char, user=user, pronouns=pronouns).rstrip() if prefill.strip() else ''
     if prefill:
         messages.append(Message(role='assistant', content=prefill))

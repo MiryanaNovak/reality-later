@@ -1,11 +1,13 @@
-// Comments in green, in the fields of the texts written for the AI (rpapp/comments.py): the fields marked rp-comments
-// (form.py's long_text with comments=True, Settings' instructions and message format).
+// The fields of the texts written for the AI (rpapp/ui/prompt_fields.py: the fields marked rp-comments): their
+// comments in green (rpapp/comments.py), their @if lines in their own color, and the lines of the branches the page's
+// connection doesn't take greyed (rpapp/conditions.py: the server works them out, in the text area's data-off,
+// "first-last,..." lines from 1, changed by rpConditionsOff()).
 //
-// A text area can't color part of its text, so while its text has comments, it's drawn again just under it, by a
-// copy (a "mirror": same font, same size, same wrapping, scrolled as it is) with the comments in their own color; the
-// text area's own letters are see-through, its caret and selection still show. Without comments, it's as it always
-// was. spans() finds them by the rules of comment_spans() in rpapp/comments.py: keep the two the same
-// (tests/test_comments.py runs both on the same texts).
+// A text area can't color part of its text, so while its text has any of those, it's drawn again just under it, by
+// a copy (a "mirror": same font, same size, same wrapping, scrolled as it is) with them in their own color; the
+// text area's own letters are see-through, its caret and selection still show. Without, it's as it always was.
+// spans() finds comments by the rules of comment_spans() in rpapp/comments.py: keep the two the same
+// (tests/test_comments.py runs both on the same texts); an @if line is one as for DIRECTIVE in conditions.py.
 (() => {
   const spans = (text) => {
     const found = [];
@@ -36,7 +38,6 @@
     }
   };
   window.rpCommentSpans = spans;
-  if (typeof document === 'undefined') return;  // (node, in the tests: only spans())
 
   const COPIED = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariant',
     'fontFeatureSettings', 'fontVariationSettings', 'fontKerning', 'lineHeight', 'letterSpacing', 'wordSpacing',
@@ -44,6 +45,45 @@
     'hyphens', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth',
     'borderBottomWidth', 'borderLeftWidth', 'color'];
   const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const DIRECTIVE = /^[ \t]*@(if|elif|else|endif)\b/i;
+
+  // The text, drawn: [html, whether it has anything of its own color]
+  const drawn = (text, off) => {
+    const found = spans(text);
+    const out = [];
+    let colored = found.length > 0, at = 0, first = 0;
+    text.split('\n').forEach((line, index) => {
+      const start = at, end = at + line.length;
+      at = end + 1;
+      while (first < found.length && found[first][1] <= start) first += 1;
+      const pieces = [];  // [from, to, in a comment]
+      let from = start;
+      for (let i = first; i < found.length && found[i][0] < end; i += 1) {
+        const a = Math.max(found[i][0], start), b = Math.min(found[i][1], end);
+        if (a > from) pieces.push([from, a, false]);
+        if (b > a) pieces.push([a, b, true]);
+        from = Math.max(from, b);
+      }
+      if (from < end) pieces.push([from, end, false]);
+      const bare = pieces.filter((p) => !p[2]).map(([a, b]) => text.slice(a, b)).join('');
+      const directive = DIRECTIVE.test(bare);
+      const number = index + 1, isOff = off.some(([a, b]) => number >= a && number <= b);
+      let html = pieces.map(([a, b, comment]) => {
+        const piece = escape(text.slice(a, b));
+        if (comment) return `<span class="rp-comment">${piece}</span>`;
+        return directive ? `<span class="rp-directive">${piece}</span>` : piece;
+      }).join('');
+      if (isOff) html = `<span class="rp-off">${html}</span>`;
+      colored = colored || directive || isOff;
+      out.push(html);
+    });
+    return [out.join('\n'), colored];
+  };
+  window.rpDrawn = drawn;  // (for the tests)
+  if (typeof document === 'undefined') return;  // (node, in the tests: spans() and drawn() only)
+
+  const offOf = (area) => (area.dataset.off || '').split(',').filter(Boolean)
+    .map((range) => range.split('-').map(Number));
 
   const fit = (area) => {  // the mirror on the text area, to the pixel
     const mirror = area.rpMirror, style = getComputedStyle(area);
@@ -59,9 +99,9 @@
   };
 
   const draw = (area) => {
-    const text = area.value || '', found = spans(text);
-    area.classList.toggle('rp-commented', found.length > 0);
-    if (!found.length) {
+    const [html, colored] = drawn(area.value || '', offOf(area));
+    area.classList.toggle('rp-commented', colored);
+    if (!colored) {
       if (area.rpMirror) area.rpMirror.textContent = '';
       return;
     }
@@ -74,14 +114,18 @@
       parent.insertBefore(mirror, area);
       area.rpMirror = mirror;
     }
-    let html = '', last = 0;
-    for (const [start, end] of found) {
-      html += `${escape(text.slice(last, start))}<span class="rp-comment">${escape(text.slice(start, end))}</span>`;
-      last = end;
-    }
     // (a last line break makes one more line in a text area, not in a div, but with something after it)
-    area.rpMirror.innerHTML = `${html}${escape(text.slice(last))}​`;
+    area.rpMirror.innerHTML = `${html}\u200b`;
     fit(area);
+  };
+
+  // The lines the page's connection doesn't get, changed (prompt_fields.py): the field's element id, "first-last,..."
+  window.rpConditionsOff = (id, off) => {
+    const element = document.getElementById(`c${id}`);
+    const area = element && (element.tagName === 'TEXTAREA' ? element : element.querySelector('textarea'));
+    if (!area) return;
+    area.dataset.off = off;
+    if (area.rpComments) draw(area);
   };
 
   const sizes = new ResizeObserver((entries) => entries.forEach(({ target }) => {

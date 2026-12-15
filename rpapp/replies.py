@@ -59,20 +59,51 @@ from pydantic import BaseModel, Field, model_validator
 
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
-from .compaction import NARRATOR, Exchange, Summaries, Summary, SummaryRequest, StoryItem, exchanges, story, \
-    summarize
-from .descriptions import without_pictures
-from .connections import SESSION, Connection, GenerationParams, ModelError, Reply, Usage, session_for
+from .compaction import (
+    NARRATOR,
+    Exchange,
+    StoryItem,
+    Summaries,
+    Summary,
+    SummaryRequest,
+    exchanges,
+    story,
+    summarize,
+)
+from .conditions import Facts
+from .connections import (
+    SESSION,
+    Connection,
+    GenerationParams,
+    ModelError,
+    Reply,
+    Usage,
+    session_for,
+)
 from .conversations import ChatMessage, Conversation, ConversationStore
+from .descriptions import without_pictures
 from .lore import Meaning, activate
 from .lorebooks import LoreBook
 from .memory import (
-    DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, MemoryCallError, apply_changes, batches, memory_prompt, parse_changes,
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_TEMPERATURE,
+    MemoryCallError,
+    apply_changes,
+    batches,
+    memory_prompt,
+    parse_changes,
     unread,
 )
 from .presets import PromptPreset, chat_preset
 from .profiles import ProfileStore
-from .prompts import DEFAULT_CONTEXT, MARGIN, ExtendMethod, Prompt, build_prompt, lore_books_for
+from .prompts import (
+    DEFAULT_CONTEXT,
+    MARGIN,
+    ExtendMethod,
+    Prompt,
+    build_prompt,
+    lore_books_for,
+)
 from .settings import Settings, SettingsStore
 from .storage import JsonStore, StoredModel
 
@@ -392,6 +423,8 @@ class Replies:
             self.conversations.prompts.save(conversation.id, job.reply_to, prompt)
         if connection is None:
             raise ReplyError(missing_connection(setup, character.title if character else conversation.character.title))
+        if prompt.report.text_problems:  # (a mistake in a condition: never sent half right, conditions.py)
+            raise ReplyError(prompt.report.text_problems[0])
 
         started = time.monotonic()
         prefill = prompt.report.prefill if prompt.report else ''  # (the prompt's: presets.py)
@@ -478,7 +511,8 @@ class Replies:
         user = (persona.name or persona.title) if persona else conversation.persona.title
         names = {'user': user, 'assistant': char}
         preset = chat_preset(setup.preset, self.presets) if self.presets else None  # (its modules on: presets.py)
-        modules = [m.memory_instructions for m in preset.modules_on(conversation.modules)] if preset else []
+        on = preset.modules_on(conversation.modules) if preset else []
+        modules, module_names = [m.memory_instructions for m in on], [m.name for m in on]
 
         memories = self.conversations.memories.get(conversation.id)
         last_read = memories.last_read
@@ -494,7 +528,8 @@ class Replies:
                 instructions=memory.instructions, char=char, user=user,
                 character=character.scenario if character else '',  # (the description isn't for the AI)
                 persona=persona.description if persona else '', book=working, lines=[line for _, line in group],
-                lore=known, pronouns=persona.pronoun_forms if persona else None, modules=modules)
+                lore=known, pronouns=persona.pronoun_forms if persona else None, modules=modules,
+                module_names=module_names, facts=Facts.of(connection))
             reply = await connection.generate(messages, params)
             try:
                 changes = parse_changes(reply.text)

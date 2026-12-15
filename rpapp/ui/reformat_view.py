@@ -16,7 +16,16 @@ from dataclasses import dataclass, field
 from nicegui import background_tasks, ui
 
 from ..characters import Character, Reformatted
-from ..reformat import AT_ONCE, Kind, Outcome, format_connection, reformat, rules_of, to_reformat
+from ..conditions import ConditionError, Facts
+from ..reformat import (
+    AT_ONCE,
+    Kind,
+    Outcome,
+    format_connection,
+    reformat,
+    rules_of,
+    to_reformat,
+)
 from .chat_settings import ChatChoices
 from .list_view import plural
 from .widgets import Dialog
@@ -46,7 +55,10 @@ def review(character: Character, kinds: Sequence[Kind], *, choices: ChatChoices,
     redraw them)."""
     settings = choices.settings()
     connection, problem = format_connection(settings, character, choices.connections)
-    rules = rules_of(settings)
+    try:  # (for this connection: their conditions, conditions.py. Thinking is off for background work)
+        rules = rules_of(settings, Facts.of(connection, background=True))
+    except ConditionError as e:
+        rules, problem = '', problem or str(e)
     texts: list[_Text] = []
     for kind in kinds:
         values = getattr(character, kind)

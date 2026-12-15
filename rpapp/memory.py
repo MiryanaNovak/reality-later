@@ -47,11 +47,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
+from .conditions import Facts, prepare
 from .connections import Message
 from .lorebooks import LoreBook, LoreEntry
-from .comments import uncomment
 from .macros import fill
 from .storage import JsonStore, StoredModel
 from .tokens import estimate
@@ -418,14 +425,18 @@ def batches(lines: list[tuple[ChatMessage, str]], limit: int = BATCH_TOKENS) -> 
 
 def memory_prompt(*, instructions: str, char: str, user: str, character: str, persona: str, book: LoreBook,
                   lines: list[str], lore: list[tuple[str, str]] = (),
-                  pronouns: Sequence[str] | None = None, modules: Sequence[str] = ()) -> list[Message]:
+                  pronouns: Sequence[str] | None = None, modules: Sequence[str] = (),
+                  module_names: Sequence[str] = (), facts: Facts | None = None) -> list[Message]:
     """The messages of one memory call.
 
     `character` is the character's scenario (all the AI is told about them); `persona`, your persona's description;
     `lore`, the lore book entries the messages bring in, as (title, text), their macros filled in; `pronouns`, your
-    persona's (macros.py); `modules`, the memory instructions of the chat's prompt modules on (presets.py): after
-    the instructions, before the answer's format (which stays last). Those empty are left out.
+    persona's (macros.py); `modules`, the memory instructions of the chat's prompt modules on (presets.py), with
+    their `module_names`: after the instructions, before the answer's format (which stays last). Those empty are
+    left out. `facts`: the memory connection's, for the conditions in your instructions and the modules'
+    (conditions.py: ConditionError, a mistake in them, as ModelError).
     """
+    facts = facts or Facts()
     def filled(text: str) -> str:
         return fill(text, char=char, user=user, pronouns=pronouns).strip()
 
@@ -439,9 +450,15 @@ def memory_prompt(*, instructions: str, char: str, user: str, character: str, pe
                                       persona=filled(persona) or '(no description)',
                                       lore=known or '(none for these messages)', memories=listing,
                                       messages='\n\n'.join(lines))
-    added = [filled(text) for text in map(uncomment, modules) if text.strip()]  # (comments: for you only)
-    system = '\n\n'.join([filled(uncomment(instructions).strip() or DEFAULT_INSTRUCTIONS), *added,
-                           filled(ANSWER_FORMAT)])
+    added = []  # (as sent: without their comments, with the branches of their conditions taken)
+    for number, text in enumerate(modules):
+        name = module_names[number] if number < len(module_names) else ''
+        text = prepare(text, facts, where=f'Memory instructions of the module "{name}"' if name
+                       else 'Memory instructions of a module')
+        if text.strip():
+            added.append(filled(text))
+    mine = prepare(instructions, facts, where='Memory instructions (Settings › Memory)').strip()
+    system = '\n\n'.join([filled(mine or DEFAULT_INSTRUCTIONS), *added, filled(ANSWER_FORMAT)])
     return [Message(role='system', content=system), Message(role='user', content=material)]
 
 

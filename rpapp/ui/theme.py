@@ -70,6 +70,8 @@ ICON_LINKS = (
 
 # Comments in the texts for the AI, in green in their fields (comments.js, rpapp/comments.py): light, dark (Rider's)
 COMMENT_LIGHT, COMMENT_DARK = '#2E7D32', '#85C46C'  # (5.1:1 on the light surface, 7.9:1 on the dark one)
+# Their @if lines (conditions.py), as code editors show keywords: light, dark (Rider's). 9.9:1, 5.6:1
+DIRECTIVE_LIGHT, DIRECTIVE_DARK = '#0033B3', '#6C95EB'
 COMMENTS_JS = (Path(__file__).parent / 'comments.js').read_text(encoding='utf-8')
 
 HEAD = f'''
@@ -78,12 +80,12 @@ HEAD = f'''
 <style>
   :root {{
     --ink: #1D2233; --muted: #5B6376; --page: {LIGHT_PAGE}; --surface: {LIGHT_SURFACE};
-    --line: #DDE2E8; --comment: {COMMENT_LIGHT};
+    --line: #DDE2E8; --comment: {COMMENT_LIGHT}; --directive: {DIRECTIVE_LIGHT};
     {SHARES_LIGHT}
   }}
   .body--dark {{
     --ink: #E7E9EE; --muted: #A2A9B7; --page: {DARK_PAGE}; --surface: {DARK_SURFACE};
-    --line: #2C313D; --comment: {COMMENT_DARK};
+    --line: #2C313D; --comment: {COMMENT_DARK}; --directive: {DIRECTIVE_DARK};
     {SHARES_DARK}
   }}
   body {{
@@ -578,6 +580,8 @@ HEAD = f'''
     white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; width: 100%;
     background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
   }}
+  .rp-code {{ font-family: ui-monospace, 'Cascadia Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace; }}
+  .prompt-text.rp-code {{ font-size: .8125rem; }}
   .summary-text {{ white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; width: 100%; }}
   .summary-excerpt {{ overflow-wrap: anywhere; }}
   .summary-messages .q-item {{ padding-left: 0; padding-right: 0; }}
@@ -609,6 +613,8 @@ HEAD = f'''
     border-style: solid; border-color: transparent; background: transparent;
   }}
   .rp-comment {{ color: var(--comment); }}
+  .rp-directive {{ color: var(--directive); }}
+  .rp-off {{ opacity: .45; }}  /* (a branch the page's connection doesn't take: conditions.py) */
   textarea.rp-commented {{ position: relative; z-index: 1; background: transparent; -webkit-text-fill-color: transparent; }}
   textarea.rp-commented::placeholder {{ -webkit-text-fill-color: currentColor; }}
   textarea.rp-commented::selection {{

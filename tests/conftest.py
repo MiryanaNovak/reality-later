@@ -78,6 +78,9 @@ class FakeConnection(Connection):
     def thinks_first(self) -> bool:
         return self.thinks
 
+    def reasoning_on(self, *, background: bool = False) -> bool:
+        return self.thinks
+
     async def stream(self, messages, params=None, *, client=None) -> AsyncIterator[str]:
         yield (await FAKE.generate(messages)).text
 

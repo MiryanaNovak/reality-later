@@ -34,7 +34,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from .comments import uncomment
+from .conditions import ConditionError, Facts, prepare
 from .connections import GenerationParams, Message, ModelError, generate_plainly
 from .descriptions import picture_pieces, without_pictures
 from .tokens import estimate
@@ -92,15 +92,22 @@ class Outcome:
 
 # --- the rules ------------------------------------------------------------------------------------------
 
-def rules_of(settings: Settings) -> str:
-    """Your rules (Settings › Message format) without their comments (comments.py): the default ones until you change
-    them. In a prompt, {{format}} stands for them (macros.py)."""
-    return uncomment(settings.format.rules).strip() or DEFAULT_RULES
+WHERE = 'Settings › Message format'  # (where your rules are, for a mistake's message)
+
+
+def rules_of(settings: Settings, facts: Facts | None = None) -> str:
+    """Your rules (Settings › Message format) as sent: without their comments (comments.py), with the branches of
+    their conditions the request's connection takes (`facts`: conditions.py); the default ones until you change
+    them. In a prompt, {{format}} stands for them (macros.py). ConditionError: a mistake in their conditions."""
+    return prepare(settings.format.rules, facts or Facts(), where=WHERE).strip() or DEFAULT_RULES
 
 
 def default_rules(settings: Settings) -> bool:
     """Whether your rules are the default ones: follows() can only tell for those."""
-    return rules_of(settings) == DEFAULT_RULES.strip()
+    try:
+        return rules_of(settings) == DEFAULT_RULES.strip()
+    except ConditionError:
+        return False
 
 
 def instructions(rules: str, kind: Kind) -> str:

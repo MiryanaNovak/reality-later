@@ -22,13 +22,10 @@ from nicegui import ui
 from nicegui.elements.mixins.validation_element import ValidationElement
 from pydantic import BaseModel, ValidationError
 
-from ..comments import has_comments, uncomment
 from ..tokens import estimate
+from .prompt_fields import Preview, prompt_field, prompt_stats
 
 NOT_SET = ''  # the dropdown key that stands for None
-
-# Under the fields of texts written for the AI, that can have comments (rpapp/comments.py)
-COMMENTS_HINT = 'Comments, from // to the end of the line or /* between these */, are notes for you: never sent.'
 
 TRISTATE = {NOT_SET: 'Use the global setting', True: 'Yes', False: 'No'}
 
@@ -36,6 +33,7 @@ TRISTATE = {NOT_SET: 'Use the global setting', True: 'Yes', False: 'No'}
 class Form:
     def __init__(self, on_change: Callable[[], Any] | None = None) -> None:
         self.on_change = on_change
+        self.preview: Preview | None = None  # for the texts for the AI: which connection they show (prompt_fields.py)
 
     # -- widgets -------------------------------------------------------------
 
@@ -58,14 +56,17 @@ class Form:
         """A text area that grows with its text, with its length shown underneath.
 
         `tokens`: with the estimated tokens too (leave them out for text the AI never gets).
-        `comments`: a text for the AI that can have comments (rpapp/comments.py): shown in green (comments.js), and
-        left out of the tokens.
+        `comments`: a text for the AI, with comments and conditions (prompt_fields.py): as `self.preview`'s connection
+        gets it (its tokens, the lines it doesn't get greyed), its mistakes under it.
         """
         element = self.textarea(obj, attr, label, placeholder=placeholder)
         element.props(f'input-style="min-height: {min_height}"')
         if comments:
-            element.classes('rp-comments')
-        count = (prompt_stats if comments else text_stats) if tokens else lambda text: f'{len(text)} characters'
+            stats = ui.label(prompt_stats(getattr(obj, attr), self.preview)).classes('muted text-sm -mt-2')
+            prompt_field(element, self.preview, stats=lambda: stats.set_text(prompt_stats(element.value or '',
+                                                                                          self.preview)))
+            return element
+        count = text_stats if tokens else lambda text: f'{len(text)} characters'
         stats = ui.label(count(getattr(obj, attr))).classes('muted text-sm -mt-2')
         element.on_value_change(lambda e: stats.set_text(count(e.value or '')))
         return element
@@ -156,13 +157,6 @@ class Form:
 def text_stats(text: str) -> str:
     """'914 characters, about 262 tokens' (the estimate prompts are fitted with, see tokens.py)."""
     return f'{len(text)} characters, about {estimate(text)} tokens'
-
-
-def prompt_stats(text: str) -> str:
-    """text_stats() of a text that can have comments: its tokens are those sent, without them (comments.py)."""
-    if not has_comments(text):
-        return text_stats(text)
-    return f'{len(text)} characters, about {estimate(uncomment(text))} tokens without the comments'
 
 
 def with_unknown(options: dict[Any, str], value: Any) -> dict[Any, str]:

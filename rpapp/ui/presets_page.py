@@ -20,14 +20,23 @@ from contextlib import contextmanager
 
 from nicegui import ui
 
-from ..presets import (CONTINUE_INSTRUCTION, EXTEND_INSTRUCTION, STARTER_FINAL, STARTER_INSTRUCTIONS, PromptModule,
-                       PromptPreset, new_preset)
+from ..connections import Connection
+from ..presets import (
+    CONTINUE_INSTRUCTION,
+    EXTEND_INSTRUCTION,
+    STARTER_FINAL,
+    STARTER_INSTRUCTIONS,
+    PromptModule,
+    PromptPreset,
+    new_preset,
+)
 from ..settings import PresetRef, SettingsStore
 from ..storage import JsonStore
 from .collection_page import Collection, CollectionPage
-from .form import COMMENTS_HINT, Form
+from .form import NOT_SET, Form
 from .list_view import Row
 from .opened import Opened
+from .prompt_fields import COMMENTS_HINT, Preview, help_button
 from .widgets import Audience, audience_legend, confirm, folding_panel, not_found, panel
 
 MACROS_HINT = 'Write {{char}} for the character\'s name and {{user}} for yours; {{sub}}, {{obj}}, {{poss}}, ' \
@@ -36,8 +45,10 @@ MACROS_HINT = 'Write {{char}} for the character\'s name and {{user}} for yours; 
 
 
 class PresetsSection:
-    def __init__(self, store: JsonStore[PromptPreset], settings: SettingsStore) -> None:
+    def __init__(self, store: JsonStore[PromptPreset], settings: SettingsStore,
+                 connections: JsonStore[Connection] | None = None) -> None:
         self.settings = settings
+        self.connections = connections  # (for "Conditions as for": None, in some tests)
         self.collection = Collection(
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
@@ -71,6 +82,31 @@ class PresetsSection:
     def _row(self, preset: PromptPreset) -> Row:
         return Row(title=preset.name, subtitle=preset.description.strip() or 'No description yet', icon='description',
                    note='Used for chats' if preset.id == self.in_use() else '')
+
+    def _preview(self) -> Preview:
+        """Which connection the fields show their conditions for (prompt_fields.py): the one chats use first; on
+        this page only (it changes nothing)."""
+        connections = {c.id: c for c in self.connections.list()} if self.connections else {}
+        try:
+            ref = self.settings.load().chat.connection
+        except ValueError:
+            ref = None
+        chosen = {'id': ref.id if ref and ref.id in connections else next(iter(connections), NOT_SET)}
+        preview = Preview(lambda: connections.get(chosen['id']))
+
+        def choose(value: str) -> None:
+            chosen['id'] = value
+            preview.refresh()
+
+        with ui.row().classes('w-full items-center gap-2 no-wrap'):
+            options = {c.id: c.name for c in connections.values()} | {NOT_SET: 'No connection'}
+            ui.select(options, value=chosen['id'], label='Conditions as for', on_change=lambda e: choose(e.value)) \
+                .props('dense options-dense').classes('min-w-[12rem]').mark('conditions-for') \
+                .tooltip('In @if lines: the branches this connection wouldn\'t get are greyed, and left out of the '
+                         'token counts. It changes nothing else.')
+            ui.space()
+            help_button()
+        return preview
 
     def _delete_warning(self, preset: PromptPreset) -> str:
         if preset.id != self.in_use():
@@ -119,6 +155,7 @@ class PresetsSection:
         status()
         audience_legend('Instructions, final instructions, hidden instructions, prefill, modules', 'Name, description')
         form = Form(on_change=changed)
+        form.preview = self._preview()
         with panel('Identity', audience='you'):
             form.text(preset, 'name', 'Name', hint='How it\'s listed').mark('preset-name')
             form.textarea(preset, 'description', 'Description', hint='What it\'s for: under its name, in the list') \

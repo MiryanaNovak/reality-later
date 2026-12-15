@@ -26,6 +26,8 @@ What's left once they're out:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 
 def comment_spans(text: str) -> list[tuple[int, int]]:
@@ -62,18 +64,26 @@ def has_comments(text: str) -> bool:
     return bool(comment_spans(text))
 
 
-def uncomment(text: str) -> str:
-    """The text without its comments, as it's sent (see the rules at the top)."""
+@dataclass(frozen=True)
+class Line:
+    """A line of a text, without its comments (as uncomment() leaves it)."""
+    number: int           # where it starts in the text as you wrote it, from 1 (for messages: conditions.py)
+    text: str
+    comments_only: bool   # it had only comments (and spaces): it goes
+
+
+def lines_of(text: str) -> list[Line]:
+    """The text's lines, without their comments. A comment over several lines makes one line of the ones it's on."""
     spans = comment_spans(text)
     if not spans:
-        return text
-    mark = next(c for c in '\x00\x01\x02﷐' if c not in text)  # (where each comment was)
+        return [Line(number, line, False) for number, line in enumerate(text.split('\n'), start=1)]
+    mark = next(c for c in '\x00\x01\x02\ue000\ufdd0' if c not in text)  # (where each comment was)
     pieces, last = [], 0
     for start, end in spans:
         pieces += [text[last:start], mark]
         last = end
     pieces.append(text[last:])
-    lines = ''.join(pieces).split('\n')
+    swallowed = [text[start:end].count('\n') for start, end in spans]  # (line breaks in each comment)
 
     around = re.compile(rf'([ \t]*)(?:{re.escape(mark)}[ \t]*)+')
     closing = set('.,;:!?)]}…')  # (no space before them)
@@ -90,19 +100,39 @@ def uncomment(text: str) -> str:
             return lead or found.group(0)[len(found.group(0).rstrip(' \t')):]  # (one side's spaces)
         return around.sub(keep, line)
 
-    kept: list[str] = []
-    dropped = False  # the line before had only comments, and went
-    for number, line in enumerate(lines):
-        if mark in line:
+    lines: list[Line] = []
+    number, seen = 1, 0
+    for line in ''.join(pieces).split('\n'):
+        marks = line.count(mark)
+        if marks:
             line = without(line)
-            if not line.strip():
-                if number == len(lines) - 1:
-                    kept.append('')  # (the last line: the line break before it stays)
-                dropped = True
-                continue
-        elif dropped and not line.strip() and (not kept or not kept[-1].strip()):
+        lines.append(Line(number, line, bool(marks) and not line.strip()))
+        number += 1 + sum(swallowed[seen:seen + marks])
+        seen += marks
+    return lines
+
+
+def joined(lines: Sequence[Line], kept: Callable[[int, Line], bool]) -> str:
+    """The lines `kept` keeps, put back together: a line that goes takes its line break with it, and where that
+    leaves two blank lines together, one stays (the rules at the top). `kept(index, line)`."""
+    out: list[str] = []
+    dropped = False  # the line before went
+    for index, line in enumerate(lines):
+        if not kept(index, line):
+            if index == len(lines) - 1:
+                out.append('')  # (the last line: the line break before it stays)
+            dropped = True
+            continue
+        if dropped and not line.text.strip() and (not out or not out[-1].strip()):
             dropped = False
-            continue  # (one blank line, not two, where a comment's line went)
-        kept.append(line)
+            continue  # (one blank line, not two, where a line went)
+        out.append(line.text)
         dropped = False
-    return '\n'.join(kept)
+    return '\n'.join(out)
+
+
+def uncomment(text: str) -> str:
+    """The text without its comments, as it's sent (see the rules at the top)."""
+    if not has_comments(text):
+        return text
+    return joined(lines_of(text), lambda _, line: not line.comments_only)

@@ -42,7 +42,6 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .comments import uncomment
 from .settings import PresetRef, SettingsStore
 from .storage import JsonStore, StoredModel
 
@@ -109,16 +108,6 @@ class PromptPreset(StoredModel):
         """The modules on in a chat (`chosen`: those it turned on or off, by id; the others as by default)."""
         return [m for m in self.modules if m.is_on(chosen)]
 
-    @property
-    def extend_text(self) -> str:
-        """The hidden instruction to extend the last reply, without its comments (the default one if that's all)."""
-        text = uncomment(self.extend_instruction)
-        return text if text.strip() else EXTEND_INSTRUCTION
-
-    @property
-    def continue_text(self) -> str:
-        text = uncomment(self.continue_instruction)
-        return text if text.strip() else CONTINUE_INSTRUCTION
 
 
 def new_preset(name: str) -> PromptPreset:

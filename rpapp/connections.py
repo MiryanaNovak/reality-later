@@ -212,6 +212,11 @@ class Connection(StoredModel, ABC):
         """
         return Reply(text=await self.complete(messages, params, client=client))
 
+    def reasoning_on(self, *, background: bool = False) -> bool:
+        """Whether the model thinks for its requests, as far as the app knows: it turned it on (model.reasoning in a
+        prompt's conditions: conditions.py). `background`: for background work (generate_plainly())."""
+        return False
+
     def thinks_first(self) -> bool:
         """Whether its answers start with thinking the app turned on (a local model's "Let it think"): a prefill
         then starts its thinking, not its answer (no <think> needed), and the answer has room for both."""
@@ -444,6 +449,11 @@ class OpenRouterConnection(OpenAIStyleConnection):
     # How the app appears in your OpenRouter activity and its public rankings ('' = APP_NAME).
     app_name: str = ''
     app_url: str = ''
+
+    def reasoning_on(self, *, background: bool = False) -> bool:
+        # (its reasoning effort set; left to the model's default, it isn't known: false. Background work asks for
+        # none first: generate_plainly())
+        return not background and self.reasoning_effort not in (None, 'none')
 
     def _headers(self) -> dict[str, str]:
         headers = super()._headers()

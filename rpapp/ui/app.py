@@ -111,7 +111,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
         except ValueError:  # (a damaged settings file: the Settings page says so)
             pass
     set_up_presets(data_dir, settings_store)  # the first time: the instructions from Settings become a prompt
-    presets = PresetsSection(preset_store(data_dir), settings_store)
+    presets = PresetsSection(preset_store(data_dir), settings_store, connections.collection.store)
     local_models.setup(models or Path(data_dir) / 'models')  # (Local model connections: local_models.py)
     vectors = Vectorizer(data_dir, models or Path(data_dir) / 'models', settings=settings_store,
                          lore_books=lore_books, memories=conversation_store.memories)

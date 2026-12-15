@@ -22,7 +22,7 @@ from rpapp.prompts import build_prompt
 from rpapp.reformat import DEFAULT_RULES, rules_of
 from rpapp.settings import Settings, SettingsStore
 from rpapp.ui.app import build_root
-from rpapp.ui.form import prompt_stats
+from rpapp.ui.prompt_fields import prompt_stats
 
 SCRIPT = Path(__file__).parent.parent / 'rpapp' / 'ui' / 'comments.js'
 
@@ -120,7 +120,9 @@ def test_never_in_a_reply_prompt():
     assert prompt.report.prefill == 'In short, Seraphina'
 
     preset.extend_instruction = '// my own, later'  # (only comments: the default one)
-    assert preset.extend_text == EXTEND_INSTRUCTION
+    prompt = build_prompt(conversation, character=character, persona=persona, settings=Settings(), preset=preset,
+                          extend='instruction')
+    assert [p.content for p in prompt.parts if p.kind == 'extend'] == [EXTEND_INSTRUCTION.strip()]
     preset.extend_instruction = 'Go on. // more detail?'
     prompt = build_prompt(conversation, character=character, persona=persona, settings=Settings(), preset=preset,
                           extend='instruction')

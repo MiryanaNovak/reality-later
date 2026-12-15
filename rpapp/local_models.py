@@ -900,6 +900,9 @@ class LocalConnection(OpenAIStyleConnection):
     def thinks_first(self) -> bool:
         return self.thinking
 
+    def reasoning_on(self, *, background: bool = False) -> bool:
+        return self.thinking  # ("Let it think": background work too)
+
     @asynccontextmanager
     async def _request(self, method: str, path: str, client: httpx.AsyncClient | None,
                        **kwargs: Any) -> AsyncIterator[httpx.Response]:

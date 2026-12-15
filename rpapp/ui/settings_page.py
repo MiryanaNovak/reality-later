@@ -32,7 +32,8 @@ from ..storage import JsonStore
 from ..vector_files import delete_model_vectors
 from . import appearance, privacy, theme
 from .devices_page import DevicesSection
-from .form import COMMENTS_HINT, NOT_SET, Form, error_text, prompt_stats
+from .form import NOT_SET, Form, error_text
+from .prompt_fields import COMMENTS_HINT, Preview, help_button, prompt_field, prompt_stats
 from .widgets import confirm, folding_panel, page_bar, time_ago
 
 if TYPE_CHECKING:
@@ -147,13 +148,15 @@ class SettingsSection:
                 .classes('text-sm muted')
 
         with folding_panel('Memory', 'What the AI remembers of old messages, in each chat'):
-            self._memory(settings.memory, connections, form)
+            self._memory(settings.memory, connections, form, self._preview(settings, settings.memory, connections))
 
         with folding_panel('Compaction', 'Older messages sent in short, for smaller, cheaper prompts'):
-            self._compaction(settings.compaction, connections, form)
+            self._compaction(settings.compaction, connections, form,
+                             self._preview(settings, settings.compaction, connections, background=True))
 
         with folding_panel('Message format', 'How messages are written: narration, dialogue, thoughts...'):
-            self._format(settings, connections, form)
+            self._format(settings, connections, form,
+                         self._preview(settings, settings.format, connections, background=True))
 
         if self.vectors is not None:
             with folding_panel('Vector search', 'Memories and lore entries picked by meaning too'):
@@ -251,10 +254,21 @@ class SettingsSection:
 
         details()
 
+    @staticmethod
+    def _preview(settings: Settings, section: Any, connections: dict[str, Connection], *,
+                 background: bool = False) -> Preview:
+        """For the section's texts for the AI (prompt_fields.py): its connection, else the chat's (Settings › Chat;
+        a character's or a chat's own can differ: this is a preview)."""
+        def connection() -> Connection | None:
+            ref = section.connection or settings.chat.connection
+            return connections.get(ref.id) if ref is not None else None
+        return Preview(connection, background=background)
+
     def _connection_choice(self, section: Any, connections: dict[str, Connection], form: Form, *, label: str,
                            none_label: str, hint: str, more: Callable[[Connection], None] | None = None,
-                           marker: str = 'connection-missing') -> None:
-        """A dropdown for `section.connection` (a ConnectionRef or None), with the chosen one's model below."""
+                           marker: str = 'connection-missing', preview: Preview | None = None) -> None:
+        """A dropdown for `section.connection` (a ConnectionRef or None), with the chosen one's model below.
+        `preview`: the section's texts' (prompt_fields.py), redrawn for it."""
         options: dict[str, str] = {NOT_SET: none_label} | {c.id: c.name for c in connections.values()}
         if section.connection and section.connection.id not in connections:
             options[section.connection.id] = f'{section.connection.name} (missing)'
@@ -263,6 +277,8 @@ class SettingsSection:
             section.connection = ConnectionRef(id=value, name=connections[value].name) \
                 if value in connections else None
             details.refresh()
+            if preview is not None:
+                preview.refresh()
 
         form.choice(label, options, get=lambda: section.connection.id if section.connection else NOT_SET,
                     set=choose, hint=hint)
@@ -556,7 +572,8 @@ class SettingsSection:
             button = ui.button('Check now', on_click=check_now).props('outline dense').classes('px-3') \
                 .mark('updates-check-now')
 
-    def _memory(self, memory: MemorySettings, connections: dict[str, Connection], form: Form) -> None:
+    def _memory(self, memory: MemorySettings, connections: dict[str, Connection], form: Form,
+                preview: Preview | None = None) -> None:
         form.switch(memory, 'enabled', 'Keep a memory of each chat')
         ui.label('When old messages leave the prompt, the AI writes down what must not be forgotten (people, '
                  'places, events, promises...) as memories with keywords. A memory comes back into the prompt '
@@ -565,7 +582,7 @@ class SettingsSection:
             .classes('text-sm muted -mt-2')
         self._connection_choice(memory, connections, form, label='Memory connection',
                                 none_label='Same as the chat\'s connection', marker='memory-connection-missing',
-                                hint='A cheaper or faster model can do this background work, or a smarter one. '
+                                preview=preview, hint='A cheaper or faster model can do this background work, or a smarter one. '
                                      'The chat\'s: its own, its character\'s, or the one above')
         with ui.element('div').classes('field-grid'):
             # stack-label: the label stays on top, so the default shows in the empty field
@@ -578,7 +595,7 @@ class SettingsSection:
             form.number(memory, 'budget_percent', 'Memory budget (%)', integer=True, min=1, max=100, step=5,
                         optional=False, hint='Share of a chat prompt for memory entries. Kept for them, used or not')
 
-        self._memory_instructions(memory, form)
+        self._memory_instructions(memory, form, preview)
 
         ui.label('Added after your instructions. It can\'t be changed, so the app can always read the answer:') \
             .classes('text-sm muted mt-2')
@@ -589,7 +606,8 @@ class SettingsSection:
 
     # -- compaction (compaction.py) -------------------------------------------------------------------------
 
-    def _compaction(self, compaction: CompactionSettings, connections: dict[str, Connection], form: Form) -> None:
+    def _compaction(self, compaction: CompactionSettings, connections: dict[str, Connection], form: Form,
+                    preview: Preview | None = None) -> None:
         form.switch(compaction, 'enabled', 'Send older messages as summaries').mark('compaction-enabled')
         ui.label('The last messages go in full; the older ones in short, an exchange at a time (a message of yours '
                  'and what the AI wrote after it), summarized by a cheap model in the background after each reply. '
@@ -600,7 +618,7 @@ class SettingsSection:
                  'kept by memories.').classes('text-sm muted').mark('compaction-context-hint')
         self._connection_choice(compaction, connections, form, label='Summaries connection',
                                 none_label='Same as the chat\'s connection', marker='compaction-connection-missing',
-                                hint='A cheap, fast model does this well: each summary is a short paragraph. A '
+                                preview=preview, hint='A cheap, fast model does this well: each summary is a short paragraph. A '
                                      'Local model connection runs one on this computer. The chat\'s: its own, its '
                                      'character\'s, or the one above')
         with ui.element('div').classes('field-grid'):
@@ -612,13 +630,15 @@ class SettingsSection:
                                              'start of the prompt stays the same (and cached) in between') \
                 .mark('compaction-batch')
         self._instructions_editor(compaction, form, label='Summary instructions', default=SUMMARY_INSTRUCTIONS,
-                                  marker='compaction', height=10)
+                                  marker='compaction', height=10, preview=preview, whose='summaries')
         ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who. '
                  'In the exchange, your messages start with your persona\'s name and the AI\'s with "Narrator:". '
                  'In your instructions, {{char}} is still the character\'s name.') \
             .classes('text-sm muted mt-2').mark('compaction-narrator')
+        form.preview = preview  # (the prefill's: the summaries connection's)
         form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
             .classes('mt-4').mark('compaction-prefill')
+        form.preview = None
         ui.label('The start of each summary, written for the AI: it goes on from it, at the very end of the request. '
                  'Empty, or only spaces (or comments): no prefill. {{char}}, {{user}} and the pronoun placeholders '
                  'work here too. Not every model or server allows it: if summaries fail, or ignore it, empty it.') \
@@ -631,7 +651,8 @@ class SettingsSection:
 
     # -- the message format ------------------------------------------------------------------------------
 
-    def _format(self, settings: Settings, connections: dict[str, Connection], form: Form) -> None:
+    def _format(self, settings: Settings, connections: dict[str, Connection], form: Form,
+                preview: Preview | None = None) -> None:
         fmt = settings.format
         ui.label('The marks messages use, for narration, dialogue, thoughts... Write {{format}} in a prompt\'s '
                  'instructions to send these rules with every reply (Prompts). Characters written in another way '
@@ -644,7 +665,7 @@ class SettingsSection:
             state.refresh()
 
         editor = ui.textarea('Your message format') \
-            .props('autogrow stack-label input-style="min-height: 9rem"').classes('rp-comments').mark('format-rules')
+            .props('autogrow stack-label input-style="min-height: 9rem"').mark('format-rules')
         form.bind(editor, lambda: fmt.rules or DEFAULT_RULES, set_rules)
 
         @ui.refreshable
@@ -661,9 +682,11 @@ class SettingsSection:
                         .props('flat dense no-caps').mark('format-reset')
 
         state()
-        ui.label(COMMENTS_HINT).classes('text-sm muted')
+        prompt_field(editor, preview, stats=state.refresh)
+        _hint('the reformat connection\'s (in a prompt, with {{format}}: the chat\'s)')
         self._connection_choice(fmt, connections, form, label='Reformat connection',
                                 none_label='Same as the chat\'s connection', marker='format-connection-missing',
+                                preview=preview,
                                 hint='A cheap model does it well: it only moves the marks. The chat\'s: the '
                                      'character\'s own, or the one above')
         ui.label('Reformatting sends each text on its own, with your format in these instructions. The answer is '
@@ -672,13 +695,13 @@ class SettingsSection:
         ui.label(INSTRUCTIONS.replace('{rules}', '(your message format)')).classes('prompt-text') \
             .mark('format-instructions')
 
-    def _memory_instructions(self, memory: MemorySettings, form: Form) -> None:
+    def _memory_instructions(self, memory: MemorySettings, form: Form, preview: Preview | None = None) -> None:
         self._instructions_editor(memory, form, label='Memory instructions', default=DEFAULT_INSTRUCTIONS,
-                                  marker='memory', height=14)
+                                  marker='memory', height=14, preview=preview, whose='memory')
 
     @staticmethod
     def _instructions_editor(section: Any, form: Form, *, label: str, default: str, marker: str,
-                             height: int) -> None:
+                             height: int, preview: Preview | None = None, whose: str = '') -> None:
         """`section.instructions`, showing the default ones until you change them ('' is saved for the default)."""
         def set_value(value: str | None) -> None:
             value = value or ''
@@ -686,14 +709,13 @@ class SettingsSection:
             state.refresh()
 
         editor = ui.textarea(label) \
-            .props(f'autogrow stack-label input-style="min-height: {height}rem"').classes('rp-comments') \
-            .mark(f'{marker}-instructions')
+            .props(f'autogrow stack-label input-style="min-height: {height}rem"').mark(f'{marker}-instructions')
         form.bind(editor, lambda: section.instructions or default, set_value)
 
         @ui.refreshable
         def state() -> None:
             with ui.row().classes('w-full items-center gap-2 -mt-2 text-sm muted'):
-                ui.label(prompt_stats(editor.value or ''))
+                ui.label(prompt_stats(editor.value or '', preview))
                 ui.space()
                 if not section.instructions:
                     ui.label('Empty: the default instructions are used.' if not (editor.value or '').strip()
@@ -707,8 +729,16 @@ class SettingsSection:
                         .props('flat dense no-caps').mark(f'{marker}-reset')
 
         state()
-        editor.on_value_change(lambda: state.refresh())
-        ui.label(COMMENTS_HINT).classes('text-sm muted')
+        prompt_field(editor, preview, stats=state.refresh)
+        _hint(f'the {whose} connection\'s' if whose else '')
+
+
+def _hint(whose: str) -> None:
+    """Under a text for the AI: comments and conditions, and whose model its conditions are about."""
+    with ui.row().classes('w-full items-center gap-x-2 gap-y-0'):
+        ui.label(f'{COMMENTS_HINT}' + (f' Here, conditions are about {whose}.' if whose else '')) \
+            .classes('text-sm muted')
+        help_button()
 
 
 def _ago(seconds: int) -> str:

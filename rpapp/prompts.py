@@ -111,6 +111,7 @@ from pydantic import BaseModel, Field, model_validator
 from .comments import uncomment
 from .compaction import HEADER as SUMMARIES_HEADER
 from .compaction import Exchange, exchanges
+from .conditions import ConditionError, Facts, prepare
 from .connections import Message
 from .descriptions import has_pictures, without_pictures
 from .lore import Activation, LoreResult, Meaning, activate, most_tokens
@@ -118,7 +119,7 @@ from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
 from .personas import GENDERS, Persona
 from .presets import CONTINUE_INSTRUCTION, EXTEND_INSTRUCTION
-from .reformat import rules_of
+from .reformat import DEFAULT_RULES, rules_of
 from .settings import CompactionSettings, PresetRef, Settings
 from .storage import JsonStore, StoredModel
 from .tokens import MESSAGE_OVERHEAD, estimate
@@ -213,6 +214,7 @@ class PromptReport(BaseModel):
     summaries_from: int = 0       # where the chat starts in the prompt as if every exchange older than those was
     #                               summarized already: summaries from there on are wanted (replies.py)
     summaries_problem: str = ''   # why the last summaries couldn't be written
+    text_problems: list[str] = Field(default_factory=list)  # mistakes in the conditions of what you wrote: not sent
     reserved: int = 0            # the room kept for lore and memories, used or not (see the notes at the top)
     lore_budget: int = 0
     lore_tokens: int = 0
@@ -315,14 +317,26 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     user = (persona.name or persona.title) if persona else conversation.persona.title
     pronouns = persona.pronoun_forms if persona else None  # (for {{sub}}, {{obj}}...: macros.py)
 
-    rules = rules_of(settings)  # (what {{format}} stands for: reformat.py)
+    facts = Facts.of(connection)  # (for the conditions in what you wrote: conditions.py)
+    problems: list[str] = []      # their mistakes: the reply isn't sent (replies.py)
+    try:
+        rules = rules_of(settings, facts)  # (what {{format}} stands for: reformat.py)
+    except ConditionError as e:
+        problems.append(str(e))
+        rules = uncomment(settings.format.rules).strip() or DEFAULT_RULES
 
     def filled(text: str) -> str:
         return fill(text, char=char, user=user, pronouns=pronouns, format_rules=rules).strip()
 
-    def written(text: str) -> str:
-        """A text you wrote for the AI (the prompt's): filled in, without its comments (comments.py)."""
-        return filled(uncomment(text))
+    def written(text: str, where: str) -> str:
+        """A text you wrote for the AI (the prompt's), as sent: without its comments (comments.py), with only the
+        branches of its conditions this connection takes (conditions.py), filled in. A mistake in its conditions:
+        noted, and the text with every branch (the prompt is only shown, then: replies.py doesn't send it)."""
+        try:
+            return filled(prepare(text, facts, where=where))
+        except ConditionError as e:
+            problems.append(str(e))
+            return filled(uncomment(text))
 
     def speaker(message: ChatMessage) -> str:
         return {'user': user, 'assistant': char}.get(message.role, 'System')
@@ -338,9 +352,10 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     chosen = chat.preset if preset_ref is SETTINGS_PRESET else preset_ref
     label = f' ({preset.name})' if preset is not None else ''
     modules = preset.modules_on(conversation.modules) if preset is not None else []  # (presets.py)
-    add('instructions', written(preset.instructions) if preset else '', f'Instructions{label}')
+    add('instructions', written(preset.instructions, f'Instructions{label}') if preset else '', f'Instructions{label}')
     for module in modules:  # (after the prompt's; those empty are left out by add())
-        add('instructions', written(module.instructions), MODULE_INSTRUCTIONS.format(module.name))
+        add('instructions', written(module.instructions, MODULE_INSTRUCTIONS.format(module.name)),
+            MODULE_INSTRUCTIONS.format(module.name))
     if character and character.scenario.strip():  # (their description is only for you: never sent)
         add('scenario', f'About {char} and the story:\n{filled(character.scenario)}', 'Scenario')
     if persona:
@@ -351,18 +366,20 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         ) if line]
         if about:
             add('persona', f'About {user}, played by the user:\n' + '\n'.join(about), f'About {user}')
-    add('final', written(preset.final_instructions) if preset else '', f'Final instructions{label}')
+    add('final', written(preset.final_instructions, f'Final instructions{label}') if preset else '',
+        f'Final instructions{label}')
     for module in modules:
-        add('final', written(module.final_instructions), MODULE_FINAL.format(module.name))
-    if extend == 'instruction':
-        text = preset.extend_text if preset else EXTEND_INSTRUCTION
-        blocks['hidden'] = [PromptPart(role='user', content=filled(text), kind='extend',
+        add('final', written(module.final_instructions, MODULE_FINAL.format(module.name)),
+            MODULE_FINAL.format(module.name))
+    if extend == 'instruction':  # (yours, or the default if there's nothing left of them: only comments...)
+        text = written(preset.extend_instruction, f'Extend the last reply{label}') if preset else ''
+        blocks['hidden'] = [PromptPart(role='user', content=text or filled(EXTEND_INSTRUCTION), kind='extend',
                                        source=f'Hidden instruction: extend the reply{label}')]
     elif continue_scene:
-        text = preset.continue_text if preset else CONTINUE_INSTRUCTION
-        blocks['hidden'] = [PromptPart(role='user', content=filled(text), kind='continue',
+        text = written(preset.continue_instruction, f'Continue the scene{label}') if preset else ''
+        blocks['hidden'] = [PromptPart(role='user', content=text or filled(CONTINUE_INSTRUCTION), kind='continue',
                                        source=f'Hidden instruction: continue the scene{label}')]
-    prefill = written(preset.prefill) if preset is not None and extend != 'prefill' else ''
+    prefill = written(preset.prefill, f'Prefill{label}') if preset is not None and extend != 'prefill' else ''
     if prefill:  # (the start of the model's message: it writes the rest. Spaces trimmed: some providers refuse them)
         blocks['prefill'] = [PromptPart(role='assistant', content=prefill, kind='prefill', source=f'Prefill{label}')]
 
@@ -494,7 +511,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         memories=[_lore_use(a, late=moves(a)) for a in remembered.activations],
         meaning_note=meaning.note if meaning else '',
         examples_total=len(dialogues), examples_sent=sent, examples_tokens=examples.tokens if examples else 0,
-        preset=preset.name if preset else '', modules=[m.name for m in modules],
+        preset=preset.name if preset else '', modules=[m.name for m in modules], text_problems=problems,
         missing_preset=chosen.name if chosen is not None and preset is None else '',
         extend=extend, continue_scene=continue_scene and not extend,
         prefill=prefill, keep_prefill=bool(prefill) and preset.keep_prefill,

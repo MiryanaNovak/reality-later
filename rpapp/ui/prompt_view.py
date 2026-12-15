@@ -197,6 +197,8 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
         for name in r.missing_books:
             ui.label(f'Lore book "{name}" is missing: it was deleted, or its file was renamed.') \
                 .classes('text-sm text-negative')
+        for problem in r.text_problems:  # (a mistake in a condition: replies aren't sent, conditions.py)
+            ui.label(f'Not sent: {problem}').classes('text-sm text-negative').mark('text-problem')
     if message and message.edited_at and message.edited_at > prompt.created_at:
         ui.label('You edited this message afterwards: this is the prompt as it was before.') \
             .classes('text-sm text-negative')
