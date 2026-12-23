@@ -46,8 +46,9 @@ def test_lore_placement():
         ('lore', 'Lore: Eldoria › Mood'),     # depth 1: before the last message
         ('message', 'Mira'),
         ('lore', 'Lore: Eldoria › Voice'),    # depth 0: after it, as the assistant
+        ('final', 'Day count'),               # (the day: days.py)
     ]
-    assert prompt.parts[-1].role == 'assistant'
+    assert prompt.parts[-2].role == 'assistant'
     report = prompt.report
     assert report.books == ['Eldoria'] and len(report.lore) == 4
     placements = {u.entry: u.placement for u in report.lore}
@@ -58,7 +59,8 @@ def test_lore_placement():
     }
 
     # Sent: the system parts at the top make one message; the depth-1 system part stays apart.
-    assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'system', 'user', 'assistant']
+    assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'system', 'user', 'assistant',
+                                                   'system']  # (the day count last, as final instructions are)
     assert prompt.messages()[0].content == 'About Seraphina and the story:\nGuardian of the glade.\n\n' \
                                            'Magic has a price.\n\nThe forest is old.'
 

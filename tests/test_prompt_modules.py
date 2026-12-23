@@ -8,7 +8,7 @@ from conftest import FakeConnection
 from nicegui import ui
 from nicegui.testing import user_simulation
 from test_chat import send
-from test_memory import ADD_BRANN, LONG, make_chat
+from test_memory import ADD_BRANN, LONG, TINY, make_chat
 
 from rpapp.characters import CharacterStore, new_character
 from rpapp.connections import connection_store
@@ -16,7 +16,7 @@ from rpapp.conversations import Conversation, ConversationStore, ProfileRef
 from rpapp.lorebooks import new_lore_book
 from rpapp.memory import memory_prompt
 from rpapp.personas import PersonaStore, new_persona
-from rpapp.presets import PromptModule, PromptPreset, preset_store
+from rpapp.presets import DAY_INSTRUCTION, PromptModule, PromptPreset, preset_store
 from rpapp.prompts import build_prompt
 from rpapp.settings import ConnectionRef, PresetRef, Settings, SettingsStore
 from rpapp.ui.app import build_root
@@ -76,14 +76,15 @@ def test_in_the_prompt():
         ('instructions', 'Instructions of the module "Combat"', 'Fights are fast, Mira.'),  # (right after: appended)
         ('final', 'Final instructions (Noir)', 'One paragraph.'),
         ('final', 'Final instructions of the module "Combat"', 'End on a blow.'),
+        ('final', 'Day count', DAY_INSTRUCTION.replace('{{day}}', '1')),  # (after the modules': days.py)
     ]  # (Blank, all spaces: left out)
     assert prompt.report.modules == ['Combat', 'Blank']
     sent = prompt.messages()
     assert sent[0].content.startswith('Short sentences, Seraphina.\n\nFights are fast, Mira.\n\n')  # (one message)
-    assert sent[-1].content == 'One paragraph.\n\nEnd on a blow.'
+    assert sent[-1].content.startswith('One paragraph.\n\nEnd on a blow.\n\nIt is day 1 of the story.')
 
     turned = prompt_of({'combat01': False, 'romance1': True})
-    kept = [p.content for p in turned.parts if p.kind in ('instructions', 'final')]
+    kept = [p.content for p in turned.parts if p.kind in ('instructions', 'final') and p.source != 'Day count']
     assert kept == ['Short sentences, Seraphina.', 'Slow burn.', 'One paragraph.']  # (its final: only spaces)
 
 
@@ -97,7 +98,7 @@ def test_in_memory_calls():
 
 
 async def test_memory_calls_of_a_chat(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=390)  # (half the room: kept for memories)
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for memories)
     presets = preset_store(tmp_path)
     preset = noir()
     presets.save(preset)

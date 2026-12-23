@@ -45,8 +45,8 @@ def test_at_the_very_end():
 
     kw['preset'].prefill = '*{{char}} looks at {{user}} and  \n'
     prompt = build_prompt(c, **kw)
-    assert [(p.kind, p.role) for p in prompt.parts][-3:] == [
-        ('message', 'user'), ('final', 'system'), ('prefill', 'assistant')]
+    assert [(p.kind, p.role) for p in prompt.parts][-4:] == [
+        ('message', 'user'), ('final', 'system'), ('final', 'system'), ('prefill', 'assistant')]  # (then the day)
     last = prompt.parts[-1]
     assert last.content == '*Seraphina looks at Mira and'  # (its placeholders filled; trailing spaces trimmed)
     assert last.source == 'Prefill (Careful)'
@@ -138,7 +138,7 @@ async def test_a_reply(setup, fake_model):
     # Emptied: none, as before
     set_prefill(presets, preset, '   ', keep=True)
     await send(user, 'Goodnight.')
-    assert fake_model.calls[-1][-1].role == 'user' and fake_model.continued[-1] is False
+    assert fake_model.calls[-1][-1].role == 'system' and fake_model.continued[-1] is False  # (the day: nothing after)
     assert store.load(conversation.id).messages[-1].content == FIRST
 
 

@@ -21,7 +21,9 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
                   come and go" set to "just before the last message",
                   those (all but the ones always included, and those at
                   a depth) leave the lore and memory blocks for there.
-    final         the prompt's final instructions, then its modules'     system
+    final         the prompt's final instructions, then its modules',   system
+                  then the day count: the day, and how to mark it
+                  (presets.DAY_INSTRUCTION, days.py; not to extend a reply)
     hidden        a hidden instruction, sent as you, never in the chat:  user
                   to extend the last reply, or to continue the scene
                   (the prompt's, or presets.EXTEND/CONTINUE_INSTRUCTION)
@@ -113,12 +115,13 @@ from .compaction import HEADER as SUMMARIES_HEADER
 from .compaction import Exchange, exchanges
 from .conditions import ConditionError, Facts, prepare
 from .connections import Message
+from .days import current_day
 from .descriptions import has_pictures, without_pictures
 from .lore import Activation, LoreResult, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
 from .personas import GENDERS, Persona
-from .presets import CONTINUE_INSTRUCTION, EXTEND_INSTRUCTION
+from .presets import CONTINUE_INSTRUCTION, DAY_INSTRUCTION, EXTEND_INSTRUCTION
 from .reformat import DEFAULT_RULES, rules_of
 from .settings import CompactionSettings, PresetRef, Settings
 from .storage import JsonStore, StoredModel
@@ -316,6 +319,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     char = (character.name or character.title) if character else conversation.character.title
     user = (persona.name or persona.title) if persona else conversation.persona.title
     pronouns = persona.pronoun_forms if persona else None  # (for {{sub}}, {{obj}}...: macros.py)
+    day = current_day(conversation.messages)  # (for {{day}}, the day instruction and lore: days.py)
 
     facts = Facts.of(connection)  # (for the conditions in what you wrote: conditions.py)
     problems: list[str] = []      # their mistakes: the reply isn't sent (replies.py)
@@ -326,7 +330,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         rules = uncomment(settings.format.rules).strip() or DEFAULT_RULES
 
     def filled(text: str) -> str:
-        return fill(text, char=char, user=user, pronouns=pronouns, format_rules=rules).strip()
+        return fill(text, char=char, user=user, pronouns=pronouns, format_rules=rules, day=day).strip()
 
     def written(text: str, where: str) -> str:
         """A text you wrote for the AI (the prompt's), as sent: without its comments (comments.py), with only the
@@ -371,6 +375,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     for module in modules:
         add('final', written(module.final_instructions, MODULE_FINAL.format(module.name)),
             MODULE_FINAL.format(module.name))
+    if not extend:  # the day, and how to mark it (days.py): the prompt's, or the default
+        text = written(preset.day_instruction, f'Day count{label}') if preset else ''
+        add('final', text or filled(DAY_INSTRUCTION), f'Day count{label}' if text else 'Day count')
     if extend == 'instruction':  # (yours, or the default if there's nothing left of them: only comments...)
         text = written(preset.extend_instruction, f'Extend the last reply{label}') if preset else ''
         blocks['hidden'] = [PromptPart(role='user', content=text or filled(EXTEND_INSTRUCTION), kind='extend',
@@ -393,7 +400,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
 
     # -- lore, and the chat's memories (a lore book of their own, with their own budget)
     scan = dict(chat=[(speaker(m), m.content) for m in conversation.messages], settings=settings.lore,
-                char=char, user=user, pronouns=pronouns,
+                char=char, user=user, pronouns=pronouns, day=day,
                 texts={'scenario': character.scenario if character else '',
                        'persona': persona.description if persona else ''})
     lore_budget = available * settings.lore.budget_percent // 100

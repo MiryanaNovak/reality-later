@@ -4,7 +4,7 @@ only as the chat grows, and memories come at a steady pace), and OpenRouter keep
 provider (session_id)."""
 from nicegui import ui
 from nicegui.testing import user_simulation
-from test_memory import ADD_BRANN, LONG, make_chat
+from test_memory import ADD_BRANN, LONG, TINY, make_chat
 from test_prompts import cast, chat
 
 from rpapp.connections import (
@@ -155,7 +155,7 @@ def test_openrouter_gets_the_chats_session():
 
 
 async def test_each_chat_its_session_replies_and_memories_apart(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=390)  # (as in test_memory: one memory call)
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (as in test_memory: one memory call)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')

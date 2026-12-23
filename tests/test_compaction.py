@@ -216,7 +216,7 @@ def test_older_exchanges_go_in_short():
     c = long_chat(9)  # 19 messages: the greeting and 9 exchanges
     summaries = all_summarized(c)
     prompt = build_prompt(c, character=character, persona=persona, settings=compaction(), summaries=summaries)
-    assert [p.kind for p in prompt.parts] == ['scenario'] + ['summary'] * 9 + ['message'] * 4
+    assert [p.kind for p in prompt.parts] == ['scenario'] + ['summary'] * 9 + ['message'] * 4 + ['final']  # (the day)
     assert [p.source for p in prompt.parts[1:5]] == ['Summaries: their heading', 'Summary of message 1',
                                                      'Summary of messages 2–3', 'Summary of messages 4–5']
     assert prompt.parts[9].source == 'Summary of messages 14–15'
@@ -226,7 +226,7 @@ def test_older_exchanges_go_in_short():
         (True, 15, 8, 0, 0)
     [system, *chat_messages] = prompt.messages()
     assert system.content.endswith(f'{HEADER}\n\nS0\n\nS1\n\nS2\n\nS3\n\nS4\n\nS5\n\nS6\n\nS7')
-    assert [m.role for m in chat_messages] == ['user', 'assistant', 'user', 'assistant']
+    assert [m.role for m in chat_messages] == ['user', 'assistant', 'user', 'assistant', 'system']  # (the day)
 
     # A batch of 3: the 8 older exchanges go 6 in short, 2 in full until the next batch is complete.
     prompt = build_prompt(c, character=character, persona=persona, settings=compaction(batch=3), summaries=summaries)
@@ -236,7 +236,7 @@ def test_older_exchanges_go_in_short():
     # Compaction off, or no summaries to give: the chat as before.
     for settings, given in ((Settings(), summaries), (compaction(), None)):
         prompt = build_prompt(c, character=character, persona=persona, settings=settings, summaries=given)
-        assert [p.kind for p in prompt.parts] == ['scenario', 'start'] + ['message'] * 19
+        assert [p.kind for p in prompt.parts] == ['scenario', 'start'] + ['message'] * 19 + ['final']
         assert not prompt.report.compaction
 
 
@@ -253,7 +253,7 @@ def test_one_not_written_yet():
 
     # The prompt view says so; and why, when they can't be written.
     r.summaries_problem = 'Rate limited.'
-    assert [s.key for s in shares_of(prompt)] == ['character', 'summaries', 'messages']
+    assert [s.key for s in shares_of(prompt)] == ['character', 'summaries', 'messages', 'final']
 
 
 def plan(costs, room, summaries, settings, c):
@@ -458,7 +458,8 @@ async def test_catching_up_in_an_existing_chat(tmp_path, fake_model):
         await send(user, 'Shall we rest?')
         messages = conversations.load(conversation.id).messages
         r = conversations.prompts.get(conversation.id, messages[-2].id).report
-        assert (r.messages_left_out, r.summaries_sent, r.summaries_missing) == (0, 18, 0)  # (all of it, in short)
+        # (all of it, in short: those kept in full too but the last 2 exchanges, the day instruction taking room)
+        assert (r.messages_left_out, r.summaries_sent, r.summaries_missing) == (0, 19, 0)
 
 
 async def test_their_own_connection(tmp_path, fake_model):

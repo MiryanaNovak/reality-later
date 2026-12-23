@@ -12,7 +12,7 @@ from nicegui import ui
 from nicegui.testing import user_simulation
 from PIL import Image
 from test_compaction import turn_on, written
-from test_memory import LONG, make_chat, send, settled
+from test_memory import LONG, TINY, make_chat, send, settled
 from test_prompts import cast
 
 from rpapp.cards import card_data, read_card, save_card
@@ -165,7 +165,7 @@ async def test_shown_in_the_chat_only_in_the_greeting(tmp_path, fake_model):
 
 
 async def test_memories_and_summaries_get_none(tmp_path, fake_model):
-    conversations, conversation, _, _ = pictured(tmp_path, context=390)
+    conversations, conversation, _, _ = pictured(tmp_path, context=TINY)
     turn_on(tmp_path, keep_full=2, batch=1)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')

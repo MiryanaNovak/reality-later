@@ -76,6 +76,7 @@ from nicegui.events import GenericEventArguments
 from .. import APP_NAME
 from ..descriptions import PICTURE_SPAN, with_picture_urls
 from ..conversations import TITLE_MAX, ChatMessage, Conversation, ConversationStore, now
+from ..days import dividers, split_at_days
 from ..dialogue import mark_dialogue
 from ..replies import Job, Replies
 from ..safe_html import chat_html
@@ -234,6 +235,10 @@ class ChatPage:
         self.back = back
         self.editing: str | None = None              # id of the message being edited
         self.boxes: dict[str, ui.element] = {}       # message id -> the box it's drawn in
+        # The day count's dividers (days.py), by message id: the day above it (None: none), those inside it. As
+        # the chat is now, and as each box was drawn (to redraw those that changed: an edit moves later days too)
+        self.days: dict[str, tuple] = dividers(conversation.messages)
+        self.drawn_days: dict[str, tuple] = {}
         self.shown_from = 0                          # the first message drawn: those after it are too
         self.marker_after: str | None = None         # the message the dashed line follows (drawn or not)
         self.link_wanted = (False, False)            # the line joining it to the memory bubble (see _link)
@@ -411,6 +416,18 @@ class ChatPage:
             self.conversation.title, self.conversation.persona = stored.title, stored.persona
             self.conversation.connection, self.conversation.prompt = stored.connection, stored.prompt
         self.store.save(self.conversation)
+        self._update_days()
+
+    def _update_days(self) -> None:
+        """The day count's dividers, again: the boxes drawn whose days changed are drawn again (not the one being
+        edited, or getting another version: it is once that's over)."""
+        self.days = dividers(self.conversation.messages)
+        for message_id in list(self.boxes):
+            if message_id in (self.editing, self.rewriting) or \
+                    self.drawn_days.get(message_id) == self.days.get(message_id):
+                continue
+            if (message := self.conversation.message(message_id)) is not None:
+                self._draw(message)
 
     def _settings(self) -> None:
         """⋮ › Settings: the chat's own connection and prompt (chat_settings.py)."""
@@ -490,6 +507,10 @@ class ChatPage:
         mine = message.role == 'user'
         name, image = (self.user_name, self.user_image) if mine else (self.char_name, self.char_image)
         editing = self.editing == message.id
+        above, inside = self.drawn_days[message.id] = self.days.get(message.id, (None, ()))
+        if above is not None:
+            with box:
+                self._day_divider(above)
         with box, ui.element('div').classes('chat-row ' + ('mine' if mine else 'theirs')):
             avatar = thumbnail(name, image).classes('chat-avatar')
             # A tap: their page, as ⋮ › Character description (or yours, as ⋮ › Your persona)
@@ -511,8 +532,12 @@ class ChatPage:
                 elif self.rewriting == message.id and not self.extending:
                     self._replying_text()
                 else:
-                    # Cleaned here (message_html), and again in the browser (DOMPurify)
-                    MarkdownView(self._shown(message), extras=MARKDOWN, clean=message_html).classes('chat-text')
+                    # Cleaned here (message_html), and again in the browser (DOMPurify). Cut where a new day starts
+                    for day, piece in split_at_days(message.content, inside):
+                        if day is not None:
+                            self._day_divider(day, inside=True)
+                        MarkdownView(self._shown(message, piece), extras=MARKDOWN, clean=message_html) \
+                            .classes('chat-text')
                     if self.rewriting == message.id:  # extending it
                         self._replying_text('Extending').classes('mt-1').mark('extending')
                 if editing or self.rewriting == message.id:
@@ -521,6 +546,16 @@ class ChatPage:
                     self._greeting_picker(message)
                 elif self.conversation.can_change_reply and message is self.conversation.messages[-1]:
                     self._reply_picker(message)
+
+    @staticmethod
+    def _day_divider(day: int, *, inside: bool = False) -> None:
+        """A line with the day on it: where a new day of the story starts (days.py), between messages or `inside`
+        one."""
+        with ui.element('div').classes('day-divider' + (' inside' if inside else '')) \
+                .props(f'role=separator aria-label="Day {day}"').mark('day-divider'):
+            ui.element('div').classes('day-rule')
+            ui.label(f'Day {day}').classes('day-label')
+            ui.element('div').classes('day-rule')
 
     def _replying_text(self, word: str = 'Replying') -> ui.html:
         """"Replying…" (or `word`), animated; "Vectorizing…" first while vector search prepares (vectors.py)."""
@@ -813,6 +848,7 @@ class ChatPage:
             if fresh is not None:
                 self.conversation = fresh
             self.rewriting, self.extending, self.vectorizing = None, False, False
+            self._update_days()  # (before the new boxes: they're drawn with them)
             if job.note and job.note not in self.notes_shown:  # vector search was on, but couldn't be used
                 self.notes_shown.add(job.note)
                 ui.notify(job.note, type='warning', multi_line=True)
@@ -1069,13 +1105,15 @@ class ChatPage:
             show_prompt(self.store.prompts.get(self.conversation.id, message_id),
                         self.conversation.message(message_id), time=short_time, copy_js=copy_js)
 
-    def _shown(self, message: ChatMessage) -> str:
-        """What a message shows: the greeting, its pictures (the character's files, from its card: the AI never
-        gets them, see descriptions.py), those whose file is gone left out. Others, as they are."""
-        if not message.greeting or 'picture:' not in message.content:
-            return message.content
+    def _shown(self, message: ChatMessage, text: str | None = None) -> str:
+        """What a message shows (or `text`, a piece of it): the greeting, its pictures (the character's files, from
+        its card: the AI never gets them, see descriptions.py), those whose file is gone left out. Others, as they
+        are."""
+        text = message.content if text is None else text
+        if not message.greeting or 'picture:' not in text:
+            return text
         images = self.characters.store.images
-        shown = with_picture_urls(message.content, lambda name: self.characters.image_url(name)
+        shown = with_picture_urls(text, lambda name: self.characters.image_url(name)
                                   if images.path(name) is not None else None)
         if 'picture:' in shown:
             shown = PICTURE_SPAN.sub(lambda m: '' if 'picture:' in m.group(0) else m.group(0), shown)

@@ -12,7 +12,7 @@ from rpapp.lorebooks import lore_book_store, new_lore_book
 from rpapp.profiles import LoreBookRef
 from rpapp.macros import fill
 from rpapp.personas import PersonaStore, new_persona
-from rpapp.presets import new_preset, preset_store
+from rpapp.presets import DAY_INSTRUCTION, new_preset, preset_store
 from rpapp.prompts import build_prompt
 from rpapp.replies import clean
 from rpapp.settings import ConnectionRef, PresetRef, Settings, SettingsStore
@@ -124,7 +124,8 @@ def test_prompt():
     prompt = build_prompt(c, character=character, persona=persona, settings=settings, preset=preset)
     assert [(p.kind, p.role) for p in prompt.parts] == [
         ('instructions', 'system'), ('scenario', 'system'), ('persona', 'system'),
-        ('start', 'user'), ('message', 'assistant'), ('message', 'user'), ('final', 'system')]
+        ('start', 'user'), ('message', 'assistant'), ('message', 'user'), ('final', 'system'), ('final', 'system')]
+    assert [p.source for p in prompt.parts[-2:]] == ['Final instructions (Careful)', 'Day count']  # (days.py)
     messages = prompt.messages()
     assert [m.role for m in messages] == ['system', 'user', 'assistant', 'user', 'system']
     assert messages[0].content == (
@@ -136,7 +137,8 @@ def test_prompt():
     assert 'forest glade' not in str(prompt.messages())  # the summary is only for you
     assert 'never sent either' not in str(prompt.messages())  # and the description
     assert messages[1].content == '[Start of the chat]'
-    assert messages[-1].content == 'Write only what Seraphina says and does.'
+    assert messages[-1].content == 'Write only what Seraphina says and does.\n\n' + DAY_INSTRUCTION \
+        .replace('{{day}}', '1')  # (the day count: days.py)
     # Deleted character and persona: their remembered titles stand in for the names.
     preset.instructions = '{{char}} and {{user}}'
     bare = build_prompt(c, character=None, persona=None, settings=settings, preset=preset)
@@ -240,7 +242,7 @@ async def test_send_gets_a_reply(setup, fake_model):
 
     mine, reply = saved.messages[1:]
     prompt = store.prompts.get(conversation.id, mine.id)
-    assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'user']
+    assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'user', 'system']  # (the day)
     assert fake_model.calls == [prompt.messages()]  # what was sent is what was saved
     assert prompt.connection == 'Fake (fake/model)'
     [details] = store.replies.get(conversation.id, reply.id).versions
@@ -431,7 +433,7 @@ async def test_character_without_first_message(tmp_path, fake_model):
         await send(user, 'Hello?')
         await user.should_not_see('has no first message')
         assert [m.content for m in conversations.load(conversation.id).messages] == ['Hello?', '*Seraphina smiles.* Rest now.']
-        assert [m.role for m in fake_model.calls[0]] == ['system', 'user']  # no placeholder needed
+        assert [m.role for m in fake_model.calls[0]] == ['system', 'user', 'system']  # no placeholder needed
 
 
 async def test_prompt_view_shows_lore_and_what_is_sent(tmp_path, fake_model):
@@ -473,7 +475,7 @@ async def test_prompt_view_shows_lore_and_what_is_sent(tmp_path, fake_model):
         await user.should_see(marker='prompt-message-0')
         prompt = conversations.prompts.get(conversation.id, mine.id)
         assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'user', 'system']
-        assert prompt.messages()[-1].content == 'Beasts of the dark.'
+        assert prompt.messages()[-1].content.startswith('Beasts of the dark.\n\nIt is day 1 of the story.')
 
 
 def test_clean():

@@ -75,7 +75,8 @@ def test_what_comes_and_goes_just_before_the_last_message():
         ('lore', 'Lore: World › Mood'),        # (at a depth: where it was)
         ('lore', 'Lore: World › Forest'),      # (comes and goes: just before the last message)
         ('memory', 'Memory: The fox'),
-        ('message', 'Mira')]
+        ('message', 'Mira'),
+        ('final', 'Day count')]                # (the day: days.py)
     uses = {u.entry: u.placement for u in p.report.lore}
     assert uses == {'Rule': 'with the background', 'Forest': 'just before the last message',
                     'Mood': 'in the chat, 1 message from the end, as system'}
@@ -129,7 +130,8 @@ async def test_the_dialog_splits_the_lore():
         await user.should_see(marker='prompt-chart')
         legend = [m.removeprefix('legend-') for e in user.client.layout.descendants() for m in e._markers
                   if m.startswith('legend-')]
-        assert legend == ['character', 'lore', 'memories', 'messages', 'lore-chat', 'memories-chat']  # (as sent)
+        assert legend == ['character', 'lore', 'memories', 'messages', 'lore-chat', 'memories-chat', 'final']  # (as
+        # sent: the day count last)
         section(user, 'lore').set_value(True)
         with user.scope(marker='section-lore'):
             await user.should_see('Magic has a price.')

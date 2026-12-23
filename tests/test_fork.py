@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from nicegui.testing import user_simulation
 from test_chat import choose, send, the
-from test_memory import ADD_BRANN, LONG, make_chat, proposal
+from test_memory import ADD_BRANN, LONG, TINY, make_chat, proposal
 
 from rpapp.conversations import ChatMessage
 from rpapp.memory import Memories
@@ -196,7 +196,7 @@ def menu_items(user, message_id: str) -> set[str]:
 
 
 async def test_fork_from_the_chat(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=390)  # (half the room: kept for memories)
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for memories)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')

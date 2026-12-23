@@ -130,14 +130,14 @@ async def test_the_chart_and_its_sections():
 async def test_lore_and_memories_say_why_there_are_none():
     character, persona = cast()
     prompt = build_prompt(chat('Welcome.', 'Hello.'), character=character, persona=persona, settings=Settings())
-    assert [s.key for s in shares_of(prompt)] == ['character', 'messages']
+    assert [s.key for s in shares_of(prompt)] == ['character', 'messages', 'final']  # (final: the day count)
     async with user_simulation(dialog(prompt)) as user:
         await user.open('/')
         user.find(marker='show').click()
         await user.should_see(marker='prompt-chart')
         sections = [m.removeprefix('section-') for e in the(user, 'prompt-dialog').descendants()
                     for m in e._markers if m.startswith('section-')]
-        assert sections == ['character', 'lore', 'memories', 'messages', 'sent']  # (where they'd be)
+        assert sections == ['character', 'lore', 'memories', 'messages', 'final', 'sent']  # (where they'd be)
         assert not found(user, 'legend-lore')  # (nothing in the pie)
         with user.scope(marker='section-lore'):
             await user.should_see('No lore books in this chat')

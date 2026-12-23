@@ -64,6 +64,11 @@ def share_of(part: PromptPart, *, in_chat: bool = False) -> str:
     return OF_MODULES.get(share, share) if part.of_module else share
 
 
+def _day_count(part: PromptPart) -> bool:
+    """The day count's instruction (prompts.py: with the final instructions, whatever the prompt)."""
+    return part.kind == 'final' and part.source.startswith('Day count')
+
+
 def chat_start(prompt: Prompt) -> int:
     """Where the chat starts in the prompt (its first message, or the placeholder before it)."""
     return next((i for i, part in enumerate(prompt.parts) if part.kind in ('message', 'start')), len(prompt.parts))
@@ -163,8 +168,10 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
         if r.missing_preset:
             ui.label(f'The prompt "{r.missing_preset}" chosen in Settings › Chat was deleted: no instructions were '
                      'sent. Choose another there.').classes('text-sm text-negative').mark('missing-preset')
-        elif not r.preset and not any(part.kind in ('instructions', 'final') for part in prompt.parts):
-            ui.label('No prompt is chosen in Settings › Chat: no instructions were sent.').classes('text-sm') \
+        elif not r.preset and not any(part.kind in ('instructions', 'final') and not _day_count(part)
+                                      for part in prompt.parts):
+            but = ', but the day count\'s' if any(_day_count(part) for part in prompt.parts) else ''
+            ui.label(f'No prompt is chosen in Settings › Chat: no instructions were sent{but}.').classes('text-sm') \
                 .mark('no-preset')
         if r.modules:
             ui.label(f'With the {"module" if len(r.modules) == 1 else "modules"} of the prompt on in this chat: '

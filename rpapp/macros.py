@@ -9,6 +9,8 @@
     {{ref}}      reflexive: herself, himself, themselves
 
     {{format}}   your message format (Settings › Message format: reformat.py), in a prompt's instructions
+    {{day}}      the day the story is on (days.py), in what's sent for a reply: the prompt's texts, the
+                 character's and your persona's, lore entries and memories
 
 The names: same spelling as SillyTavern, case doesn't matter; its older <BOT> and <USER> work too.
 The pronouns are your persona's (Personas › Pronouns: personas.PRONOUNS); without any chosen, or without
@@ -23,6 +25,7 @@ from collections.abc import Sequence
 _CHAR = re.compile(r'\{\{char\}\}|<BOT>', re.IGNORECASE)
 _FORMAT = re.compile(r'\{\{format\}\}', re.IGNORECASE)
 _USER = re.compile(r'\{\{user\}\}|<USER>', re.IGNORECASE)
+_DAY = re.compile(r'\{\{day\}\}', re.IGNORECASE)
 
 FORMS = {'sub': 0, 'obj': 1, 'poss': 2, 'poss_p': 3, 'ref': 4}  # macro -> place in personas.Pronouns
 THEY = ('they', 'them', 'their', 'theirs', 'themselves')         # without pronouns chosen
@@ -34,12 +37,14 @@ _PRONOUN = re.compile(
 
 
 def fill(text: str, *, char: str, user: str, pronouns: Sequence[str] | None = None,
-         format_rules: str | None = None) -> str:
+         format_rules: str | None = None, day: int | None = None) -> str:
     """Replace the placeholders with the names, and the pronouns' with `pronouns` (personas.Pronouns: subject,
     object, determiner, possessive, reflexive; None: they/them). `format_rules`: what {{format}} stands for
-    (None: it stays as it is, as outside a prompt's instructions)."""
+    (None: it stays as it is, as outside a prompt's instructions); `day`, {{day}} (None: the same)."""
     if format_rules is not None:
         text = _FORMAT.sub(lambda _: format_rules, text)
+    if day is not None:
+        text = _DAY.sub(lambda _: str(day), text)
     text = _USER.sub(lambda _: user, _CHAR.sub(lambda _: char, text))
     if '{{' not in text:
         return text

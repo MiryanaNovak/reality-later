@@ -128,7 +128,7 @@ class LoreResult:
 def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: LoreSettings, budget: int,
              char: str, user: str, texts: dict[str, str] | None = None,
              closeness: Closeness | None = None, scan_all: bool = False,
-             pronouns: Sequence[str] | None = None) -> LoreResult:
+             pronouns: Sequence[str] | None = None, day: int | None = None) -> LoreResult:
     """The entries to put in the prompt: the candidates (see the notes at the top), then those that fit the budget,
     in the order of rank(). The result lists them all in that order, with why each is in or out.
 
@@ -137,7 +137,9 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
     `budget` is in tokens; entries set to ignore it don't count. `closeness`: from vector search.
     `scan_all`: every message of `chat` is scanned, whatever the scan depth (a memory call's messages: all of
     them are being remembered); entries that don't scan the chat (a depth of 0) still don't. `pronouns`: your
-    persona's, for the pronoun macros (see macros.py).
+    persona's, for the pronoun macros (see macros.py). `day`: the day the chat is on (days.py): entries that scan
+    the chat look for their keywords in "Day N" too, so one keyed "Day 5" is in for the whole day; and {{day}} in
+    them is filled in.
     """
     texts = texts or {}
     result = LoreResult(notes=_unsupported(books))
@@ -171,7 +173,7 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
                     continue
                 where, reason = None, 'always included'
             else:
-                sources = _sources(entry, chat, settings, texts, scan_all) + (chained if pass_no else [])
+                sources = _sources(entry, chat, settings, texts, scan_all, day) + (chained if pass_no else [])
                 where, reason = (None, '') if entry.onlyBy == 'meaning' else _match(
                     entry, sources, settings, char=char, user=user, pronouns=pronouns)
                 if not reason:
@@ -181,7 +183,8 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
                             near.append((score, book, entry))
                     continue
             done.add(key)
-            new.append(Activation(book, entry, fill(entry.content, char=char, user=user, pronouns=pronouns).strip(),
+            new.append(Activation(book, entry, fill(entry.content, char=char, user=user, pronouns=pronouns,
+                                                    day=day).strip(),
                                   reason, level=where.level + 1 if where and where.key else 0,
                                   by=where.key if where else None, age=where.age if where else None,
                                   closeness=closeness_of(book, entry)))
@@ -196,7 +199,7 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
             for score, book, entry in near[:closeness.limit]:
                 done.add((book.id, entry.uid))
                 new.append(Activation(book, entry, fill(entry.content, char=char, user=user,
-                                                        pronouns=pronouns).strip(),
+                                                        pronouns=pronouns, day=day).strip(),
                                       f'close in meaning to the chat ({score:.2f})', meaning=True, closeness=score))
         if not new:
             break
@@ -299,9 +302,9 @@ def _depth(entry: LoreEntry, chat: list[tuple[str, str]], settings: LoreSettings
 
 
 def _sources(entry: LoreEntry, chat: list[tuple[str, str]], settings: LoreSettings,
-             texts: dict[str, str], scan_all: bool = False) -> list[Source]:
-    """What the entry's keywords are looked for in: the messages it scans, the last one first, then the texts it
-    looks in."""
+             texts: dict[str, str], scan_all: bool = False, day: int | None = None) -> list[Source]:
+    """What the entry's keywords are looked for in: the messages it scans, the last one first, and with them the
+    day ("Day 5", when `day` is given: days.py); then the texts it looks in."""
     depth = _depth(entry, chat, settings, scan_all)
     sources = []
     if depth > 0 and chat:
@@ -309,6 +312,8 @@ def _sources(entry: LoreEntry, chat: list[tuple[str, str]], settings: LoreSettin
             label = 'the last message' if age == 0 else \
                 f'the chat, {age} message{"s" if age > 1 else ""} before the last'
             sources.append(Source(label, f'{name}: {text}', age=age))
+    if depth > 0 and day is not None:
+        sources.append(Source('the day count', f'Day {day}'))
     # SillyTavern cards keep the character's description, personality and scenario apart; here, the
     # scenario holds all three (the description is only for you), so entries looking in any of them look there.
     looked = set()

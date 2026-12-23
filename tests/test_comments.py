@@ -110,7 +110,7 @@ def test_never_in_a_reply_prompt():
     module.final_instructions = '/* off for now: End on a blow. */'
     prompt = build_prompt(conversation, character=character, persona=persona, settings=Settings(), preset=preset)
     sent = '\n'.join(p.content for p in prompt.parts)
-    assert [p.content for p in prompt.parts if p.kind in ('instructions', 'final')] == \
+    assert [p.content for p in prompt.parts if p.kind in ('instructions', 'final') and p.source != 'Day count'] == \
         ['You are Seraphina.\n\nBe kind.', 'Fights are short.', 'Write the next reply.']  # (the module's final: out)
     assert '//' not in sent and '/*' not in sent and 'too dry' not in sent
     assert not any(p.kind == 'prefill' for p in prompt.parts) and prompt.report.prefill == ''  # (only a comment)

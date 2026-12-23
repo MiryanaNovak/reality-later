@@ -7,6 +7,7 @@
       "description": "For long chats ...",              <- only for you: what it's for (shown in the list)
       "instructions": "You are {{char}} ...",            <- at the start of the prompt
       "final_instructions": "Write {{char}}'s next reply ...", <- at the very end, after the chat
+      "day_instruction": "",                           <- right after them: the day count ('' = the default)
       "extend_instruction": "",                        <- hidden, to extend the last reply ('' = the default)
       "continue_instruction": "",                      <- hidden, to continue the scene ('' = the default)
       "prefill": "",                                   <- the start of every reply, written for the AI ('' = none)
@@ -21,6 +22,11 @@ Modules: a module that's on for a chat (Conversation.modules says, for those the
 are as `on_by_default` says) adds its instructions after the prompt's instructions, its final instructions after
 the final ones (prompts.py), and its memory instructions after the memory instructions, when memories are written
 (memory.py). Those empty, or only spaces, are left out.
+
+The day count (days.py): every chat counts the days of its story, and the AI moves it with day lines. The day
+instruction, right after the final instructions (and those of the modules), tells the AI the day and asks it to
+start its reply with it: the prompt's, or DAY_INSTRUCTION when it has none (or only comments). With every reply and
+continued scene; not to extend a reply (it goes on from its middle).
 
 Prefill: the start of the AI's message, already written, at the very end of the prompt (the AI writes the rest).
 Sent for every reply, continued scene and extension by hidden instruction; not for an extension by prefill (the
@@ -54,6 +60,12 @@ STARTER_INSTRUCTIONS = (
 )
 STARTER_FINAL = (
     'Write only {{char}}\'s next reply, in 2 to 4 paragraphs. Never write {{user}}\'s words or actions.'
+)
+# Right after the final instructions: the day, and how to mark it (days.py). {{day}}: the day the story is on
+DAY_INSTRUCTION = (
+    'It is day {{day}} of the story. Start your reply with a line that begins with "Day {{day}}", then, if you '
+    'like, a dash and the place and the time of day. When a new day begins in your reply, mark where with a line '
+    'that begins with "Day" and its number. Days only go forward.'
 )
 # Sent, hidden, after the reply to extend, by connections that extend replies with an instruction
 EXTEND_INSTRUCTION = (
@@ -90,6 +102,7 @@ class PromptPreset(StoredModel):
     description: str = ''         # only for you: what it's for (shown in the list)
     instructions: str = ''        # at the start of the prompt: the tone and the rules of the chat
     final_instructions: str = ''  # at the very end, right after the chat: what to write now
+    day_instruction: str = ''     # right after them: the day, and how to mark it ('' = DAY_INSTRUCTION)
     extend_instruction: str = ''  # hidden, to extend the last reply ('' = EXTEND_INSTRUCTION)
     continue_instruction: str = ''  # hidden, to continue the scene ('' = CONTINUE_INSTRUCTION)
     prefill: str = ''             # the start of every reply, for the AI to go on with ('' or spaces: none)

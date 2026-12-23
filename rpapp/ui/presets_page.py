@@ -23,6 +23,7 @@ from nicegui import ui
 from ..connections import Connection
 from ..presets import (
     CONTINUE_INSTRUCTION,
+    DAY_INSTRUCTION,
     EXTEND_INSTRUCTION,
     STARTER_FINAL,
     STARTER_INSTRUCTIONS,
@@ -41,7 +42,7 @@ from .widgets import Audience, audience_legend, confirm, folding_panel, not_foun
 
 MACROS_HINT = 'Write {{char}} for the character\'s name and {{user}} for yours; {{sub}}, {{obj}}, {{poss}}, ' \
               '{{poss_p}} and {{ref}} for your persona\'s pronouns (she, her, her, hers, herself); {{format}} for ' \
-              'your message format (Settings › Message format).'
+              'your message format (Settings › Message format); {{day}} for the day the story is on.'
 
 
 class PresetsSection:
@@ -52,7 +53,8 @@ class PresetsSection:
         self.collection = Collection(
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
-            search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions, p.prefill,
+            search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions,
+                                       p.day_instruction, p.prefill,
                                        p.extend_instruction, p.continue_instruction,
                                        *(f'{m.name} {m.instructions} {m.final_instructions}' for m in p.modules)]),
             delete_warning=self._delete_warning,
@@ -173,6 +175,12 @@ class PresetsSection:
                            placeholder=f'For example: {STARTER_FINAL}').props('stack-label')
             ui.label('At the very end of the prompt, right after the chat. Models follow what comes last '
                      'the most: keep it short, about what to write now.').classes('text-sm muted -mt-2')
+            form.long_text(preset, 'day_instruction', 'Day count', min_height='4rem', comments=True,
+                           placeholder=DAY_INSTRUCTION).props('stack-label').mark('day-instruction')
+            ui.label('Right after the final instructions (and the modules\'), with every reply and continued scene: '
+                     'the day the story is on ({{day}}), and how the AI marks it. The chat counts the days from the '
+                     'lines starting with "Day" and a number in the AI\'s messages, and shows them. Leave it empty '
+                     'for the one shown greyed.').classes('text-sm muted -mt-2')
 
         with self._part('hidden', 'Hidden instructions', 'To extend the last reply, and to continue the scene',
                         audience='ai', about='Sent only when you ask for them, at the very end of the prompt. '

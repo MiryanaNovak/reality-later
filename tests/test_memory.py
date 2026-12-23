@@ -129,6 +129,11 @@ def test_changes_compare_with_the_memories_in_use():
 
 # --- in the app --------------------------------------------------------------------------------
 
+# A context with room for 3 messages, half the rest kept for memories: 390 tokens, before the day count's
+# instruction (days.py) took 79 of them; as much room left for the chat with it
+TINY = 567
+
+
 def make_chat(tmp_path, *, context=600, scenario=''):
     """Seraphina and Mira, the fake model as chat connection with a small context, and a started chat."""
     characters, personas, conversations = CharacterStore(tmp_path), PersonaStore(tmp_path), ConversationStore(tmp_path)
@@ -190,7 +195,7 @@ def marker_state(user) -> tuple[str, str, bool, bool]:
 
 
 async def test_memories_after_old_messages_leave_the_prompt(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=390)  # (half the room: kept for memories)
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for memories)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
@@ -255,7 +260,7 @@ async def test_what_comes_in_by_itself_follows_only_at_the_end(tmp_path, fake_mo
     sent = []
     monkeypatch.setattr(chat_page.ChatPage, '_js', lambda self, code: sent.append(code))
     to_end = 'window.scrollTo({top: document.body.scrollHeight})'
-    conversations, conversation = make_chat(tmp_path, context=390)
+    conversations, conversation = make_chat(tmp_path, context=TINY)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')

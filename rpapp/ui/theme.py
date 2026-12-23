@@ -341,6 +341,14 @@ HEAD = f'''
     .memory-pulsing .chat-reply-status::before, .memory-pulsing .memory-linked::before,
     .memory-pulsing .memory-marker::before {{ animation: none; }}
   }}
+  /* The day count: where a new day of the story starts (days.py), above a message, clear of the pictures'
+     columns like the bubbles, or inside one */
+  .day-divider {{
+    display: flex; align-items: center; gap: 10px; padding: 0 50px 12px;
+    color: var(--muted); font-size: .78rem; font-weight: 600; letter-spacing: .04em;
+  }}
+  .day-divider.inside {{ padding: 6px 0 12px; }}
+  .day-rule {{ flex: 1; min-width: 24px; border-top: 1px solid var(--line); }}
   .chat-replying {{ color: var(--muted); font-style: italic; }}
   .chat-waiting {{ padding: 10px 16px; }}
   .chat-dots span {{ animation: chat-dot 1.4s infinite both; }}

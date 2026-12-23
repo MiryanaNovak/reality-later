@@ -34,8 +34,8 @@ def a_chat() -> tuple[Conversation, dict]:
 def test_the_instruction_stands_in_for_you():
     c, kw = a_chat()
     prompt = build_prompt(c, **kw, continue_scene=True)
-    assert [(p.kind, p.role) for p in prompt.parts][-3:] == [
-        ('message', 'assistant'), ('final', 'system'), ('continue', 'user')]
+    assert [(p.kind, p.role) for p in prompt.parts][-4:] == [
+        ('message', 'assistant'), ('final', 'system'), ('final', 'system'), ('continue', 'user')]  # (then the day)
     assert prompt.parts[-1].content == HIDDEN and prompt.report.continue_scene
     assert prompt.parts[-1].source == 'Hidden instruction: continue the scene (Careful)'
     assert prompt.messages()[-1] == Message(role='user', content=HIDDEN)
@@ -97,7 +97,7 @@ async def test_continue_after_a_reply(tmp_path, fake_model):
         assert [(m.role, m.content) for m in messages[2:]] == [('assistant', FIRST),
                                                                ('assistant', '*She stokes the fire.*')]
         assert fake_model.calls[-1][-1] == Message(role='user', content=HIDDEN)
-        assert fake_model.calls[-1][-2] == Message(role='assistant', content=FIRST)
+        assert fake_model.calls[-1][-3] == Message(role='assistant', content=FIRST)  # (then the day: days.py)
         await user.should_not_see('stays silent')  # hidden
         with user.scope(marker=f'message-{reply.id}'):
             await user.should_not_see(marker='reply-count')  # no longer the last reply
@@ -107,7 +107,7 @@ async def test_continue_after_a_reply(tmp_path, fake_model):
             user.find(marker='reply-next').click()  # another version: asked for the same way
         await settled(user)
         assert fake_model.calls[-1][-1] == Message(role='user', content=HIDDEN)
-        assert fake_model.calls[-1][-2] == Message(role='assistant', content=FIRST)
+        assert fake_model.calls[-1][-3] == Message(role='assistant', content=FIRST)  # (then the day: days.py)
         new = store.load(conversation.id).messages[-1]
         assert new.alternatives == ['*She stokes the fire.*', '*She hums.*']
 
@@ -127,8 +127,8 @@ async def test_continue_after_a_reply(tmp_path, fake_model):
         user.find(marker='chat-input').type('Thank you.')
         user.find(marker='send').click()
         await settled(user)
-        assert fake_model.calls[-1][-2:] == [Message(role='assistant', content=f'{FIRST}\n\n*She hums.*'),
-                                             Message(role='user', content='Thank you.')]
+        assert fake_model.calls[-1][-3:-1] == [Message(role='assistant', content=f'{FIRST}\n\n*She hums.*'),
+                                               Message(role='user', content='Thank you.')]  # (then the day)
 
 
 async def test_continue_when_your_message_is_last_is_a_reply(tmp_path, fake_model):
@@ -141,7 +141,7 @@ async def test_continue_when_your_message_is_last_is_a_reply(tmp_path, fake_mode
         await user.should_see('Seraphina replies to your last message')
         user.find(marker='continue-scene').click()
         await settled(user)
-        assert fake_model.calls[-1][-1] == Message(role='user', content='Hello?')  # nothing hidden
+        assert fake_model.calls[-1][-2] == Message(role='user', content='Hello?')  # nothing hidden (then the day)
         assert store.load(conversation.id).messages[-1].content == FIRST
         assert store.prompts.get(conversation.id, mine.id) is not None  # saved as for any reply
 
