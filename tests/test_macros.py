@@ -1,5 +1,5 @@
 """The pronoun macros (macros.py): {{sub}}, {{obj}}, {{poss}}, {{poss_p}}, {{ref}}, your persona's pronouns, filled
-in wherever {{char}} and {{user}} are: the prompt, lore entries, first messages, memory calls."""
+in wherever {{char}} and {{user}} are: the prompt, lore entries, first messages, memory requests."""
 import pytest
 from test_chat import mira, seraphina
 
@@ -7,7 +7,7 @@ from rpapp.conversations import ConversationStore
 from rpapp.lore import activate
 from rpapp.lorebooks import new_lore_book
 from rpapp.macros import fill
-from rpapp.memory import memory_prompt
+from rpapp.memory import MemoryState, memory_request
 from rpapp.personas import PRONOUNS
 from rpapp.prompts import build_prompt
 from rpapp.settings import LoreSettings, Settings
@@ -70,10 +70,10 @@ def test_wherever_names_are_filled_in(tmp_path):
     found = activate([book], chat=[('Mira', 'My wound.')], settings=LoreSettings(), budget=1000, char='Seraphina',
                      user='Mira', pronouns=persona.pronoun_forms)
     assert found.used[0].content == 'Seraphina healed him once before.'
-    call = memory_prompt(instructions='Remember what {{sub}} does.', char='Seraphina', user='Mira',
-                         character=character.scenario, persona=persona.description, book=new_lore_book('M'),
-                         lines=[], pronouns=persona.pronoun_forms)
-    assert call[0].content.startswith('Remember what he does.') and 'He remembers nothing.' in call[1].content
+    call, _ = memory_request(char='Seraphina', user='Mira', scenario=character.scenario, persona=persona.description,
+                             memory=MemoryState(), lines=['Mira (day 1): Hi.'], days=[1], pronouns=persona.pronoun_forms,
+                             modules=[('Notes', 'Remember what {{sub}} does.')])
+    assert '\nRemember what he does.\n' in call[0].content and 'He remembers nothing.' in call[1].content
 
 
 def test_vector_search_leaves_them_out():

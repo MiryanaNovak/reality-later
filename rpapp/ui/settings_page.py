@@ -23,7 +23,7 @@ from ..compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from ..connections import Connection
 from ..embeddings import SOURCES, DownloadError, EmbeddingModel, catalog, download, is_installed, runtime_problem, \
     uninstall
-from ..memory import ANSWER_FORMAT, DEFAULT_INSTRUCTIONS, DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
+from ..memory import DEFAULT_MAX_TOKENS, memory_instructions
 from ..prompts import DEFAULT_CONTEXT
 from ..reformat import DEFAULT_RULES, INSTRUCTIONS
 from ..presets import PromptPreset
@@ -147,7 +147,7 @@ class SettingsSection:
             ui.label('Entries can override these three settings, and the number of messages to scan.') \
                 .classes('text-sm muted')
 
-        with folding_panel('Memory', 'What the AI remembers of old messages, in each chat'):
+        with folding_panel('Memory', 'What the AI keeps of each chat\'s story'):
             self._memory(settings.memory, connections, form, self._preview(settings, settings.memory, connections))
 
         with folding_panel('Compaction', 'Older messages sent in short, for smaller, cheaper prompts'):
@@ -159,7 +159,7 @@ class SettingsSection:
                          self._preview(settings, settings.format, connections, background=True))
 
         if self.vectors is not None:
-            with folding_panel('Vector search', 'Memories and lore entries picked by meaning too'):
+            with folding_panel('Vector search', 'Lore entries picked by meaning too'):
                 self._vector_search(settings, form)
 
         if self.sharing is not None:
@@ -309,16 +309,15 @@ class SettingsSection:
         vs = settings.vectors
         models = catalog()
         ui.label('An entry then also comes into the prompt when it\'s close in meaning to the last messages, even '
-                 'without its keywords: a memory about Brann the ferryman comes back when the chat talks about "the '
+                 'without its keywords: an entry about Brann the ferryman comes back when the chat talks about "the '
                  'old man at the river crossing". Keywords work as before. For lore books, it also keeps out the '
                  'entries brought in by others that aren\'t close to the chat, and puts the closest first when they '
                  'don\'t all fit (Lore books, above). It runs on this computer, with a model you download once.') \
             .classes('text-sm muted -mt-2')
-        form.switch(vs, 'memories', 'For memories').mark('vectors-memories')
         form.switch(vs, 'lore', 'For lore books').mark('vectors-lore')
         choice = form.select(vs, 'model', 'Model', {key: m.label for key, m in models.items()},
                              hint='English-only models don\'t understand chats in other languages. Changing the '
-                                  'model vectorizes the memories and lore books again, before the next replies.') \
+                                  'model vectorizes the lore books again, before the next replies.') \
             .mark('vectors-model')
 
         @ui.refreshable
@@ -382,8 +381,8 @@ class SettingsSection:
                         .props('unelevated no-caps').mark('vectors-download')
                 ui.label('Each file is checked before it\'s used: one that isn\'t exactly the expected one is '
                          'refused, wherever it came from.').classes('text-sm muted')
-                if vs.memories or vs.lore:
-                    ui.label('Until it\'s downloaded, memories and lore entries are picked by their keywords only.') \
+                if vs.lore:
+                    ui.label('Until it\'s downloaded, lore entries are picked by their keywords only.') \
                         .classes('text-sm text-warning').mark('vectors-not-downloaded')
 
         def set_threshold(value: float | None) -> None:
@@ -575,34 +574,33 @@ class SettingsSection:
     def _memory(self, memory: MemorySettings, connections: dict[str, Connection], form: Form,
                 preview: Preview | None = None) -> None:
         form.switch(memory, 'enabled', 'Keep a memory of each chat')
-        ui.label('When old messages leave the prompt, the AI writes down what must not be forgotten (people, '
-                 'places, events, promises...) as memories with keywords. A memory comes back into the prompt '
-                 'when its keywords appear. New memories are added when you post your next message: you can '
-                 'review them before. You can also generate them when you want, from a chat\'s menu.') \
-            .classes('text-sm muted -mt-2')
+        ui.label('Before old messages leave the prompt, the AI writes down what must not be lost: your persona\'s '
+                 'clothing and condition, the characters you met, the plotlines still open, the people, and the '
+                 'events, each with its day. It reads about 15 messages at a time, in the background: the chat goes '
+                 'on meanwhile. It isn\'t sent with replies yet: each chat\'s Memory page (its ⋮ menu) shows what it '
+                 'keeps. That menu can also have it read every message so far.').classes('text-sm muted -mt-2')
         self._connection_choice(memory, connections, form, label='Memory connection',
                                 none_label='Same as the chat\'s connection', marker='memory-connection-missing',
-                                preview=preview, hint='A cheaper or faster model can do this background work, or a smarter one. '
-                                     'The chat\'s: its own, its character\'s, or the one above')
+                                preview=preview, hint='A capable model does it well, much better with thinking on. '
+                                                      'The chat\'s: its own, its character\'s, or the one above')
         with ui.element('div').classes('field-grid'):
             # stack-label: the label stays on top, so the default shows in the empty field
             form.number(memory, 'temperature', 'Temperature', min=0, max=2, step=0.05,
-                        placeholder=f'{DEFAULT_TEMPERATURE} (default)',
-                        hint='Instead of the connection\'s: low gives consistent notes').props('stack-label')
-            form.number(memory, 'max_tokens', 'Max reply length (tokens)', integer=True, min=1, step=100,
-                        placeholder=f'{DEFAULT_MAX_TOKENS} (default)',
-                        hint='Instead of the connection\'s, which suits chat replies').props('stack-label')
-            form.number(memory, 'budget_percent', 'Memory budget (%)', integer=True, min=1, max=100, step=5,
-                        optional=False, hint='Share of a chat prompt for memory entries. Kept for them, used or not')
+                        placeholder='The model\'s (default)',
+                        hint='Instead of the connection\'s').props('stack-label')
+            form.number(memory, 'max_tokens', 'Max answer length (tokens)', integer=True, min=1, step=1000,
+                        placeholder=f'{DEFAULT_MAX_TOKENS:,} (default)',
+                        hint='Thinking included: a busy batch can take 16,000').props('stack-label')
+            form.number(memory, 'budget_percent', 'Memory room (%)', integer=True, min=1, max=100, step=5,
+                        optional=False, hint='Share of a chat prompt kept for the memory, used or not')
 
-        self._memory_instructions(memory, form, preview)
-
-        ui.label('Added after your instructions. It can\'t be changed, so the app can always read the answer:') \
+        ui.label('Its instructions are fixed, so that the app can always read the answer. The memory instructions '
+                 'of the prompt\'s modules on in the chat go before the answer\'s shape:') \
             .classes('text-sm muted mt-2')
-        ui.label(ANSWER_FORMAT).classes('prompt-text').mark('memory-format')
+        ui.label(memory_instructions(user='{{user}}')).classes('prompt-text').mark('memory-instructions')
         ui.label('With them, the AI is given the scenario, your persona\'s description, the lore book entries the '
-                 'messages bring in (as a chat reply would get them), the memories so far, and the messages to '
-                 'remember.').classes('text-sm muted').mark('memory-material')
+                 'messages bring in, the memory so far (the people the messages name, the last events), and the '
+                 'messages, each with the day it starts on.').classes('text-sm muted').mark('memory-material')
 
     # -- compaction (compaction.py) -------------------------------------------------------------------------
 
@@ -612,10 +610,10 @@ class SettingsSection:
         ui.label('The last messages go in full; the older ones in short, an exchange at a time (a message of yours '
                  'and what the AI wrote after it), summarized by a cheap model in the background after each reply. '
                  'The prompt is smaller, so cheaper and quicker, and the AI follows the recent messages better. '
-                 'Memories still read the messages themselves.').classes('text-sm muted -mt-2')
+                 'The memory still reads the messages themselves.').classes('text-sm muted -mt-2')
         ui.label('With it on, a smaller context size is enough: lower it in the chat connection (Connections › '
                  'Model) to keep prompts small. The story so far stays in them, in short; what leaves them is '
-                 'kept by memories.').classes('text-sm muted').mark('compaction-context-hint')
+                 'kept by the memory.').classes('text-sm muted').mark('compaction-context-hint')
         self._connection_choice(compaction, connections, form, label='Summaries connection',
                                 none_label='Same as the chat\'s connection', marker='compaction-connection-missing',
                                 preview=preview, hint='A cheap, fast model does this well: each summary is a short paragraph. A '
@@ -694,10 +692,6 @@ class SettingsSection:
                  'applied.').classes('text-sm muted mt-2')
         ui.label(INSTRUCTIONS.replace('{rules}', '(your message format)')).classes('prompt-text') \
             .mark('format-instructions')
-
-    def _memory_instructions(self, memory: MemorySettings, form: Form, preview: Preview | None = None) -> None:
-        self._instructions_editor(memory, form, label='Memory instructions', default=DEFAULT_INSTRUCTIONS,
-                                  marker='memory', height=14, preview=preview, whose='memory')
 
     @staticmethod
     def _instructions_editor(section: Any, form: Form, *, label: str, default: str, marker: str,

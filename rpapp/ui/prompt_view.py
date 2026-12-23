@@ -189,7 +189,7 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
             ui.label(f'Summaries couldn\'t be written: {r.summaries_problem}').classes('text-sm text-negative') \
                 .mark('summaries-problem')
         if r.messages_left_out:
-            kept = f' The room for lore and memories, {r.reserved:,} tokens, counts in full, used or not, so this ' \
+            kept = f' The room for lore and the memory, {r.reserved:,} tokens, counts in full, used or not, so this ' \
                    'changes only as the chat grows.' if r.reserved else ''
             ui.label(f'{plural(r.messages_left_out, "older message")} of {r.messages_total} left out to fit.{kept}') \
                 .classes('text-sm').mark('left-out')
@@ -342,7 +342,7 @@ def _sections(prompt: Prompt, shares: list[Share], sections: dict[str, _Section]
         elif share.key == 'memories' and r is not None:
             used = sum(u.status == 'used' for u in r.memories)
             among = used - len(share.parts)
-            caption = 'No memories yet' if not r.memory_count else 'None came in' if not used else \
+            caption = 'Not sent yet' if not r.memory_count else 'None came in' if not used else \
                 f'{len(share.parts)} used, {amount(share)}' if share.parts else \
                 f'None here: {among} among the messages'
             draw = lambda s=share, n=among: _memories(r, s, among=n)  # noqa: E731
@@ -439,11 +439,13 @@ def _lore(r: PromptReport, share: Share, *, among: int = 0) -> None:
 def _memories(r: PromptReport, share: Share, *, among: int = 0) -> None:
     """The memories before the chat, and those left out (and why). `among`: as for _lore."""
     texts = _texts(share)
+    if not r.memory_count:  # (the memory now: memory.py)
+        ui.label(f'The room kept for the memory: {r.memory_budget:,} tokens. It isn\'t sent with replies yet: the '
+                 'chat\'s Memory page shows what it keeps.').classes('text-sm muted').mark('memory-room')
+        return
     ui.label(f'{plural(r.memory_count, "memory")} in this chat. Budget {r.memory_budget:,} tokens.') \
         .classes('text-sm muted')
-    if not r.memory_count:
-        ui.label('No memories yet in this chat.').classes('text-sm muted')
-    elif not r.memories:
+    if not r.memories:
         ui.label('None came into play: none of their keywords is in the last messages.').classes('text-sm muted')
     _meaning_note(r)
     _among(among, 'memory', 'memories', 'Memories among the messages')

@@ -46,16 +46,17 @@ long the chat gets:
                                                                     version: model, tokens, cost, thinking
                                                                     (replies.py)
 
-and a chat's memories, with what's needed to undo them (memory.py), and the summaries of its older messages
-(compaction.py):
+and a chat's memory, step by step (memory.py), and the summaries of its older messages (compaction.py):
 
-    data/conversations/memories/<conversation id>.json
+    data/conversations/memory/<conversation id>.json
     data/conversations/summaries/<conversation id>.json
+
+(data/conversations/memories/ held the memory before it: no longer read, deleted with its chat.)
 
 A chat can be forked at one of the AI's replies (ConversationStore.fork): copied up to and including that
 reply, as a chat of its own titled "<title> (fork)", with the files of its messages, its own connection, prompt
-and modules (a copy: changing either chat's leaves the other's as it is), and its memories as they were right
-after that reply (memory.py). The messages keep their ids.
+and modules (a copy: changing either chat's leaves the other's as it is), and its memory as far as it had read
+those messages (memory.py). The messages keep their ids.
 """
 from __future__ import annotations
 
@@ -303,18 +304,19 @@ class ConversationStore(JsonStore[Conversation]):
         super().__init__(Path(data_dir) / 'conversations', Conversation.model_validate)
         from .prompts import Prompt  # here to avoid circular imports
         from .replies import ReplyRecord
-        from .memory import MemoryStore
+        from .memory import FOLDER, OLD_FOLDER, MemoryStore
         from .compaction import SummaryRequest, SummaryStore
         self.prompts: MessageFiles[Prompt] = MessageFiles(self.folder / 'prompts', Prompt.model_validate)
         self.replies: MessageFiles[ReplyRecord] = MessageFiles(self.folder / 'replies', ReplyRecord.model_validate)
-        self.memories = MemoryStore(self.folder / 'memories')
+        self.memories = MemoryStore(self.folder / FOLDER)
+        self._old_memories = self.folder / OLD_FOLDER  # (the memory before it: only deleted with its chat)
         self.summaries = SummaryStore(self.folder / 'summaries')
         # how each summary was last asked for (compaction.SummaryRequest), by its exchange's fingerprint
         self.summary_requests: MessageFiles[SummaryRequest] = MessageFiles(self.folder / 'summary-requests',
                                                                            SummaryRequest.model_validate)
 
     def delete_message_files(self, conversation_id: str, message_ids: list[str]) -> None:
-        """After deleting messages: delete their prompts and reply details, and undo what the memories learnt
+        """After deleting messages: delete their prompts and reply details, and undo what the memory learnt
         from them."""
         self.prompts.delete(conversation_id, message_ids)
         self.replies.delete(conversation_id, message_ids)
@@ -346,9 +348,10 @@ class ConversationStore(JsonStore[Conversation]):
         self.prompts.delete_conversation(item_id)
         self.replies.delete_conversation(item_id)
         self.memories.delete(item_id)
+        (self._old_memories / f'{item_id}.json').unlink(missing_ok=True)
         self.summaries.delete(item_id)
         self.summary_requests.delete_conversation(item_id)
-        delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search: vector_files.py)
+        delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search's, from before: vector_files.py)
 
     def pictures_used(self, names: set[str]) -> set[str]:
         """Of these picture files (a character's), those a conversation shows: its greeting's, from the
@@ -368,10 +371,9 @@ class ConversationStore(JsonStore[Conversation]):
 
     def fork(self, conversation_id: str, message_id: str) -> Conversation:
         """Copy the conversation up to and including one of the AI's replies (not the greeting) as a new one, saved
-        and returned: with its messages' files, and its memories as they were right after that reply (memory.py).
+        and returned: with its messages' files, and its memory as far as it had read them (memory.py).
         KeyError if the conversation or the message is gone; ValueError if the message isn't one of the AI's
         replies."""
-        from .vector_files import copy_vectors
         self.flush()
         original = self.get(conversation_id)
         message = original.message(message_id) if original is not None else None
@@ -392,9 +394,7 @@ class ConversationStore(JsonStore[Conversation]):
         self.summary_requests.copy(original.id, fork.id, self.summary_requests.ids(original.id))
         if self.memories.exists(original.id):
             self.memories.flush()
-            memories = self.memories.get(original.id).as_of(message_id, original.messages, new_id=fork.id)
-            copy_vectors(self.folder.parent, 'memories', original.id, fork.id)  # (not made again: vectors.py)
-            self.memories.save(memories)
+            self.memories.save(self.memories.get(original.id).until(ids, new_id=fork.id))
         self.save(fork)  # (last: until then, it isn't listed)
         return fork
 

@@ -8,7 +8,7 @@ from test_prompt_modules import noir
 from test_prompts import cast, chat
 
 from rpapp.lorebooks import new_lore_book
-from rpapp.prompts import Prompt, PromptPart, build_prompt
+from rpapp.prompts import LoreUse, Prompt, PromptPart, build_prompt
 from rpapp.settings import Settings
 from rpapp.ui.prompt_view import SHARES, pie_svg, shares_of, show_prompt
 from rpapp.ui.theme import SHARE_COLORS
@@ -19,19 +19,26 @@ ALL = ['instructions', 'modules', 'character', 'persona', 'examples', 'lore', 'm
 
 def everything() -> Prompt:
     """A prompt with a part of every kind: a prompt with modules (and a prefill), the character's scenario and
-    examples, a persona, lore (with the background, and among the messages), a memory, and a hidden instruction."""
+    examples, a persona, lore (with the background, and among the messages), a memory (as prompts saved before the
+    memory was redone had: memory.py), and a hidden instruction."""
     character, persona = cast()
     character.example_dialogues = ['{{char}}: Rest now.']
     persona.description = 'A wandering healer.'
     book = new_lore_book('Eldoria')
     book.add_entry(comment='Forest', key=['forest'], content='The forest is old.')
     book.add_entry(comment='Mood', key=['forest'], content='[It is getting dark.]', position=4, depth=1)
-    memories = new_lore_book('Memories')
-    memories.add_entry(comment='The fox', key=['forest'], content='Mira followed a silver fox.')
     preset = noir()
     preset.prefill = '*Seraphina'
-    return build_prompt(chat('Welcome.', 'Is this forest old?'), character=character, persona=persona,
-                        settings=Settings(), preset=preset, books=[book], memories=memories, continue_scene=True)
+    prompt = build_prompt(chat('Welcome.', 'Is this forest old?'), character=character, persona=persona,
+                          settings=Settings(), preset=preset, books=[book], continue_scene=True)
+    fox = PromptPart(role='system', content='Mira followed a silver fox.', kind='memory', source='Memory: The fox')
+    prompt.parts.insert(max(i for i, p in enumerate(prompt.parts) if p.kind == 'lore'
+                            and not p.source.endswith('Mood')) + 1, fox)
+    prompt.report.tokens += fox.tokens
+    prompt.report.memory_count = 1
+    prompt.report.memories = [LoreUse(book='Memories', entry='The fox', uid=0, reason='keyword "forest" in the last '
+                                      'message', placement='with the background', tokens=fox.tokens)]
+    return prompt
 
 
 def test_the_kinds_of_parts_in_the_order_sent():
@@ -142,4 +149,4 @@ async def test_lore_and_memories_say_why_there_are_none():
         with user.scope(marker='section-lore'):
             await user.should_see('No lore books in this chat')
         with user.scope(marker='section-memories'):
-            await user.should_see('No memories yet')
+            await user.should_see('Not sent yet')

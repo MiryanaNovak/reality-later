@@ -20,7 +20,7 @@
 
 Modules: a module that's on for a chat (Conversation.modules says, for those the chat turned on or off; the others
 are as `on_by_default` says) adds its instructions after the prompt's instructions, its final instructions after
-the final ones (prompts.py), and its memory instructions after the memory instructions, when memories are written
+the final ones (prompts.py), and its memory instructions to the memory's own, when the memory is written
 (memory.py). Those empty, or only spaces, are left out.
 
 The day count (days.py): every chat counts the days of its story, and the AI moves it with day lines. The day
@@ -30,12 +30,12 @@ continued scene; not to extend a reply (it goes on from its middle).
 
 Prefill: the start of the AI's message, already written, at the very end of the prompt (the AI writes the rest).
 Sent for every reply, continued scene and extension by hidden instruction; not for an extension by prefill (the
-reply is its prefill then), nor for memories, summaries and reformatting, which have their own requests. The AI's
+reply is its prefill then), nor for the memory, summaries and reformatting, which have their own requests. The AI's
 answer is only what it adds: the prefill stays in the reply only with `keep_prefill` (prompts.py, replies.py).
 
 Settings › Chat says which one chats use (settings.chat.preset). In the code they're
 "presets": "Prompt" is already the prompt as built for one reply (see prompts.py), from
-the preset chosen, the character, your persona, lore, memories and the chat.
+the preset chosen, the character, your persona, lore and the chat.
 
 set_up_presets() runs at startup: the first time, it moves the instructions that used
 to live in Settings into a prompt of their own, or makes a starter one.
@@ -90,7 +90,7 @@ class PromptModule(BaseModel):
     on_by_default: bool = True    # in chats that haven't turned it on or off
     instructions: str = ''        # after the prompt's instructions
     final_instructions: str = ''  # after its final instructions
-    memory_instructions: str = ''  # after the memory instructions, when memories are written
+    memory_instructions: str = ''  # with the memory's own, when the memory is written
 
     def is_on(self, chosen: dict[str, bool]) -> bool:
         """Whether it's on in a chat (`chosen`: the modules it turned on or off, by id)."""

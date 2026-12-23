@@ -1,5 +1,5 @@
 """A prompt's modules (presets.py): instructions added to the prompt's in the chats where they're on (on by default,
-or not; each chat turns them on or off in its settings), in replies' prompts and memory calls."""
+or not; each chat turns them on or off in its settings), in replies' prompts and memory requests."""
 import json
 from types import SimpleNamespace
 
@@ -13,8 +13,7 @@ from test_memory import ADD_BRANN, LONG, TINY, make_chat
 from rpapp.characters import CharacterStore, new_character
 from rpapp.connections import connection_store
 from rpapp.conversations import Conversation, ConversationStore, ProfileRef
-from rpapp.lorebooks import new_lore_book
-from rpapp.memory import memory_prompt
+from rpapp.memory import MemoryState, memory_request
 from rpapp.personas import PersonaStore, new_persona
 from rpapp.presets import DAY_INSTRUCTION, PromptModule, PromptPreset, preset_store
 from rpapp.prompts import build_prompt
@@ -88,17 +87,17 @@ def test_in_the_prompt():
     assert kept == ['Short sentences, Seraphina.', 'Slow burn.', 'One paragraph.']  # (its final: only spaces)
 
 
-def test_in_memory_calls():
-    call = memory_prompt(instructions='', char='Seraphina', user='Mira', character='', persona='',
-                         book=new_lore_book('M'), lines=['Mira: Hi.'], pronouns=('she', 'her', 'her', 'hers', 'herself'),
-                         modules=['Note who is hurt.', '  ', 'Note {{poss}} feelings.'])
+def test_in_memory_requests():
+    call, _ = memory_request(char='Seraphina', user='Mira', scenario='', persona='', memory=MemoryState(),
+                             lines=['Mira (day 1): Hi.'], days=[1], pronouns=('she', 'her', 'her', 'hers', 'herself'),
+                             modules=[('Combat', 'Note who is hurt.'), ('Blank', '  '), ('Romance', 'Note {{poss}} feelings.')])
     system = call[0].content
-    assert 'unusual words. Avoid common words: they would bring the entry back all the time.\n\nNote who is hurt.' \
-           '\n\nNote her feelings.\n\nAnswer with a JSON array' in system  # (after the instructions, before the format)
+    assert '"" once the last one recorded in where things stood has ended\n\nNote who is hurt.\n\nNote her feelings.' \
+           '\n\nIf you think first' in system  # (after the fixed instructions, before the answer's shape)
 
 
 async def test_memory_calls_of_a_chat(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for memories)
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for the memory)
     presets = preset_store(tmp_path)
     preset = noir()
     presets.save(preset)

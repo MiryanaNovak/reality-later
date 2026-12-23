@@ -1,13 +1,16 @@
 """A long chat opens with its last messages; the earlier ones are drawn as you scroll up (in the browser,
 "Earlier messages" is clicked by itself as it comes near: here, the test clicks it)."""
+import asyncio
+
 from nicegui import ui
 from nicegui.testing import user_simulation
 
 from rpapp.conversations import ChatMessage, ConversationStore
+from rpapp.tokens import estimate
 from rpapp.ui.app import build_root
 from rpapp.ui.chat_page import FIRST_MESSAGES, MORE_MESSAGES
 from test_chat import choose, message_ids, save_cast, send
-from test_memory import make_chat, marker_state, proposal
+from test_memory import make_chat, marker_state
 
 
 def long_chat(conversations, conversation, count: int) -> list[str]:
@@ -90,17 +93,23 @@ async def test_deleting_from_the_first_message_drawn(tmp_path, fake_model):
         assert [m.id for m in conversations.load(conversation.id).messages] == ids[:-FIRST_MESSAGES]
 
 
-async def test_show_draws_the_messages_down_to_the_memory_line(tmp_path, fake_model):
+async def test_show_draws_the_messages_down_to_the_memory_line(tmp_path, fake_model, monkeypatch):
+    from rpapp import memory
+    monkeypatch.setattr(memory, 'BATCH_MAX', 40)  # (small batches: the first ends early in the chat)
     conversations, conversation = make_chat(tmp_path, context=50_000)
     ids = long_chat(conversations, conversation, 74)
-    memories = conversations.memories.get(conversation.id)
-    memories.propose(ids[0], ids[10], proposal(memories, 'Brann'))  # pending, up to an early message
-    conversations.memories.save(memories)
+    fake_model.memory_gate = asyncio.Event()
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await user.should_see('Memories generated from 11 messages: 1 new.')
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see(marker='memory-writing')
         assert marker_state(user) == ('', '', False, False)  # its message isn't drawn: no line yet
         user.find(marker='memory-show').click()
-        assert message_ids(user)[0] == f'message-{ids[9]}'  # down to it, and the one before
-        assert marker_state(user) == (
-            ids[10], 'Memories generated up to here: added with your next message', True, False)
+        saved = conversations.load(conversation.id)
+        [batch, *_] = memory.to_read(saved.messages, memory.Memory(id=saved.id), until=len(saved.messages) - 1,
+                                     left_out=None, cost=lambda m: estimate(m.content))
+        at = ids.index(batch[-1].id)  # (where the first batch ends: early)
+        assert 0 < at < len(ids) - FIRST_MESSAGES
+        assert message_ids(user)[0] == f'message-{ids[at - 1]}'  # down to it, and the one before
+        assert marker_state(user) == (ids[at], 'Reading up to here…', True, True)
+        fake_model.memory_gate.set()

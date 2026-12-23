@@ -1,4 +1,4 @@
-"""Vector search: memories and lore entries picked by meaning too (vectors.py, embeddings.py, lore.py).
+"""Vector search: lore entries picked by meaning too (vectors.py, embeddings.py, lore.py).
 
 The model is a stand-in here (TopicEmbedder): a text's vector says which of a few topics it's about, so
 "a boat to cross the river" is close to "Brann the ferryman" without a word in common... nearly. The real
@@ -21,14 +21,13 @@ from rpapp.conversations import ChatMessage, ConversationStore
 from rpapp.embeddings import INSTALLED, DownloadError, EmbeddingModel, ModelFile, download, is_installed, uninstall
 from rpapp.lore import Closeness, activate
 from rpapp.lorebooks import lore_book_store, new_lore_book
-from rpapp.memory import Memories
 from rpapp.profiles import LoreBookRef
 from rpapp.settings import LoreSettings, SettingsStore
 from rpapp.ui import app as app_module
 from rpapp.vector_files import fingerprint, vector_file
-from rpapp.vectors import Vectorizer, closeness, entry_text, lore_texts, memory_texts, topic_text
+from rpapp.vectors import Vectorizer, closeness, entry_text, lore_texts, topic_text
 from test_chat import message_ids, save_cast, send, settled, the
-from test_memory import ADD_BRANN, make_chat, proposal
+from test_memory import ADD_BRANN, make_chat, memory_settled
 
 TOPICS = [('river', 'ferry', 'boat', 'crossing', 'ferryman', 'oar'),
           ('fire', 'burned', 'warehouses', 'flames', 'smoke'),
@@ -80,15 +79,14 @@ class TopicVectorizer(Vectorizer):
 
 
 def vectorizer(tmp_path) -> TopicVectorizer:
-    conversations = ConversationStore(tmp_path)
     return TopicVectorizer(tmp_path, tmp_path / 'models', settings=SettingsStore(tmp_path),
-                           lore_books=lore_book_store(tmp_path), memories=conversations.memories)
+                           lore_books=lore_book_store(tmp_path))
 
 
-def turn_on(tmp_path, *, memories: bool = True, lore: bool = True) -> None:
+def turn_on(tmp_path, *, lore: bool = True) -> None:
     store = SettingsStore(tmp_path)
     s = store.load()
-    s.vectors.memories, s.vectors.lore, s.vectors.model = memories, lore, MODEL.key
+    s.vectors.lore, s.vectors.model = lore, MODEL.key
     store.save(s)
 
 
@@ -112,17 +110,6 @@ def test_the_texts():
         '* smiles at .* " boat."'
     fire.disable = True
     assert lore_texts(book) == {ferryman.uid: entry_text(ferryman)}  # not off, not always in anyway
-
-    memories = Memories(id='c')
-    memories.propose('m0', 'm1', proposal(memories, 'Brann'))
-    now, ahead, kept = memory_texts(memories)
-    assert now == {} and ahead == ['About Brann.'] and kept == []  # (its title is in its text: once is enough)
-    memories.apply_pending()
-    memories.propose('m2', 'm3', proposal(memories, 'Oona'))
-    memories.apply_pending()
-    now, ahead, kept = memory_texts(memories)
-    assert sorted(now.values()) == ['About Brann.', 'About Oona.'] and ahead == []
-    assert kept == ['About Brann.']  # (the memories before the last update: to undo it)
 
 
 async def test_only_what_isnt_vectorized_yet_is(tmp_path):
@@ -157,7 +144,7 @@ async def test_a_lore_book_serves_every_chat(tmp_path, fake_model):
     settings = SettingsStore(tmp_path).load()
     for chat in (first, second):
         chat.messages.append(ChatMessage(role='user', content='We need a boat across the river.'))
-        meaning = await v.prepare(chat, books=[book], memories=Memories(id=chat.id), settings=settings)
+        meaning = await v.prepare(chat, books=[book], settings=settings)
         assert meaning.lore.score(book.id, 0, 2) > 0.9  # the ferryman
     assert len(v.fake.made) == 2  # its two entries, once, for both chats
 
@@ -172,36 +159,12 @@ async def test_deleting_a_lore_book_or_a_chat_deletes_their_vectors(tmp_path, fa
     lore_book_store(tmp_path).delete(book.id)  # (any store of the folder)
     assert not path.exists()
 
-    conversations, conversation = make_chat(tmp_path)
-    await v.ensure('memories', conversation.id, MODEL, ['About Brann.'])
+    conversations, conversation = make_chat(tmp_path)  # (the memories' vectors from before the memory was redone)
     path = vector_file(tmp_path, MODEL.key, 'memories', conversation.id)
-    assert path.is_file()
+    path.parent.mkdir(parents=True)
+    path.write_text('{"vectors": {}}', encoding='utf-8')
     conversations.delete(conversation.id)
     assert not path.exists()
-
-
-async def test_undoing_memories_needs_no_vectorizing(tmp_path):
-    v = vectorizer(tmp_path)
-    memories = Memories(id='chat')
-    memories.propose('m0', 'm1', proposal(memories, 'Brann'))
-    memories.apply_pending()
-    later = memories.editable.model_copy(deep=True)
-    later.entries['0'].content = 'Brann moved to the coast.'
-    memories.propose('m2', 'm3', later)
-    memories.apply_pending()
-
-    async def refresh():
-        now, ahead, kept = memory_texts(memories)
-        await v.ensure('memories', 'chat', MODEL, [*now.values(), *ahead], keep=kept)
-
-    await refresh()
-    assert sorted(v.fake.made) == ['Brann moved to the coast.']  # (its older text: not needed now)
-    await v.ensure('memories', 'chat', MODEL, ['About Brann.'])  # (as when it was in use)
-    await refresh()  # kept: it can come back
-    v.fake.made.clear()
-    assert memories.forget({'m3'})  # the second update is undone: Brann's first text is back
-    await refresh()
-    assert v.fake.made == []
 
 
 # --- picking by meaning -------------------------------------------------------------------------
@@ -265,14 +228,14 @@ async def test_without_its_model_keywords_only_and_says_why(tmp_path, fake_model
     conversations, conversation = make_chat(tmp_path)
     conversation.messages.append(ChatMessage(role='user', content='Hello.'))
     real = Vectorizer(tmp_path, tmp_path / 'models', settings=SettingsStore(tmp_path),
-                      lore_books=lore_book_store(tmp_path), memories=conversations.memories)
+                      lore_books=lore_book_store(tmp_path))
     settings = SettingsStore(tmp_path).load()
     settings.vectors.model = 'all-minilm-l6-v2'
-    meaning = await real.prepare(conversation, books=[river_book()], memories=Memories(id='x'), settings=settings)
+    meaning = await real.prepare(conversation, books=[river_book()], settings=settings)
     assert meaning.lore is None and meaning.memory is None
     assert meaning.note.startswith('Vector search is on, but its model (all-MiniLM-L6-v2) isn\'t downloaded')
     settings.vectors.lore = False
-    assert await real.prepare(conversation, books=[river_book()], memories=Memories(id='x'), settings=settings) is None
+    assert await real.prepare(conversation, books=[river_book()], settings=settings) is None
 
 
 # --- in the chat --------------------------------------------------------------------------------
@@ -325,31 +288,8 @@ async def test_vectorizing_then_replying_and_the_prompt_says_why(tmp_path, fake_
         assert ('The harbor fire', 'close in meaning to the chat (0.99)') in [(u.entry, u.reason) for u in report.lore]
 
 
-async def test_new_memories_are_vectorized_before_you_post(tmp_path, fake_model, topic_search):
-    conversations, conversation = make_chat(tmp_path, context=50_000)
-    turn_on(tmp_path, lore=False)
-    fake_model.memory_answers = [ADD_BRANN]
-    async with user_simulation(build_root(tmp_path)) as user:
-        [search] = topic_search
-        await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Brann rowed us across.')
-        user.find(marker='menu-generate-memories-now').click()
-        await settled(user)
-        await user.should_see('Memories generated from 2 messages: 1 new.')
-        pending = conversations.memories.get(conversation.id).pending.proposed
-        [text] = lore_texts(pending).values()
-        assert text in search.fake.made  # with the memories, before you post
-
-        search.fake.made.clear()
-        await send(user, 'Where does the ferry go?')  # applies them: already vectorized
-        assert search.fake.made == []
-        report = conversations.prompts.get(conversation.id, conversations.load(conversation.id).messages[3].id).report
-        [use] = report.memories
-        assert use.reason.startswith('close in meaning to the chat') or use.reason.startswith('keyword')
-
-
-async def test_memory_calls_get_lore_by_meaning_too(tmp_path, fake_model, topic_search):
-    """What the lore books already say, for a memory call: entries close in meaning to its messages too."""
+async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, topic_search):
+    """What the lore books already say, for a memory request: entries close in meaning to its messages too."""
     conversations, conversation = make_chat(tmp_path, context=50_000)
     books = lore_book_store(tmp_path)
     book = river_book()
@@ -358,15 +298,15 @@ async def test_memory_calls_get_lore_by_meaning_too(tmp_path, fake_model, topic_
     seraphina = characters.get(conversation.character.id)
     seraphina.lorebooks = [LoreBookRef(id=book.id, name=book.name)]
     characters.save(seraphina)
-    turn_on(tmp_path, memories=False)
+    turn_on(tmp_path)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'We need a boat to cross the water.')  # (no keyword of any entry)
-        user.find(marker='menu-generate-memories-now').click()
-        await settled(user)
-        await user.should_see('Memories generated from 2 messages: 1 new.')
-    known = fake_model.memory_calls[-1][1].content.split('# Already in the lore books')[1].split('# Memory so far')[0]
+        user.find(marker='menu-update-the-memory-now').click()
+        await memory_settled(conversations, conversation.id, 1)
+    known = fake_model.memory_calls[-1][1].content.split('# Already in the lore books')[1] \
+        .split('# Where things stood')[0]
     assert 'A gruff ferryman on the river.' in known and 'Velt is a river kingdom.' in known
     assert 'warehouses' not in known
 
@@ -443,8 +383,9 @@ async def test_settings_section(tmp_path, topic_search, monkeypatch):
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open('/settings')
         await user.should_see('Vector search')
-        for marker in ('vectors-memories', 'vectors-lore', 'vectors-model', 'vectors-threshold', 'vectors-max'):
+        for marker in ('vectors-lore', 'vectors-model', 'vectors-threshold', 'vectors-max'):
             await user.should_see(marker=marker)
+        await user.should_not_see(marker='vectors-memories')  # (the memory isn't sent with replies yet)
         await user.should_see(marker='vectors-download')  # not downloaded (but its files are recorded)
         await user.should_see(marker='vectors-not-downloaded')  # and it's on: keywords only until then
         the(user, 'vectors-max').set_value(5)

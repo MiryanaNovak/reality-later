@@ -140,10 +140,16 @@ class GenerationParams(BaseModel):
     repetition_penalty: float | None = Field(None, gt=0, le=2)
     seed: int | None = None
     stop: list[str] = Field(default_factory=list)
+    # The answer's shape, for background work (the memory: memory.py), as OpenAI-style servers take it: never a
+    # connection's own setting (not saved with it)
+    response_format: dict[str, Any] | None = Field(None, exclude=True)
 
     def values_set(self) -> dict[str, Any]:
         """Only the settings that have a value, ready to put in a request."""
-        return {k: v for k, v in self.model_dump().items() if v is not None and v != []}
+        values = {k: v for k, v in self.model_dump().items() if v is not None and v != []}
+        if self.response_format:
+            values['response_format'] = self.response_format
+        return values
 
     def merged(self, overrides: GenerationParams | None) -> GenerationParams:
         """A copy where every value set in `overrides` wins.
@@ -468,6 +474,8 @@ class OpenRouterConnection(OpenAIStyleConnection):
         body = super()._body(messages, params)
         if prefs := self.provider.values_set():
             body['provider'] = prefs
+        if 'response_format' in body:  # (only the providers that follow it: else it may be ignored)
+            body['provider'] = {**body.get('provider', {}), 'require_parameters': True}
         if self.reasoning_effort:
             body['reasoning'] = {'effort': self.reasoning_effort}
         if session := SESSION.get():  # (the same provider for the chat while it has it cached: see the top)

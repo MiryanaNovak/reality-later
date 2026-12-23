@@ -4,8 +4,8 @@
     /* a comment block, over several lines if you like, /* with comments nested in it */ (as in Rust) */
 
 The texts that can have them, the ones you write for the AI: a prompt's instructions, final instructions, hidden
-instructions, prefill and its modules' instructions (Prompts); the memory instructions, the summary instructions and
-prefill, and your message format (Settings). uncomment() takes the comments out where those texts go into a request
+instructions, prefill and its modules' instructions, memory instructions included (Prompts); the summary
+instructions and prefill, and your message format (Settings). uncomment() takes the comments out where those texts go into a request
 (prompts.py, presets.py, memory.py, compaction.py, reformat.py); their fields show them in green (ui/comments.js,
 which finds them by the same rules: keep the two the same, tests/test_comments.py checks they are).
 

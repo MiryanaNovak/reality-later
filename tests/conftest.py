@@ -19,9 +19,12 @@ class FakeModel:
         self.gate: asyncio.Event | None = None  # if set, generate() waits for it (to test "Replying…")
         self.calls: list[list[Message]] = []  # the messages of each chat request
         self.continued: list[bool] = []       # for each: asked to continue the last message (prefill)
-        self.memory_answers: list[str] = []   # memory calls answer these in order, then '[]'
+        self.memory_answers: list[str | Reply] = []  # memory calls answer these in order, then '{}' (nothing new)
         self.memory_calls: list[list[Message]] = []
+        self.memory_params: list = []         # (for each: its GenerationParams, the answer's schema with them)
         self.memory_gate: asyncio.Event | None = None
+        self.memory_error = ''                # if set, memory calls fail with it
+        self.memory_error_status: int | None = None
         self.sessions: list[str] = []         # connections.SESSION at each call, memory calls too
         self.reformat_calls: list[list[Message]] = []
         self.reformatted: dict[str, str] = {}  # reformat calls answer these, by the text sent (else it, unchanged)
@@ -48,11 +51,14 @@ class FakeModel:
                 raise ModelError(self.summary_error)
             answer = self.summaries.pop(0) if self.summaries else f'Summary {len(self.summary_calls)}'
             return answer if isinstance(answer, Reply) else Reply(text=answer)
-        if 'Answer with a JSON array of changes' in messages[0].content:  # a memory call
+        if is_memory(messages):  # a memory call (memory.py)
             self.memory_calls.append(list(messages))
             if self.memory_gate is not None:
                 await self.memory_gate.wait()
-            return Reply(text=self.memory_answers.pop(0) if self.memory_answers else '[]')
+            if self.memory_error:
+                raise ModelError(self.memory_error, self.memory_error_status)
+            answer = self.memory_answers.pop(0) if self.memory_answers else '{}'
+            return answer if isinstance(answer, Reply) else Reply(text=answer)
         self.calls.append(list(messages))
         if self.gate is not None:
             await self.gate.wait()
@@ -62,6 +68,11 @@ class FakeModel:
 
 
 FAKE = FakeModel()
+
+
+def is_memory(messages) -> bool:
+    """A memory request (memory.memory_request)."""
+    return messages[0].content.startswith('You keep the memory of a long roleplay')
 
 
 def is_summary(messages) -> bool:
@@ -91,7 +102,9 @@ class FakeConnection(Connection):
         if is_summary(messages):
             FAKE.summary_continued.append(continue_last)
             FAKE.summary_params.append(params)
-        elif 'Answer with a JSON array of changes' not in messages[0].content:
+        elif is_memory(messages):
+            FAKE.memory_params.append(params)
+        else:
             FAKE.continued.append(continue_last)
         return await FAKE.generate(messages)
 

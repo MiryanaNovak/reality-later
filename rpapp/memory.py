@@ -1,42 +1,40 @@
-"""The memory of a chat: what the AI keeps of messages that no longer fit in the prompt.
+"""The memory of a chat: what the AI keeps of the story, written from the messages before they leave the prompt.
 
-Memories are short notes (people, places, events, promises...) with keywords.
-They come into the chat prompt when their keywords appear, like lore book
-entries: inside, a chat's memories are a lore book of its own, kept with the
-conversation (data/conversations/memories/<conversation id>.json) rather than
-among your lore books, and never called one in the app.
+What it holds (MemoryState)
+---------------------------
+- the state of {{user}} (your persona), a few fields: Clothing and Condition for now (DEFAULT_FIELDS);
+- the characters met: one line each, under the name you know them by;
+- the open plotlines: what drives the story, each with an id, where it stands and who's in it (MAX_PLOTLINES at most,
+  softly); a plotline that ends becomes an event;
+- people: one entry per character, updated in place, with keys (their name, other names, titles);
+- events: what happened that matters, one per development, each with its day (days.py).
 
-How memories are written
-------------------------
-- Automatically, after a reply, when old messages have left the prompt: the
-  memory connection reads those it hasn't read yet.
-- When you ask, from the chat's menu: it reads every message it hasn't read yet,
-  except the AI's last reply while < > can still change it.
+How it's written
+----------------
+A batch of messages at a time (to_read()), of about BATCH_MIN to BATCH_MAX tokens, the oldest first. After a reply,
+once the oldest messages it hasn't read add up to BATCH_MIN: it reads ahead, while they're still in the prompt, so
+nothing is ever out of both the prompt and the memory; or as soon as one of them has left the prompt. When you ask
+(Generate memories now): all of them. Never the AI's last reply while < > can still change it.
 
-What it writes is a proposed update ("pending"): you can review and edit it,
-and it's applied when you post your next message. Long stretches are read in
-batches, each seeing the memories as the previous one left them.
+Each batch is one request to the memory connection (Settings › Memory), in the background: the chat goes on
+meanwhile. The request (memory_request()) holds fixed instructions (with the memory instructions of the chat's prompt
+modules), the memory so far (the people the messages name, the last events), and the messages, labelled with the
+day each starts on. The answer is JSON in a fixed shape (schema()): enforced where the connection allows it,
+checked anyway (changes_from()). Thinking helps a lot here, and takes room: DEFAULT_MAX_TOKENS.
 
-Going back
-----------
-Applying an update records the memories as they were before it, and which
-messages it read. Deleting messages undoes every update that read any of them,
-so the memories are back to what they were before those messages existed. A
-pending update that read deleted messages is dropped. Editing a message
-changes nothing.
+Steps, and going back
+---------------------
+Each batch makes a step (MemoryStep) that keeps what it changed (MemoryChanges), not a copy of everything: the memory
+at any point is its steps replayed from the start (replay()). So:
+- deleting messages drops the steps that read any of them, and those after (they built on them);
+- a fork keeps the steps that read only messages it has (conversations.py);
+- editing a message changes nothing.
+A step is in effect once the first message it read has left the prompt (in_effect()); until then, it was read ahead.
+The memory isn't sent with replies yet: the chat's Memory page shows it (ui/memories_page.py).
 
-Forking
--------
-A fork of the chat (conversations.py) ends with one of the AI's replies, and its memories are exactly as
-they were right after it (Memories.as_of): with the update written after it, before the chat went on,
-still pending, as it was then. For that, the moments the chat goes on past a message (you post one, or
-the AI continues the scene: Memories.moving_on) are recorded:
-- each applied update says after which message it was applied;
-- your own changes to the memories in use (on the Memories page, without an update pending) are recorded
-  there as a step of their own (undone with the updates before them, like now);
-- when the AI continues the scene with an update pending, the update as it is then is kept with it (it
-  can still grow with the next reply).
-Updates from files from before that were applied with your messages, whose times place them.
+    data/conversations/memory/<conversation id>.json
+
+The memory before this one (data/conversations/memories/) isn't used anymore: its files are left as they were.
 """
 from __future__ import annotations
 
@@ -47,18 +45,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, Field
 
 from .conditions import Facts, prepare
 from .connections import Message
-from .lorebooks import LoreBook, LoreEntry
+from .lore import key_matches
 from .macros import fill
 from .storage import JsonStore, StoredModel
 from .tokens import estimate
@@ -66,295 +57,262 @@ from .tokens import estimate
 if TYPE_CHECKING:
     from .conversations import ChatMessage
 
-DEFAULT_TEMPERATURE = 0.3    # memory wants consistent, factual notes rather than creativity
-DEFAULT_MAX_TOKENS = 2_000   # room for the changes (a chat reply's max length could cut them off)
+DEFAULT_TEMPERATURE = None     # the model's own (thinking models do worse cooled down)
+DEFAULT_MAX_TOKENS = 32_000    # thinking included: a busy batch took 11,000 to 16,000 (tried with GLM 5.3)
+BATCH_MIN = 3_000              # tokens of chat: read once the oldest unread messages add up to this
+BATCH_MAX = 4_000              # and so much at most in one request
+MAX_PLOTLINES = 8              # open at once, asked for (the model may go past)
+RECENT_EVENTS = 12             # the last events, shown with a batch (until they're chosen by meaning)
 
-DEFAULT_INSTRUCTIONS = """\
-You keep the memory of a long roleplay between {{char}} and {{user}}. The oldest messages are about to \
-leave the story's context: record what must not be forgotten, as short memory entries.
+FOLDER = 'memory'              # under data/conversations
+OLD_FOLDER = 'memories'        # the memory before this one's (left as it was)
 
-Record lasting facts, not a retelling of events:
-- people met: who they are, how they relate to {{char}} and {{user}}, their attitude;
-- places: what they are like, what happened there;
-- key events and their consequences;
-- promises, debts, secrets, plans and goals;
-- possessions, injuries and other lasting changes;
-- facts about the world that came up in the story;
-- how {{char}} and {{user}} feel about each other, and how that has changed.
-
-Don't record what the scenario, {{user}}'s description and the lore books already say.
-Update an entry rather than adding one that repeats it, and remove what is no longer true.
-Write each entry in a few sentences (60 words at most), in the third person, with names rather than \
-pronouns, in the language of the story.
-Give each entry 2 to 5 specific keywords, in the language of the story: names, places, unusual words. \
-Avoid common words: they would bring the entry back all the time."""
-
-ANSWER_FORMAT = """\
-Answer with a JSON array of changes to the memory, and nothing else. Each change is one of:
-  {"action": "add", "title": "...", "keys": ["...", "..."], "text": "...", "always": false}
-  {"action": "update", "id": 3, "title": "...", "keys": ["..."], "text": "...", "always": false}
-  {"action": "remove", "id": 7}
-For "update", give the entry's id and only what changes. Use the ids of the entries under \
-"Memory so far".
-"always": true is for the very few entries that belong in every prompt, like how {{char}} and {{user}} \
-feel about each other. The others come back when one of their keys appears in the chat.
-If nothing needs to change, answer []."""
-
-MATERIAL_FORMAT = """\
-# {char} and the story
-{character}
-
-# {user}, played by the user
-{persona}
-
-# Already in the lore books (the entries these messages bring in)
-{lore}
-
-# Memory so far
-{memories}
-
-# Messages to remember
-{messages}"""
-
-BATCH_TOKENS = 6_000  # about how much chat one memory call reads at most; longer stretches take several calls
+FieldType = Literal['text', 'number', 'yes/no', 'choice']
 
 
-# --- what's stored -------------------------------------------------------------------------
+class StateField(BaseModel):
+    """A value kept about {{user}}: its name, its type, and what goes in it (`instruction`, {user} for your
+    persona's name)."""
+    name: str
+    type: FieldType = 'text'
+    instruction: str = ''
+    choices: list[str] = Field(default_factory=list)  # for a choice
+
+    @property
+    def key(self) -> str:
+        """The field in the answer: its name, in lower case, words joined by _."""
+        return slug(self.name)
+
+
+DEFAULT_FIELDS: tuple[StateField, ...] = (
+    StateField(name='Clothing', instruction='what {user} wears, as last described: the clothes, not how they are '
+                                            'worn for a moment (a top loosened for an exam)'),
+    StateField(name='Condition', instruction='{user}\'s injuries, illnesses, curses, exhaustion and other lasting '
+                                             'effects, not a passing restraint, mood or treatment (a pill taken, a '
+                                             'shot given); "" once the last one recorded in where things stood has '
+                                             'ended'),
+)
+
+
+def slug(name: str) -> str:
+    return re.sub(r'\W+', '_', name.strip().lower()).strip('_') or 'field'
+
+
+# --- what's kept -----------------------------------------------------------------------------
+
+class Person(BaseModel):
+    id: int
+    name: str
+    keys: list[str] = Field(default_factory=list)  # their name first, then other names and titles
+    text: str = ''
+
+
+class Acquaintance(BaseModel):
+    """A character met: under the name you know them by, and who they are to you."""
+    name: str
+    who: str = ''
+
+
+class Plotline(BaseModel):
+    id: int
+    title: str
+    status: str = ''
+    involves: list[str] = Field(default_factory=list)
+
+
+class Event(BaseModel):
+    id: int
+    day: int
+    title: str
+    text: str = ''
+
+
+class MemoryState(BaseModel):
+    """The memory at one point: after so many steps."""
+    state: dict[str, Any] = Field(default_factory=dict)  # by field key: text, a whole number, true/false
+    met: list[Acquaintance] = Field(default_factory=list)
+    plotlines: list[Plotline] = Field(default_factory=list)  # the open ones
+    people: list[Person] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)
+    # The highest ids given so far: new ones never take an id that was used (a closed plotline's, say)
+    last_plotline_id: int = 0
+    last_person_id: int = 0
+    last_event_id: int = 0
+
+
+class NewEvent(BaseModel):
+    day: int
+    title: str
+    text: str = ''
+
+
+class MetChange(BaseModel):
+    name: str
+    who: str = ''
+    was: str | None = None  # the name it had in the list, for a rename or a new line
+
+
+class StatusChange(BaseModel):
+    id: int
+    status: str
+
+
+class Ending(BaseModel):
+    id: int
+    ending: str
+    day: int  # its event's
+
+
+class MemoryChanges(BaseModel):
+    """What one step changed: the answer, checked, with the new ids given (replayed as it is)."""
+    events: list[NewEvent] = Field(default_factory=list)
+    people: list[Person] = Field(default_factory=list)       # new ones (an id never used) and updated ones (whole)
+    met: list[MetChange] = Field(default_factory=list)
+    opened: list[Plotline] = Field(default_factory=list)
+    updated: list[StatusChange] = Field(default_factory=list)
+    closed: list[Ending] = Field(default_factory=list)
+    state: dict[str, Any] = Field(default_factory=dict)      # the fields it changed, by key
+
+    def summary(self, before: MemoryState, fields: Sequence[StateField] = DEFAULT_FIELDS) -> str:
+        """'2 events, 1 new person, 1 plotline opened, Condition changed' ('' for nothing)."""
+        known = {p.id for p in before.people}
+        new_people = sum(p.id not in known for p in self.people)
+        names = {f.key: f.name for f in fields}
+        parts = [
+            _count(len(self.events), 'event'),
+            _count(new_people, 'new person', 'new people'),
+            _count(len(self.people) - new_people, 'person updated', 'people updated'),
+            _count(sum(m.was is None for m in self.met), 'character met', 'characters met'),
+            _count(len(self.opened), 'plotline opened', 'plotlines opened'),
+            _count(len(self.updated), 'plotline moved on', 'plotlines moved on'),
+            _count(len(self.closed), 'plotline ended', 'plotlines ended'),
+            *(f'{names.get(k, k)} changed' for k in self.state),
+        ]
+        return ', '.join(p for p in parts if p)
+
+
+def _count(n: int, one: str, many: str = '') -> str:
+    return '' if not n else f'1 {one}' if n == 1 else f'{n} {many or one + "s"}'
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _empty_book() -> LoreBook:
-    return LoreBook(id='memories', name='Memories', entries={})
-
-
-class PendingMemory(BaseModel):
-    """A proposed update: the memories as they'll be once it's applied (at your next message)."""
+class MemoryStep(BaseModel):
+    """One batch read: the first and last messages it read (ids), and what it changed."""
     first: str
     last: str
-    proposed: LoreBook
+    count: int = 0  # how many messages it read
     created_at: datetime = Field(default_factory=_now)
-    # For forks: what it was when the AI continued the scene after a message (`after`: that message's id)
-    after: str = ''
-    earlier: list[PendingMemory] = Field(default_factory=list)
+    changes: MemoryChanges = Field(default_factory=MemoryChanges)
+    notes: list[str] = Field(default_factory=list)  # what in the answer couldn't be used, and why
 
 
-class MemoryStep(BaseModel):
-    """An applied update, with what's needed to undo it; or your own changes to the memories in use (`yours`)."""
-    first: str                 # ids of the first and last messages it read ('' for yours)
-    last: str
-    before: dict[str, LoreEntry] = Field(default_factory=dict)  # the memories before it
-    before_read_until: str = ''
-    applied_at: datetime = Field(default_factory=_now)
-    # Where in the chat (for forks): the chat's last message when it was applied ('' in files from before)
-    applied_after: str = ''
-    yours: bool = False
-    earlier: list[PendingMemory] = Field(default_factory=list)  # its pending versions (PendingMemory.earlier)
+def apply_changes(before: MemoryState, changes: MemoryChanges) -> MemoryState:
+    """The memory after a step (`before` stays as it was)."""
+    after = before.model_copy(deep=True)
+    for person in changes.people:
+        found = next((p for p in after.people if p.id == person.id), None)
+        if found is None:
+            after.people.append(person.model_copy(deep=True))
+        else:
+            found.name, found.keys, found.text = person.name, list(person.keys), person.text
+        after.last_person_id = max(after.last_person_id, person.id)
+    for change in changes.met:
+        named = (change.was or change.name).casefold()
+        found = next((m for m in after.met if m.name.casefold() == named), None)
+        if found is None:
+            after.met.append(Acquaintance(name=change.name, who=change.who))
+        else:
+            found.name, found.who = change.name, change.who
+    for event in changes.events:
+        after.last_event_id += 1
+        after.events.append(Event(id=after.last_event_id, **event.model_dump()))
+    for change in changes.updated:
+        for plotline in after.plotlines:
+            if plotline.id == change.id:
+                plotline.status = change.status
+    for ending in changes.closed:  # (it becomes an event)
+        plotline = next((p for p in after.plotlines if p.id == ending.id), None)
+        if plotline is None:
+            continue
+        after.plotlines.remove(plotline)
+        after.last_event_id += 1
+        after.events.append(Event(id=after.last_event_id, day=ending.day, title=f'{plotline.title}: how it ended',
+                                  text=ending.ending))
+    for plotline in changes.opened:
+        after.plotlines.append(plotline.model_copy(deep=True))
+        after.last_plotline_id = max(after.last_plotline_id, plotline.id)
+    after.state.update(changes.state)
+    return after
 
 
-class Memories(StoredModel):
-    """A conversation's memories: <data>/conversations/memories/<conversation id>.json"""
+def replay(steps: Sequence[MemoryStep]) -> MemoryState:
+    """The memory after these steps, from nothing."""
+    state = MemoryState()
+    for step in steps:
+        state = apply_changes(state, step.changes)
+    return state
+
+
+class Memory(StoredModel):
+    """A conversation's memory: data/conversations/memory/<conversation id>.json"""
     name: str = Field('', exclude=True)  # from StoredModel; unused
-    book: LoreBook = Field(default_factory=_empty_book)  # the memories in use
-    read_until: str = ''                  # id of the last message the applied updates read ('' = none yet)
-    history: list[MemoryStep] = Field(default_factory=list)
-    pending: PendingMemory | None = None
-    # The memories in use as the chat last went on (moving_on): your changes since are recorded the next time.
-    # None in files from before.
-    settled: dict[str, LoreEntry] | None = Field(default_factory=dict)
-
-    @model_validator(mode='before')
-    @classmethod
-    def _from_before(cls, data: Any) -> Any:
-        if isinstance(data, dict) and 'format_version' in data and 'settled' not in data:  # (a file from before)
-            data = {**data, 'settled': None}
-        return data
+    steps: list[MemoryStep] = Field(default_factory=list)
 
     @property
-    def editable(self) -> LoreBook:
-        """What the Memories page edits: the proposed update if there's one, else the memories in use."""
-        return self.pending.proposed if self.pending else self.book
+    def read_until(self) -> str:
+        """Id of the last message read ('' for none yet)."""
+        return self.steps[-1].last if self.steps else ''
 
-    @property
-    def taken(self) -> set[int]:
-        """Ids of the memories in use: new memories in an update must not reuse them."""
-        return {e.uid for e in self.book.entries.values()}
+    def now(self) -> MemoryState:
+        """The memory after every step (those read ahead too)."""
+        return replay(self.steps)
 
-    @property
-    def last_read(self) -> str:
-        """Id of the last message read so far, the pending update included."""
-        return self.pending.last if self.pending else self.read_until
-
-    def propose(self, first: str, last: str, proposed: LoreBook) -> None:
-        """Set (or extend) the pending update."""
-        p = self.pending
-        self.pending = PendingMemory(first=p.first if p else first, last=last, proposed=proposed,
-                                     earlier=p.earlier if p else [])
-
-    def apply_pending(self, *, after: str = '') -> bool:
-        """Apply the pending update, if any (returns whether there was one). `after`: the chat's last message now
-        (the one your new message answers)."""
-        if self.pending is None:
-            return False
-        p = self.pending
-        self.history = [*self.history, MemoryStep(first=p.first, last=p.last, before=_copy(self.book.entries),
-                                                  before_read_until=self.read_until, applied_after=after,
-                                                  earlier=p.earlier)]
-        self.book = p.proposed
-        self.read_until = p.last
-        self.pending = None
-        self.settled = _copy(self.book.entries)
-        return True
-
-    def moving_on(self, after: str, *, posting: bool) -> bool:
-        """The chat goes on after the message `after` (its id): you post a message (`posting`: the pending update is
-        applied), or the AI continues the scene (it stays pending). Records where things were, for forks (see the
-        notes at the top). Returns whether anything changed."""
-        changed = False
-        if self.settled is None:  # (from before: your changes so far can't be told apart)
-            self.settled, changed = _copy(self.book.entries), True
-        elif self.settled != self.book.entries:  # your own changes since the chat last went on
-            self.history = [*self.history, MemoryStep(first='', last='', before=self.settled, yours=True,
-                                                      before_read_until=self.read_until, applied_after=after)]
-            self.settled, changed = _copy(self.book.entries), True
-        if self.pending is not None and posting:
-            return self.apply_pending(after=after) or changed
-        if self.pending is not None and after:
-            p = self.pending
-            then = p.model_copy(update={'after': after, 'earlier': []}, deep=True)
-            p.earlier = [*(e for e in p.earlier if e.after != after), then]
-            changed = True
-        return changed
+    def in_effect(self, message_ids: Sequence[str], left_out: int) -> int:
+        """How many steps are in effect: those whose first message has left the prompt (`left_out`: how many of the
+        chat's messages, whose ids are `message_ids`, have). The others were read ahead."""
+        where = {m: i for i, m in enumerate(message_ids)}
+        return sum(1 for step in self.steps if where.get(step.first, len(message_ids)) < left_out)
 
     def forget(self, deleted: set[str]) -> bool:
-        """Undo what was learnt from deleted messages (returns whether anything changed). Your own changes made
-        after an update that's undone go with it."""
-        changed = False
-        p = self.pending
-        if p and (p.first in deleted or p.last in deleted):
-            self.pending, changed = None, True
-        elif p and any(e.after in deleted for e in p.earlier):
-            p.earlier, changed = [e for e in p.earlier if e.after not in deleted], True
-        cut = len(self.history)
-        for k in reversed(range(len(self.history))):
-            step = self.history[k]
-            if step.yours:
-                continue
-            if step.first not in deleted and step.last not in deleted:
+        """Drop the steps that read deleted messages, and those after (returns whether any were)."""
+        cut = next((k for k, s in enumerate(self.steps) if s.first in deleted or s.last in deleted), None)
+        if cut is None:
+            return False
+        self.steps = self.steps[:cut]
+        return True
+
+    def until(self, message_ids: Sequence[str], *, new_id: str) -> Memory:
+        """For a copy of the chat with only these messages (a fork, whose id is `new_id`): the steps that read only
+        messages it has."""
+        have = set(message_ids)
+        kept = []
+        for step in self.steps:
+            if step.first not in have or step.last not in have:
                 break
-            cut = k
-        if cut < len(self.history):
-            step = self.history[cut]
-            self.history = self.history[:cut]
-            self.book = self.book.model_copy(update={'entries': step.before})
-            self.read_until = step.before_read_until
-            self.settled = _copy(step.before)
-            changed = True
-        return changed
-
-    def as_of(self, message_id: str, messages: list[ChatMessage], *, new_id: str) -> Memories:
-        """The memories as they were right after this message, for a copy of the chat that ends with it (a fork,
-        whose id is `new_id`), with the update written after it still pending (see the notes at the top).
-        `messages`: the chat's, all of them."""
-        ids = [m.id for m in messages]
-        at = ids.index(message_id)
-        if at == len(ids) - 1:  # (the last one: as they are now)
-            return self.model_copy(update={'id': new_id}, deep=True)
-
-        def place(step: MemoryStep) -> int:
-            """Where in the chat a step was applied: after which message (its index; -1: before them all)."""
-            if step.applied_after in ids:
-                return ids.index(step.applied_after)
-            earlier = [i for i, m in enumerate(messages) if m.created_at <= step.applied_at]  # (by the times)
-            return earlier[-1] if earlier else -1
-
-        steps = self.history
-        done = 0  # the steps from before the chat went on after the message, and your changes then
-        while done < len(steps) and (place(steps[done]) < at or (steps[done].yours and place(steps[done]) == at)):
-            done += 1
-
-        def before(k: int) -> dict[str, LoreEntry]:
-            """The memories in use before step k (k = len(steps): after them all, as the chat last went on)."""
-            if k < len(steps):
-                return steps[k].before
-            return self.settled if self.settled is not None else self.book.entries
-
-        def book(entries: dict[str, LoreEntry]) -> LoreBook:
-            return self.book.model_copy(update={'entries': _copy(entries)}, deep=True)
-
-        # The update pending then: one applied later, or still pending, as it was when the chat went on after it
-        pending = None
-        later = next((k for k in range(done, len(steps)) if not steps[k].yours), None)
-        if later is not None:
-            step = steps[later]
-            versions = [*step.earlier, PendingMemory(first=step.first, last=step.last, proposed=book(before(later + 1)),
-                                                     after=ids[place(step)] if place(step) >= 0 else '',
-                                                     earlier=step.earlier)]
-        else:
-            versions = [*self.pending.earlier] if self.pending else []
-        then = [v for v in versions if v.after == message_id]
-        if then:
-            pending = then[-1].model_copy(update={'after': '', 'earlier': []}, deep=True)
-            pending.earlier = [v.model_copy(deep=True) for v in versions if v.after in ids[:at]]
-        entries = before(done)
-        return Memories(id=new_id, book=book(entries), read_until=steps[done].before_read_until if done < len(steps)
-                        else self.read_until, history=[s.model_copy(deep=True) for s in steps[:done]],
-                        pending=pending, settled=_copy(entries))
-
-    def changes(self) -> MemoryChanges:
-        """What the pending update changes, compared to the memories in use."""
-        if self.pending is None:
-            return MemoryChanges()
-        old, new = self.book.entries, self.pending.proposed.entries
-        return MemoryChanges(
-            added=[k for k in new if k not in old],
-            changed=[k for k in new if k in old and _gist(new[k]) != _gist(old[k])],
-            removed=[k for k in old if k not in new],
-        )
-
-
-class MemoryChanges(BaseModel):
-    added: list[str] = Field(default_factory=list)    # entry keys (uids as text)
-    changed: list[str] = Field(default_factory=list)
-    removed: list[str] = Field(default_factory=list)
-
-    @property
-    def summary(self) -> str:
-        parts = [f'{len(self.added)} new' if self.added else '', f'{len(self.changed)} changed' if self.changed else '',
-                 f'{len(self.removed)} removed' if self.removed else '']
-        return ', '.join(p for p in parts if p)
-
-
-def _gist(e: LoreEntry) -> tuple:
-    return e.comment, tuple(e.key), e.content, e.constant
-
-
-def _copy(entries: dict[str, LoreEntry]) -> dict[str, LoreEntry]:
-    return {k: e.model_copy(deep=True) for k, e in entries.items()}
+            kept.append(step.model_copy(deep=True))
+        return Memory(id=new_id, steps=kept)
 
 
 class MemoryStore:
-    """One memories file per conversation."""
+    """One memory file per conversation."""
 
     def __init__(self, folder: str | Path) -> None:
-        self._store = JsonStore(Path(folder), Memories.model_validate)
+        self._store = JsonStore(Path(folder), Memory.model_validate)
         self.folder = self._store.folder
-        self.on_saved = self._store.on_saved  # (see JsonStore: vector search uses it)
 
-    def get(self, conversation_id: str) -> Memories:
-        """The conversation's memories (empty ones if there are none yet, or the file is broken)."""
+    def get(self, conversation_id: str) -> Memory:
+        """The conversation's memory (an empty one if there's none yet, or its file is broken)."""
         try:
             found = self._store.get(conversation_id)
         except ValueError:
             found = None
-        return found or Memories(id=conversation_id)
+        return found or Memory(id=conversation_id)
 
-    def save(self, memories: Memories) -> None:
-        self._store.save(memories)
-
-    def save_soon(self, memories: Memories) -> None:
-        self._store.save_soon(memories)
+    def save(self, memory: Memory) -> None:
+        self._store.save(memory)
 
     def flush(self) -> None:
         self._store.flush()
@@ -365,163 +323,402 @@ class MemoryStore:
     def exists(self, conversation_id: str) -> bool:
         return self._store.exists(conversation_id)
 
-    def moving_on(self, conversation_id: str, after: str, *, posting: bool) -> None:
-        """The chat goes on after the message `after`: see Memories.moving_on."""
+    def forget(self, conversation_id: str, deleted_ids: Sequence[str]) -> None:
         if not self.exists(conversation_id):
             return
-        memories = self.get(conversation_id)
-        if memories.moving_on(after, posting=posting):
-            self.save(memories)
-
-    def forget(self, conversation_id: str, deleted_ids: list[str]) -> None:
-        memories = self.get(conversation_id)
-        if memories.forget(set(deleted_ids)):
-            self.save(memories)
+        memory = self.get(conversation_id)
+        if memory.forget(set(deleted_ids)):
+            self.save(memory)
 
 
-# --- the memory call ------------------------------------------------------------------------
+# --- what to read ------------------------------------------------------------------------------
 
 class MemoryCallError(Exception):
-    """The memories couldn't be written: the message says why."""
+    """The memory couldn't be written: the message says why."""
 
 
-class MemoryChange(BaseModel):
-    """One change the AI asks for (see ANSWER_FORMAT)."""
-    model_config = ConfigDict(extra='ignore')
-
-    action: Literal['add', 'update', 'remove']
-    id: int | None = None
-    title: str | None = None
-    keys: list[str] | None = None
-    text: str | None = None
-    always: bool | None = None
-
-    @field_validator('keys', mode='before')
-    @classmethod
-    def _keys(cls, value: Any) -> Any:
-        return [value] if isinstance(value, str) else value
-
-
-def unread(messages: list[ChatMessage], memories: Memories, *, until: int) -> list[ChatMessage]:
-    """The messages before index `until` that the memories haven't read yet."""
+def unread(messages: Sequence[ChatMessage], memory: Memory, *, until: int) -> list[ChatMessage]:
+    """The messages before index `until` the memory hasn't read yet."""
     ids = [m.id for m in messages]
-    start = ids.index(memories.last_read) + 1 if memories.last_read in ids else 0
-    return messages[start:max(start, until)]
+    start = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
+    return list(messages[start:max(start, until)])
 
 
-def batches(lines: list[tuple[ChatMessage, str]], limit: int = BATCH_TOKENS) -> list[list[tuple[ChatMessage, str]]]:
-    """Split (message, "Name: text") pairs into batches of about `limit` tokens (one message at least each)."""
-    result: list[list[tuple[ChatMessage, str]]] = []
-    size = limit
-    for item in lines:
-        cost = estimate(item[1])
-        if size + cost > limit and (not result or result[-1]):
-            result.append([])
-            size = 0
-        result[-1].append(item)
-        size += cost
-    return result
+def to_read(messages: Sequence[ChatMessage], memory: Memory, *, until: int, left_out: int | None,
+            cost=lambda m: estimate(m.content)) -> list[list[ChatMessage]]:
+    """The batches to read now, the oldest first (see the notes at the top). `until`: messages from that index on
+    aren't read (the AI's last reply, while it can still change); `left_out`: how many messages have left the
+    prompt (None: when you ask, everything unread is)."""
+    waiting = unread(messages, memory, until=until)
+    index = {m.id: i for i, m in enumerate(messages)}
+    batches: list[list[ChatMessage]] = []
+    while waiting:
+        total = sum(cost(m) for m in waiting)
+        gone = left_out is None or index[waiting[0].id] < left_out
+        if total < BATCH_MIN and not gone:
+            break
+        batch, size = [], 0
+        for message in waiting:
+            if batch and size + cost(message) > BATCH_MAX:
+                break
+            batch.append(message)
+            size += cost(message)
+        batches.append(batch)
+        waiting = waiting[len(batch):]
+    return batches
 
 
-def memory_prompt(*, instructions: str, char: str, user: str, character: str, persona: str, book: LoreBook,
-                  lines: list[str], lore: list[tuple[str, str]] = (),
-                  pronouns: Sequence[str] | None = None, modules: Sequence[str] = (),
-                  module_names: Sequence[str] = (), facts: Facts | None = None) -> list[Message]:
-    """The messages of one memory call.
+# --- the request ---------------------------------------------------------------------------------
 
-    `character` is the character's scenario (all the AI is told about them); `persona`, your persona's description;
-    `lore`, the lore book entries the messages bring in, as (title, text), their macros filled in; `pronouns`, your
-    persona's (macros.py); `modules`, the memory instructions of the chat's prompt modules on (presets.py), with
-    their `module_names`: after the instructions, before the answer's format (which stays last). Those empty are
-    left out. `facts`: the memory connection's, for the conditions in your instructions and the modules'
-    (conditions.py: ConditionError, a mistake in them, as ModelError).
+INSTRUCTIONS = """\
+You keep the memory of a long roleplay between {user} and Narrator. Narrator voices every other character and \
+describes the world. You read messages that are about to leave the AI's view, and record what must not be lost.
+
+Each message starts with its sender, {user} or Narrator, and the day it starts on. A Narrator line starting with \
+"Day N" begins a new day. Attribute what is said and done to the characters who say and do it, not to Narrator. \
+Name characters, never use pronouns. Read irony, sarcasm and rhetorical questions for what they mean. Record only \
+what the messages show: never guess or invent, and leave out what the scenario, {user}'s description and the lore \
+books already say. Give times as days ("on day 3", "by day 8", "two weeks before day 1"), never as "today", \
+"tomorrow" or "two weeks ago": what you write is read on later days.
+
+Write, in this order:
+
+EVENTS
+- What happened in these messages that will matter later: one event per development (a revelation, a decision, a \
+deal or a promise, a fight and its outcome), so that each can be found on its own later. Not one per message, and \
+not the back-and-forth. Keep the terms of a deal, a promise or a threat: who gets what, and what happens if.
+- day: the day it happened, from the day lines.
+- text: one to three sentences, in the present tense: who does what, where, and why if it is known.
+- title: a few words naming it.
+- Leave out what the past events or where things stood already hold.
+
+PEOPLE
+- Characters other than {user} about whom these messages tell something lasting: who they are, their looks, their \
+role, what they want or know, how they stand with {user}. Lasting facts only: who they are, not what they are \
+doing or mean to do now ("a knight sworn to the Duke", not "is questioning Mira" or "means to free her"): that \
+belongs in the events and the plotlines.
+- To update a character's entry, give its id and its whole new text, not only what changed. A character with no \
+entry yet: id null.
+- name: their name. keys: their other names, and the titles or descriptions only they match ("the ferryman"), \
+if any: their name is a key already. Never pronouns or common words.
+- Leave out characters these messages add nothing to.
+
+CHARACTERS MET
+- Every character who appears with {user} in these messages and isn't in the list yet. Under the name the story \
+gives them, unless the messages show {user} doesn't know it: then a description, such as "the hooded stranger".
+- who: one short line: who they are to {user}, as a lasting fact (not how or when they met).
+- A character already in the list whose name is revealed, or whose line must change: name as now, was: the name in \
+the list. A new one: was null.
+
+PLOTLINES
+- open: new threads that will drive the story for many scenes: what a character wants, owes, hides, risks or is \
+hunted for. Open the larger thread, not the scene's next step: "Mira must break the moon curse", not "Mira looks \
+for the herbalist". A challenge, a deal or a fight about to happen is a step of a larger thread: say it in that \
+thread's status. title, status (where it stands), involves (the characters).
+- update: an open plotline whose situation changed: its id and its new status.
+- close: an open plotline the story resolved or abandoned: its id, and how it ended. A plotline that only went \
+quiet stays open.
+- Keep at most {max_plotlines} open: rather than open a new one, update a related one.
+
+STATE
+- {user} as of the end of these messages. For each field, its new value if these messages changed it, else null:
+{fields}
+{modules}
+If you think first, keep it to short notes on what to record, then write the JSON once: don't draft it while \
+thinking.
+
+Answer with JSON only, in this shape:
+{shape}"""
+
+MATERIAL = """\
+# {char} and the story
+{scenario}
+
+# {user}, played by the user
+{persona}
+{lore}
+# Where things stood
+## {user}
+{state}
+
+## Characters met
+{met}
+
+## Open plotlines
+{plotlines}
+
+# People
+{people}
+
+# Past events
+{events}
+
+# Messages to remember
+{messages}"""
+
+
+def _nullable(types: list[str], enum: list | None = None) -> dict:
+    schema: dict = {'type': types}
+    if enum is not None:
+        schema['enum'] = [*enum, None]
+    return schema
+
+
+def _obj(properties: dict) -> dict:
+    """An object whose every key is required, nothing else allowed: what strict schema modes ask."""
+    return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
+
+
+def _array(items: dict, *, none: bool = False) -> dict:
+    """A list; `none`: of ids there are none of, so an empty one only."""
+    schema: dict = {'type': 'array', 'items': items}
+    if none:
+        schema['maxItems'] = 0
+    return schema
+
+
+TYPES = {'text': ['string', 'null'], 'number': ['integer', 'null'], 'yes/no': ['boolean', 'null'],
+         'choice': ['string', 'null']}
+
+
+def schema(state: MemoryState, *, days: Sequence[int], fields: Sequence[StateField] = DEFAULT_FIELDS,
+           people: Sequence[Person] = ()) -> dict:
+    """The answer's shape, as a JSON schema: its days, ids and plotlines are those it can name. `people`: those shown
+    (their ids)."""
+    person_ids = [p.id for p in people]
+    plotline_ids = [p.id for p in state.plotlines]
+    met_names = [m.name for m in state.met]
+    plotline_id = {'type': 'integer', 'enum': plotline_ids} if plotline_ids else {'type': 'integer'}
+    return _obj({
+        'events': _array(_obj({'day': {'type': 'integer', 'enum': sorted(set(days))}, 'text': {'type': 'string'},
+                               'title': {'type': 'string'}})),
+        'people': _array(_obj({'id': _nullable(['integer', 'null'], person_ids) if person_ids else {'type': 'null'},
+                               'name': {'type': 'string'}, 'text': {'type': 'string'},
+                               'keys': {'type': 'array', 'items': {'type': 'string'}}})),
+        'met': _array(_obj({'name': {'type': 'string'},
+                            'was': _nullable(['string', 'null'], met_names) if met_names else {'type': 'null'},
+                            'who': {'type': 'string'}})),
+        'plotlines': _obj({
+            'open': _array(_obj({'title': {'type': 'string'}, 'status': {'type': 'string'},
+                                 'involves': {'type': 'array', 'items': {'type': 'string'}}})),
+            'update': _array(_obj({'id': plotline_id, 'status': {'type': 'string'}}), none=not plotline_ids),
+            'close': _array(_obj({'id': plotline_id, 'ending': {'type': 'string'}}), none=not plotline_ids),
+        }),
+        'state': _obj({f.key: _nullable(TYPES[f.type], f.choices if f.type == 'choice' else None) for f in fields}),
+    })
+
+
+def mentioned(people: Sequence[Person], texts: Sequence[str]) -> list[Person]:
+    """The people whose name or keys are in these texts (as whole words, case aside)."""
+    joined = '\n'.join(texts)
+    return [p for p in people if any(key_matches(k, joined) for k in [p.name, *p.keys] if k.strip())]
+
+
+def shown_value(value: Any) -> str:
+    if value is None or value == '':
+        return '(not known yet)'
+    if isinstance(value, bool):
+        return 'yes' if value else 'no'
+    return str(value)
+
+
+def memory_instructions(*, user: str, fields: Sequence[StateField] = DEFAULT_FIELDS, modules: Sequence[str] = (),
+                        day: int = 1) -> str:
+    """The instructions of a memory request: fixed, with the fields kept about `user`, the memory instructions of the
+    chat's prompt modules (as sent: `modules`), and the answer's shape (its example event on `day`)."""
+    def field_line(field: StateField) -> str:
+        what = {'text': 'text', 'number': 'a whole number', 'yes/no': 'true or false',
+                'choice': 'one of ' + ', '.join(f'"{c}"' for c in field.choices)}[field.type]
+        rule = f': {field.instruction.format(user=user)}' if field.instruction else ''
+        return f'  - {field.key} ({what}){rule}'
+
+    def one(value: object) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    shape = '\n'.join([
+        '{"events": ' + one([{'day': day, 'text': '...', 'title': '...'}]) + ',',
+        ' "people": ' + one([{'id': None, 'name': '...', 'text': '...', 'keys': ['...']}]) + ',',
+        ' "met": ' + one([{'name': '...', 'was': None, 'who': '...'}]) + ',',
+        ' "plotlines": {"open": ' + one([{'title': '...', 'status': '...', 'involves': ['...']}]) + ',',
+        '               "update": ' + one([{'id': 1, 'status': '...'}]) + ',',
+        '               "close": ' + one([{'id': 1, 'ending': '...'}]) + '},',
+        ' "state": ' + one({f.key: None for f in fields}) + '}',
+    ])
+    return INSTRUCTIONS.format(user=user, max_plotlines=MAX_PLOTLINES, fields='\n'.join(field_line(f) for f in fields),
+                               modules=''.join(f'\n{text}\n' for text in modules), shape=shape)
+
+
+def memory_request(*, char: str, user: str, scenario: str, persona: str, memory: MemoryState, lines: Sequence[str],
+                   days: Sequence[int], fields: Sequence[StateField] = DEFAULT_FIELDS,
+                   lore: Sequence[tuple[str, str]] = (), modules: Sequence[tuple[str, str]] = (),
+                   pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> tuple[list[Message], dict]:
+    """The messages of one memory request, and the answer's schema.
+
+    `lines`: the messages to read, as "Name (day N): text" (the AI's as Narrator's); `days`: those they're on;
+    `scenario` and `persona`: the character's scenario (all the AI is told about them) and your persona's
+    description; `lore`: the lore book entries the messages bring in, (title, text); `modules`: the memory
+    instructions of the chat's prompt modules on, (name, text), after the fixed ones (their comments out, their
+    conditions taken for the memory connection's `facts`: conditions.py, a mistake raising ConditionError).
     """
     facts = facts or Facts()
+
     def filled(text: str) -> str:
         return fill(text, char=char, user=user, pronouns=pronouns).strip()
 
-    listing = '\n\n'.join(
-        f'[id {e.uid}] {e.comment or "Untitled"} (keys: {", ".join(e.key) or "none"})'
-        + (' [always]' if e.constant else '') + f'\n{e.content}'
-        for e in book.sorted_entries()
-    ) or '(none yet)'
-    known = '\n\n'.join(f'{title}\n{text}' if title.strip() else text for title, text in lore if text.strip())
-    material = MATERIAL_FORMAT.format(char=char, user=user, character=filled(character) or '(no scenario)',
-                                      persona=filled(persona) or '(no description)',
-                                      lore=known or '(none for these messages)', memories=listing,
-                                      messages='\n\n'.join(lines))
-    added = []  # (as sent: without their comments, with the branches of their conditions taken)
-    for number, text in enumerate(modules):
-        name = module_names[number] if number < len(module_names) else ''
-        text = prepare(text, facts, where=f'Memory instructions of the module "{name}"' if name
-                       else 'Memory instructions of a module')
-        if text.strip():
+    shown = mentioned(memory.people, lines)
+    added = []
+    for name, text in modules:
+        text = prepare(text, facts, where=f'Memory instructions of the module "{name}"').strip()
+        if text:
             added.append(filled(text))
-    mine = prepare(instructions, facts, where='Memory instructions (Settings › Memory)').strip()
-    system = '\n\n'.join([filled(mine or DEFAULT_INSTRUCTIONS), *added, filled(ANSWER_FORMAT)])
-    return [Message(role='system', content=system), Message(role='user', content=material)]
+
+    system = memory_instructions(user=user, fields=fields, modules=added, day=max(days))
+    known = '\n\n'.join(f'{title}\n{text}' if title.strip() else text for title, text in lore if text.strip())
+    people = '\n\n'.join(f'[id {p.id}] {p.name} (keys: {", ".join(p.keys)})\n{p.text}' for p in shown) or (
+        '(none of those known so far is named in these messages)' if memory.people else '(none yet)')
+    material = MATERIAL.format(
+        char=char, user=user, scenario=filled(scenario) or '(no scenario)', persona=filled(persona) or '(no description)',
+        lore=f'\n# Already in the lore books (the entries these messages bring in)\n{known}\n' if known else '',
+        state='\n'.join(f'- {f.name}: {shown_value(memory.state.get(f.key))}' for f in fields),
+        met='\n'.join(f'- {m.name}: {m.who}' for m in memory.met) or '(no one yet)',
+        plotlines='\n'.join(f'[id {p.id}] {p.title}: {p.status}' + (f' (involves {", ".join(p.involves)})'
+                                                                     if p.involves else '')
+                            for p in memory.plotlines) or '(none yet)',
+        people=people,
+        events='\n'.join(f'Day {e.day}, {e.title}: {e.text}' for e in memory.events[-RECENT_EVENTS:]) or '(none yet)',
+        messages='\n\n'.join(lines))
+    return ([Message(role='system', content=system), Message(role='user', content=material)],
+            schema(memory, days=days, fields=fields, people=shown))
 
 
-def parse_changes(text: str) -> list[MemoryChange]:
-    """The changes in the AI's answer. Raises MemoryCallError if there's no readable list in it."""
+# --- the answer ------------------------------------------------------------------------------------
+
+def read_answer(text: str) -> dict:
+    """The answer's JSON: alone, in a ``` block, or with words around it (thinking left in it included).
+    Raises MemoryCallError if there's none."""
+    if '</think>' in text:
+        text = text.rsplit('</think>', 1)[1]
     fenced = re.search(r'```(?:json)?\s*(.*?)```', text, re.DOTALL)
     body = fenced[1] if fenced else text
-    start, end = body.find('['), body.rfind(']')
-    if start < 0 or end < start:
-        raise MemoryCallError('The answer had no list of changes in it.')
     try:
-        data = json.loads(body[start:end + 1])
+        data = json.loads(body)
     except json.JSONDecodeError as e:
-        raise MemoryCallError(f'The answer\'s list of changes isn\'t valid JSON ({e.msg}).') from None
-    if not isinstance(data, list):
-        raise MemoryCallError('The answer\'s changes aren\'t a list.')
-    changes = []
-    for item in data:
+        start, end = body.find('{'), body.rfind('}')
+        if start < 0:
+            raise MemoryCallError('The answer had no JSON object in it.') from None
         try:
-            changes.append(MemoryChange.model_validate(item))
-        except ValidationError:
-            continue  # one odd change shouldn't spoil the others
-    if data and not changes:
-        raise MemoryCallError('None of the changes in the answer could be read.')
-    return changes
+            data = json.loads(body[start:end + 1]) if start < end else json.loads(body[start:])
+        except json.JSONDecodeError:
+            raise MemoryCallError(f'The answer isn\'t valid JSON ({e.msg}).') from None
+    if not isinstance(data, dict):
+        raise MemoryCallError('The answer had no JSON object in it.')
+    return data
 
 
-def add_memory(book: LoreBook, *, taken: set[int] = frozenset(), **fields: Any) -> LoreEntry:
-    """Add a memory with an id never used by `book` nor in `taken` (the ids of the memories in use), so a
-    new memory can't be mistaken for one an update removes."""
-    uid = max([*(e.uid for e in book.entries.values()), *taken], default=-1) + 1
-    entry = LoreEntry(uid=uid, displayIndex=uid, position=0, **fields)
-    book.entries[str(uid)] = entry
-    return entry
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ''
 
 
-def apply_changes(book: LoreBook, changes: list[MemoryChange], *, taken: set[int] = frozenset()) -> None:
-    """Apply the AI's changes to a memory book (changes about unknown ids are skipped)."""
-    for change in changes:
-        if change.action == 'add':
-            text = (change.text or '').strip()
-            if text:
-                add_memory(book, taken=taken, comment=(change.title or text[:40]).strip(),
-                           key=_clean_keys(change.keys), content=text, constant=bool(change.always))
-        elif change.id is not None and (entry := book.entry(change.id)) is not None:
-            if change.action == 'remove':
-                book.remove_entry(change.id)
-                continue
-            if change.title is not None:
-                entry.comment = change.title.strip()
-            if change.keys is not None:
-                entry.key = _clean_keys(change.keys)
-            if change.text is not None and change.text.strip():
-                entry.content = change.text.strip()
-            if change.always is not None:
-                entry.constant = change.always
+def _texts(value: Any) -> list[str]:
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
 
 
-def _clean_keys(keys: list[str] | None) -> list[str]:
-    seen, result = set(), []
-    for key in keys or []:
-        key = str(key).strip()
-        if key and key.lower() not in seen:
-            seen.add(key.lower())
-            result.append(key)
-    return result
+def _items(value: Any) -> list[dict]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def unique(names: Sequence[str]) -> list[str]:
+    seen, kept = set(), []
+    for name in (n.strip() for n in names):
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            kept.append(name)
+    return kept
+
+
+def changes_from(answer: dict, before: MemoryState, *, days: Sequence[int],
+                 fields: Sequence[StateField] = DEFAULT_FIELDS) -> tuple[MemoryChanges, list[str]]:
+    """The answer, checked against the memory before it: what can be used, with new ids given, and notes on what
+    couldn't (an unknown id, a value of the wrong type...)."""
+    notes: list[str] = []
+    changes = MemoryChanges()
+    last_day = max(days) if days else 1
+
+    for item in _items(answer.get('events')):
+        title, text = _text(item.get('title')), _text(item.get('text'))
+        if not (title or text):
+            continue
+        day = item.get('day')
+        if not isinstance(day, int) or isinstance(day, bool) or day not in days:
+            notes.append(f'events: "{title or text[:40]}" has no day of these messages ({day!r}): day {last_day}')
+            day = last_day
+        changes.events.append(NewEvent(day=day, title=title or text[:60], text=text))
+
+    people = {p.id: p for p in before.people}
+    new_id = before.last_person_id
+    for item in _items(answer.get('people')):
+        name, text = _text(item.get('name')), _text(item.get('text'))
+        if not name:
+            continue
+        keys = unique([name, *_texts(item.get('keys'))])  # (a name is a key without being asked for)
+        found = item.get('id')
+        if found is None:
+            new_id += 1
+            changes.people.append(Person(id=new_id, name=name, keys=keys, text=text))
+        elif found in people:
+            changes.people.append(Person(id=found, name=name, keys=keys, text=text or people[found].text))
+        else:
+            notes.append(f'people: there is no entry {found!r} ({name}): left out')
+
+    for item in _items(answer.get('met')):
+        name = _text(item.get('name'))
+        if not name:
+            continue
+        was = _text(item.get('was')) or None
+        if was and not any(m.name.casefold() == was.casefold() for m in before.met):
+            notes.append(f'characters met: "{was}" isn\'t in the list: {name} added')
+            was = None
+        changes.met.append(MetChange(name=name, who=_text(item.get('who')), was=was))
+
+    plot = answer.get('plotlines') if isinstance(answer.get('plotlines'), dict) else {}
+    open_ids = {p.id for p in before.plotlines}
+    closed: set[int] = set()
+    for item in _items(plot.get('close')):
+        found = item.get('id')
+        if found not in open_ids or found in closed:
+            notes.append(f'plotlines: there is no open plotline {found!r} to close')
+            continue
+        closed.add(found)
+        changes.closed.append(Ending(id=found, ending=_text(item.get('ending')), day=last_day))
+    for item in _items(plot.get('update')):
+        found, status = item.get('id'), _text(item.get('status'))
+        if found not in open_ids:
+            notes.append(f'plotlines: there is no open plotline {found!r} to update')
+        elif found not in closed and status:
+            changes.updated.append(StatusChange(id=found, status=status))
+    new_id = before.last_plotline_id
+    for item in _items(plot.get('open')):
+        title = _text(item.get('title'))
+        if not title:
+            continue
+        new_id += 1
+        changes.opened.append(Plotline(id=new_id, title=title, status=_text(item.get('status')),
+                                       involves=_texts(item.get('involves'))))
+
+    state = answer.get('state') if isinstance(answer.get('state'), dict) else {}
+    by_key = {f.key: f for f in fields}
+    for key, value in state.items():
+        if value is None:
+            continue  # (unchanged)
+        field = by_key.get(key)
+        if field is None:
+            notes.append(f'state: there is no field "{key}": left out')
+            continue
+        ok = {'text': isinstance(value, str), 'yes/no': isinstance(value, bool),
+              'number': isinstance(value, int) and not isinstance(value, bool),
+              'choice': isinstance(value, str) and value in field.choices}[field.type]
+        if not ok:
+            notes.append(f'state: {field.name} can\'t be {value!r}: left as it was')
+            continue
+        changes.state[key] = value.strip() if isinstance(value, str) else value
+    return changes, notes

@@ -20,7 +20,7 @@ It's made from a data folder kept for the purpose (freeze(), or tools/freeze_sta
     python tools/freeze_starter.py examples-data
 
 Only those four kinds of files go in, and the pictures they use. Never the connections (they hold API
-keys), the settings (only the prompt chosen), the conversations, memories or paired devices.
+keys), the settings (only the prompt chosen), the conversations, their memory or paired devices.
 """
 from __future__ import annotations
 

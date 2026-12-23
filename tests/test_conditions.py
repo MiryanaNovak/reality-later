@@ -31,8 +31,7 @@ from rpapp.connections import (
 )
 from rpapp.conversations import Conversation, ProfileRef
 from rpapp.local_models import LocalConnection
-from rpapp.lorebooks import new_lore_book
-from rpapp.memory import memory_prompt
+from rpapp.memory import MemoryState, memory_request
 from rpapp.personas import new_persona
 from rpapp.presets import new_preset, preset_store
 from rpapp.prompts import build_prompt
@@ -278,15 +277,14 @@ async def test_a_reply_with_a_mistake_isnt_sent(setup, fake_model):  # noqa: F81
 
 
 def test_in_a_memory_request():
-    book = new_lore_book('Memories')
-    instructions = '@if model.family == "qwen"\nKeep it short.\n@else\nNote everything.\n@endif'
-    [system, _] = memory_prompt(instructions=instructions, char='S', user='M', character='', persona='', book=book,
-                                lines=['M: Hi.'], facts=QWEN, modules=['@if model.reasoning\nThink.\n@endif'],
-                                module_names=['Careful'])
-    assert system.content.startswith('Keep it short.\n\nThink.\n\n')
+    modules = [('Short', '@if model.family == "qwen"\nKeep it short.\n@else\nNote everything.\n@endif'),
+               ('Careful', '@if model.reasoning\nThink.\n@endif')]
+    [system, _], _ = memory_request(char='S', user='M', scenario='', persona='', memory=MemoryState(),
+                                    lines=['M (day 1): Hi.'], days=[1], modules=modules, facts=QWEN)
+    assert '\nKeep it short.\n\nThink.\n' in system.content and 'Note everything' not in system.content
     with pytest.raises(ConditionError, match='Memory instructions of the module "Careful", line 1'):
-        memory_prompt(instructions='', char='S', user='M', character='', persona='', book=book, lines=['M: Hi.'],
-                      modules=['@if model.reasoning'], module_names=['Careful'])
+        memory_request(char='S', user='M', scenario='', persona='', memory=MemoryState(), lines=['M (day 1): Hi.'],
+                       days=[1], modules=[('Careful', '@if model.reasoning')])
 
 
 async def test_in_a_summary_request(fake_model):

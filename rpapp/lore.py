@@ -104,7 +104,7 @@ class Closeness:
 
 @dataclass
 class Meaning:
-    """Vector search's part in a prompt: for the lore books, for the memories (None: not used), and why
+    """Vector search's part in a prompt: for the lore books, for the memory (None: not used, as now), and why
     it couldn't be used if it was on ('Vector search is on, but...')."""
     lore: Closeness | None = None
     memory: Closeness | None = None

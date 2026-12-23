@@ -11,7 +11,7 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
     examples      the character's example dialogues, with the lore      system
                   entries placed before/after the example messages
     lore          lore entries placed before/after the character        system
-    memory        the chat's memories whose keywords appear (memory.py) system
+    memory        (the chat's memory: not sent yet, its room kept: memory.py)
     summaries     with Settings › Compaction on: "The story so far",    system
                   the chat's older exchanges in short (compaction.py)
     history       the chat; the oldest messages are left out when it    user / assistant
@@ -40,29 +40,28 @@ example dialogues rather than before the character as in SillyTavern.
 
 Within each block, entries go in an order that doesn't change from one reply to the next: those always
 included first (they're in every prompt), then by their position, their Order, their book and their place in
-it; memories, the oldest first. So an entry that's in again is where it was, after the same ones. But when one
+it. So an entry that's in again is where it was, after the same ones. But when one
 comes or goes, everything after it changes: by default, the whole chat. Placed just before the last message
 instead, what comes and goes leaves the chat as it was: providers reuse all of it. (Models pay more attention
-to the end, though: there, lore and memories weigh more on the reply.)
+to the end, though: there, lore weighs more on the reply.)
 
 Fitting in the context window (sizes are estimates, see tokens.py):
 
     space for the prompt = context size - reply length - 10% margin
-    lore and memories get up to their share of that space (Settings),
+    lore and the memory get up to their share of that space (Settings),
     the chat gets what's left after the fixed parts and those shares, newest messages first.
 
-Lore and memories count with all they may take, used or not: lore its share (or
+Lore and the memory count with all they may take, used or not: lore its share (or
 what its books hold, if that's less) and its entries that ignore the budget;
-memories their share, once they're on (as the chat grows, so do they). Were the chat to get what they leave unused, the cut (and the example
+the memory its share, once it's on (it isn't sent with replies yet, but its room is
+kept). Were the chat to get what they leave unused, the cut (and the example
 dialogues, below) would move back and forth as entries come and go, and the start
-of the chat in the prompt with it; and memories, written from the messages left
-out (replies.py), would come at an uneven pace. This way, the cut moves only as
-the chat grows.
+of the chat in the prompt with it. This way, the cut moves only as the chat grows.
 
 When messages have to be left out, they go in chunks of about a fifth of the
 chat's space rather than one per reply, so the start of the prompt stays the
-same (and cached) for several replies in a row, and memories come every fifth
-of it or so.
+same (and cached) for several replies in a row. The memory has read them by then
+(memory.py: it reads ahead).
 
 With Settings › Compaction on, the cut is reckoned as if the exchanges older than the last messages kept in
 full were summaries already, and those it keeps go as summaries, a batch of exchanges at a time (each batch swapped
@@ -117,7 +116,7 @@ from .conditions import ConditionError, Facts, prepare
 from .connections import Message
 from .days import current_day
 from .descriptions import has_pictures, without_pictures
-from .lore import Activation, LoreResult, Meaning, activate, most_tokens
+from .lore import Activation, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
 from .personas import GENDERS, Persona
@@ -227,9 +226,10 @@ class PromptReport(BaseModel):
     missing_books: list[str] = Field(default_factory=list)  # remembered names of deleted ones
     lore: list[LoreUse] = Field(default_factory=list)
     lore_notes: list[str] = Field(default_factory=list)     # book features not applied yet
-    memory_budget: int = 0       # 0: memories are off
+    memory_budget: int = 0       # the room kept for the memory (0: it's off)
+    # Prompts saved before the memory was redone (memory.py): the memories they had, and those sent
     memory_tokens: int = 0
-    memory_count: int = 0        # how many memories the chat has
+    memory_count: int = 0
     memories: list[LoreUse] = Field(default_factory=list)
     meaning_note: str = ''       # vector search was on, but couldn't be used: why
     preset: str = ''             # the name of the prompt (presets.py) the instructions come from
@@ -297,16 +297,14 @@ def to_messages(parts: list[PromptPart], system_in_chat: str = 'system') -> list
 
 def build_prompt(conversation: Conversation, *, character: Character | None, persona: Persona | None,
                  settings: Settings, connection: Connection | None = None,
-                 books: list[LoreBook] = (), missing_books: list[str] = (),
-                 memories: LoreBook | None = None, preset: PromptPreset | None = None,
+                 books: list[LoreBook] = (), missing_books: list[str] = (), preset: PromptPreset | None = None,
                  preset_ref: PresetRef | None | object = SETTINGS_PRESET,
                  extend: ExtendMethod = '', continue_scene: bool = False, meaning: Meaning | None = None,
                  summaries: dict[str, str] | None = None) -> Prompt:
     """The prompt for the model's next reply in this conversation.
 
     `character` and `persona` can be None if they were deleted: their remembered titles stand in for
-    their names. `books` are the lore books in play (see lore_books_for), `memories` the chat's memories,
-    `preset` the prompt the chat uses, with the instructions (None: none chosen, or deleted); `preset_ref`, which
+    their names. `books` are the lore books in play (see lore_books_for), `preset` the prompt the chat uses, with the instructions (None: none chosen, or deleted); `preset_ref`, which
     one was chosen (chat_setup.py: the chat's own, its character's or Settings'), to say when it's missing
     (Settings' when not given).
     `extend`: to extend the last message, a reply of the AI, rather than reply to it (see the notes at the top).
@@ -398,7 +396,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     available = max(0, context - reply - math.ceil(context * MARGIN))
     fixed = sum(part.tokens for parts in blocks.values() for part in parts)
 
-    # -- lore, and the chat's memories (a lore book of their own, with their own budget)
+    # -- lore
     scan = dict(chat=[(speaker(m), m.content) for m in conversation.messages], settings=settings.lore,
                 char=char, user=user, pronouns=pronouns, day=day,
                 texts={'scenario': character.scenario if character else '',
@@ -432,19 +430,14 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
 
     blocks['lore'] = lore_parts(at(None))
 
-    use_memory = settings.memory.enabled and memories is not None and memories.entries
+    # The memory's room (memory.py): kept for it, though it isn't sent with replies yet, so that the cut doesn't move
+    # once it is
     memory_budget = available * settings.memory.budget_percent // 100 if settings.memory.enabled else 0
-    remembered = activate([memories], budget=memory_budget, closeness=meaning.memory if meaning else None,
-                          **scan) if use_memory else LoreResult()
-    memory_parts = {id(a): PromptPart(role='system', content=a.content, kind='memory', source=f'Memory: {a.entry.title}')
-                    for a in remembered.used}
-    by_age = sorted(remembered.used, key=lambda a: (not a.entry.constant, a.entry.uid))  # (the oldest first)
-    blocks['memory'] = [memory_parts[id(a)] for a in by_age if not moves(a)]
-    near_the_end = lore_parts([a for a in lore.used if moves(a)]) + [memory_parts[id(a)] for a in by_age if moves(a)]
+    near_the_end = lore_parts([a for a in lore.used if moves(a)])
     # what's kept for them: all they may take, used or not (see the notes at the top). Lore: its budget, or what
-    # its books hold if less; memories: their budget, as they're on (they grow as the chat does)
+    # its books hold if less; the memory: its budget, once it's on
     reserved = max(most_tokens(list(books), budget=lore_budget, char=char, user=user, pronouns=pronouns),
-                   lore.tokens) + max(memory_budget, remembered.tokens)
+                   lore.tokens) + memory_budget
 
     # -- the example dialogues, and the chat
     dialogues = [filled(d) for d in character.example_dialogues if d.strip()] if character else []
@@ -513,9 +506,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         books=[b.name for b in books], missing_books=list(missing_books),
         lore=[_lore_use(a, examples=bool(examples), late=moves(a)) for a in lore.activations],
         lore_notes=lore.notes, lore_placement=settings.lore.placement,
-        memory_budget=memory_budget, memory_tokens=remembered.tokens,
-        memory_count=len(memories.entries) if memories else 0,
-        memories=[_lore_use(a, late=moves(a)) for a in remembered.activations],
+        memory_budget=memory_budget,
         meaning_note=meaning.note if meaning else '',
         examples_total=len(dialogues), examples_sent=sent, examples_tokens=examples.tokens if examples else 0,
         preset=preset.name if preset else '', modules=[m.name for m in modules], text_problems=problems,

@@ -10,7 +10,7 @@
 
     {{format}}   your message format (Settings › Message format: reformat.py), in a prompt's instructions
     {{day}}      the day the story is on (days.py), in what's sent for a reply: the prompt's texts, the
-                 character's and your persona's, lore entries and memories
+                 character's and your persona's, and lore entries
 
 The names: same spelling as SillyTavern, case doesn't matter; its older <BOT> and <USER> work too.
 The pronouns are your persona's (Personas › Pronouns: personas.PRONOUNS); without any chosen, or without

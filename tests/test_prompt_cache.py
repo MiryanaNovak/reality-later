@@ -1,7 +1,6 @@
 """What keeps the start of the prompt the same from one reply to the next, for the providers that cache it:
-the example dialogues before the lore, the chat's room counting lore and memories in full (so the cut moves
-only as the chat grows, and memories come at a steady pace), and OpenRouter keeping each chat on one
-provider (session_id)."""
+the example dialogues before the lore, the chat's room counting lore and the memory in full (so the cut moves
+only as the chat grows, at a steady pace), and OpenRouter keeping each chat on one provider (session_id)."""
 from nicegui import ui
 from nicegui.testing import user_simulation
 from test_memory import ADD_BRANN, LONG, TINY, make_chat
@@ -21,7 +20,7 @@ HELLO = [Message(role='user', content='Hello')]
 
 
 def connection() -> OpenRouterConnection:
-    """2,500 tokens for the prompt: 625 for lore (25%), 375 for memories (15%)."""
+    """2,500 tokens for the prompt: 625 for lore (25%), 375 for the memory (15%)."""
     conn = OpenRouterConnection(name='Small', model='m', context_window=3_000)
     conn.params.max_tokens = 200
     return conn
@@ -33,14 +32,8 @@ def forest_book():
     return book
 
 
-def forest_memories():
-    memories = new_lore_book('Memories')
-    memories.add_entry(comment='The fox', key=['forest'], content='Mira followed a silver fox into the trees. ' * 3)
-    return memories
-
-
-def growing(word: str, *, books=(), memories=None, length: int = 90):
-    """As the chat grows, reply after reply: (messages left out, example dialogues sent, lore, memory tokens).
+def growing(word: str, *, books=(), length: int = 90):
+    """As the chat grows, reply after reply: (messages left out, example dialogues sent, lore tokens).
     `word` is in every third message (with scan depth 2, entries keyed on it come and go)."""
     character, persona = cast()
     character.example_dialogues = [f'{{{{char}}}}: Example {i}. ' + 'words ' * 60 for i in range(3)]
@@ -48,8 +41,8 @@ def growing(word: str, *, books=(), memories=None, length: int = 90):
     steps = []
     for n in range(1, length + 1):
         r = build_prompt(chat(*texts[:n]), character=character, persona=persona, settings=Settings(),
-                         connection=connection(), books=list(books), memories=memories).report
-        steps.append((r.messages_left_out, r.examples_sent, r.lore_tokens, r.memory_tokens))
+                         connection=connection(), books=list(books)).report
+        steps.append((r.messages_left_out, r.examples_sent, r.lore_tokens))
     return steps
 
 
@@ -71,39 +64,36 @@ def test_lore_coming_and_going_leaves_what_is_before_it_alone():
     assert ('lore', 'Lore: Eldoria › Forest') not in [(k, s) for k, s, _ in quiet]
 
 
-# --- 4: the chat's room, with lore and memories counted in full ----------------------------------
+# --- 4: the chat's room, with lore and the memory counted in full ----------------------------------
 
 def test_the_cut_moves_only_as_the_chat_grows():
-    plain = growing('garden', books=[forest_book()], memories=forest_memories())  # (no entry ever comes in)
-    both = growing('forest', books=[forest_book()], memories=forest_memories())
-    assert {tokens for _, _, tokens, _ in plain} == {0} == {tokens for _, _, _, tokens in plain}
-    assert len({tokens for _, _, tokens, _ in both}) > 1 and len({tokens for _, _, _, tokens in both}) > 1  # (came,
-    # and went)
+    plain = growing('garden', books=[forest_book()])  # (no entry ever comes in)
+    both = growing('forest', books=[forest_book()])
+    assert {tokens for _, _, tokens in plain} == {0}
+    assert len({tokens for _, _, tokens in both}) > 1  # (came, and went)
     cut = [left_out for left_out, *_ in plain]
     assert [left_out for left_out, *_ in both] == cut  # (whatever came in)
     assert cut == sorted(cut) and cut[-1] > 0  # (never back: the start of the chat stays left out)
     moves = [n for n in range(1, len(cut)) if cut[n] > cut[n - 1]]
     gaps = [b - a for a, b in zip(moves, moves[1:])]
-    assert len(moves) >= 4 and max(gaps) - min(gaps) <= 1  # (memories, from what's left out: as regular)
+    assert len(moves) >= 4 and max(gaps) - min(gaps) <= 1  # (at a steady pace)
 
     examples = [sent for _, sent, *_ in plain]
     assert [sent for _, sent, *_ in both] == examples == sorted(examples, reverse=True)  # (they leave for good)
     assert examples[0] == 3 and examples[-1] == 0
 
 
-def test_the_room_kept_for_lore_and_memories():
+def test_the_room_kept_for_lore_and_the_memory():
     character, persona = cast()
 
-    def kept(settings=None, books=(), memories=None) -> int:
+    def kept(settings=None, books=()) -> int:
         return build_prompt(chat('Welcome.', 'Hello.'), character=character, persona=persona,
-                            settings=settings or Settings(), connection=connection(), books=list(books),
-                            memories=memories).report.reserved
+                            settings=settings or Settings(), connection=connection(), books=list(books)).report.reserved
 
     off = Settings()
     off.memory.enabled = False
-    assert kept(off) == 0  # (no books, no memories: the chat has it all)
-    assert kept() == 375  # (memories on: all their share, even before there are any)
-    assert kept(memories=forest_memories()) == 375  # (whether they come in or not)
+    assert kept(off) == 0  # (no books, no memory: the chat has it all)
+    assert kept() == 375  # (the memory on: all its share, though it isn't sent with replies yet)
 
     small = forest_book()  # (one entry, not in the chat: what the book holds, less than the lore's share)
     entry_tokens = estimate(small.entries['0'].content.strip())
@@ -134,7 +124,7 @@ async def test_the_prompt_view_says_so():
     async with user_simulation(root) as user:
         await user.open('/')
         user.find(marker='show').click()
-        await user.should_see(f'{left_out} older messages of 60 left out to fit. The room for lore and memories, '
+        await user.should_see(f'{left_out} older messages of 60 left out to fit. The room for lore and the memory, '
                               '375 tokens, counts in full, used or not, so this changes only as the chat grows.')
 
 
@@ -154,8 +144,8 @@ def test_openrouter_gets_the_chats_session():
     assert len({session, session_for('c-1', 'memory'), session_for('c-2')}) == 3
 
 
-async def test_each_chat_its_session_replies_and_memories_apart(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=TINY)  # (as in test_memory: one memory call)
+async def test_each_chat_its_session_replies_and_the_memory_apart(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (as in test_memory: one memory request)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')

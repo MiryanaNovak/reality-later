@@ -5,7 +5,7 @@
         &persona=<id>                  (and that persona's, when they're grouped by persona)
         &conversation=<id>             (and the page where that conversation is: back from its chat)
     /conversations/<conversation id>   the chat (see chat_page.py)
-    /conversations/<conversation id>/memories   what the AI remembers of it (memories_page.py)
+    /conversations/<conversation id>/memories   what the AI keeps of its story (memories_page.py)
 
 At the top, By character / By persona says how they're grouped (kept for the device, in a cookie: opened.py):
 by character, each character's group lists its conversations with your persona's picture, "As <persona>";
@@ -223,7 +223,9 @@ class ConversationsSection:
         if conversation := self._conversation(conversation_id):
             character = self.characters.store.get(conversation.character.id)
             name = (character.name or character.title) if character else conversation.character.title
-            MemoriesPage(conversation, store=self.store, replies=self.replies, char_name=name).build()
+            persona = self.personas.store.get(conversation.persona.id) if self.personas else None
+            user = (persona.name or persona.title) if persona else conversation.persona.title
+            MemoriesPage(conversation, store=self.store, replies=self.replies, char_name=name, user_name=user).build()
 
     def story_page(self, conversation_id: str) -> None:
         if conversation := self._conversation(conversation_id):

@@ -6,7 +6,7 @@ from nicegui import ui
 from nicegui.testing import user_simulation
 
 from rpapp.connections import OpenAICompatibleConnection, OpenRouterConnection, connection_store
-from rpapp.memory import ANSWER_FORMAT, DEFAULT_INSTRUCTIONS
+from rpapp.memory import memory_instructions
 from rpapp.presets import preset_store
 from rpapp.settings import ConnectionRef, PresetRef, SettingsStore, chat_connection
 from rpapp.ui.app import build_root
@@ -35,8 +35,8 @@ def test_defaults_file_and_lookup(tmp_path):
         'lore': {'scan_depth': 2, 'case_sensitive': False, 'whole_words': True, 'recursive': True,
                  'recursion_levels': 1, 'chained_close': True, 'priority': 'relevance', 'placement': 'background',
                  'budget_percent': 25},
-        'memory': {'enabled': True, 'connection': None, 'instructions': '', 'budget_percent': 15,
-                   'temperature': None, 'max_tokens': None},
+        'memory': {'enabled': True, 'connection': None, 'budget_percent': 15, 'temperature': None,
+                   'max_tokens': None},
         'compaction': {'enabled': False, 'connection': None, 'keep_full': 12, 'batch': 4, 'instructions': '',
                        'prefill': '', 'keep_prefill': False},
         'format': {'connection': None, 'rules': ''},
@@ -196,40 +196,22 @@ async def test_memory_settings(setup):
     selects['Memory connection'].set_value(cheap.id)
     numbers = by_label(user, ui.number)
     numbers['Temperature'].set_value(0.2)
-    numbers['Max reply length (tokens)'].set_value(3000)
-    numbers['Memory budget (%)'].set_value(10)
+    numbers['Max answer length (tokens)'].set_value(3000)
+    numbers['Memory room (%)'].set_value(10)
     {e.text: e for e in user.find(ui.switch).elements}['Keep a memory of each chat'].set_value(False)
     memory = store.load().memory
     assert memory.connection == ConnectionRef(id=cheap.id, name='Cheap')
     assert (memory.enabled, memory.temperature, memory.max_tokens, memory.budget_percent) == (False, 0.2, 3000, 10)
 
-    # The fixed part is shown, read-only (not what each chat fills in: no use to read)
-    await user.should_see(marker='memory-format')
-    await user.should_see(ANSWER_FORMAT.splitlines()[0])
-    await user.should_not_see('Then, in a message of its own')
-
-
-async def test_memory_instructions_default_and_reset(setup):
-    user, store, _ = setup
-    await user.open('/settings')
-    editor = user.find(marker='memory-instructions').elements.pop()
-    assert editor.value == DEFAULT_INSTRUCTIONS  # shown until changed
-    await user.should_see('The default instructions.')
+    # Its instructions are fixed: shown, read-only, with {{user}} for your persona's name
+    await user.should_see(marker='memory-instructions')
+    assert user.find(marker='memory-instructions').elements.pop().text == memory_instructions(user='{{user}}')
     await user.should_see('the lore book entries the messages bring in')  # (what the AI is given with them)
-    await user.should_not_see(marker='memory-reset')
-
-    editor.set_value(DEFAULT_INSTRUCTIONS + '\nAlso track the time of day.')
-    await user.should_see('Your own instructions.')
-    assert store.load().memory.instructions.endswith('Also track the time of day.')
-
-    user.find(marker='memory-reset').click()
-    await user.should_see('The default instructions.')
-    assert editor.value == DEFAULT_INSTRUCTIONS
-    assert store.load().memory.instructions == ''  # saved as "the default", so improvements to it apply
-
-    editor.set_value('')
-    await user.should_see('Empty: the default instructions are used.')
-    assert store.load().memory.instructions == ''
+    s = store.load()
+    s.memory.max_tokens = None
+    store.save(s)
+    await user.open('/settings')
+    assert by_label(user, ui.number)['Max answer length (tokens)'].props['placeholder'] == '32,000 (default)'
 
 
 async def test_missing_memory_connection(setup):

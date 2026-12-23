@@ -182,7 +182,7 @@ async def test_memories_and_summaries_get_none(tmp_path, fake_model):
             await user.should_see('Seraphina', retries=1)
         [memory_call] = fake_model.memory_calls
         remembered = memory_call[1].content.split('# Messages to remember\n')[1]
-        assert remembered.startswith('Seraphina: *Seraphina kneels beside Mira.*')
+        assert remembered.startswith('Narrator (day 1): *Seraphina kneels beside Mira.*')
     for call in [*fake_model.calls, *fake_model.summary_calls, *fake_model.memory_calls]:
         assert all(no_picture_in(m.content) for m in call)
 

@@ -16,7 +16,7 @@ never shown (safe_html.description_html).
 A card's greetings (first messages) can have pictures too, written the same way: they're stored as the
 character's, and shown in the chat, in the greeting (ui/chat_page.py). They're for you: an AI model never gets
 them, nor anything of them, their alt text included (without_pictures(), wherever a message goes to one: the
-prompt, memories, summaries, vector search; Reformat reworks the text between them, and puts them back).
+prompt, the memory, summaries, vector search; Reformat reworks the text between them, and puts them back).
 """
 from __future__ import annotations
 

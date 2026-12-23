@@ -50,7 +50,7 @@ async def test_tips_follow_what_is_missing(home):
         chosen.memory.connection = ConnectionRef(id='gone', name='Old one')  # deleted since
         settings.save(chosen)
         await user.open('/')
-        await user.should_see('The connection chosen for memories, "Old one", was deleted')
+        await user.should_see('The connection chosen for the memory, "Old one", was deleted')
 
         chosen.memory.connection = None  # same as the chat's
         settings.save(chosen)

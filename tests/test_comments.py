@@ -14,8 +14,7 @@ from rpapp.comments import comment_spans, has_comments, uncomment
 from rpapp.compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from rpapp.compaction import summarize, summary_messages
 from rpapp.conversations import Conversation, ProfileRef
-from rpapp.lorebooks import new_lore_book
-from rpapp.memory import memory_prompt
+from rpapp.memory import MemoryState, memory_request
 from rpapp.personas import new_persona
 from rpapp.presets import EXTEND_INSTRUCTION, new_preset, preset_store
 from rpapp.prompts import build_prompt
@@ -144,15 +143,11 @@ def test_never_in_the_message_format():
 
 
 def test_never_in_a_memory_request():
-    book = new_lore_book('Memories')
-    messages = memory_prompt(instructions='// mine, from the forum\nNote what {{user}} learns.', char='S',
-                             user='Mira', character='', persona='', book=book, lines=['Mira: Hi.'],
-                             modules=['/* combat: later */', 'Note the wounds. // the module\'s'])
+    messages, _ = memory_request(char='S', user='Mira', scenario='', persona='', memory=MemoryState(),
+                                 lines=['Mira (day 1): Hi.'], days=[1],
+                                 modules=[('Combat', '/* combat: later */'), ('Wounds', 'Note the wounds. // mine')])
     system = messages[0].content
-    assert system.startswith('Note what Mira learns.\n\nNote the wounds.\n\n') and '//' not in system
-    only = memory_prompt(instructions='// nothing yet', char='S', user='M', character='', persona='', book=book,
-                         lines=['M: Hi.'])
-    assert only[0].content.startswith('You keep the memory of a long roleplay between S and M.')  # (the default)
+    assert '\nNote the wounds.\n' in system and '//' not in system and 'combat' not in system
 
 
 async def test_never_in_a_summary_request(fake_model):
@@ -197,7 +192,7 @@ async def test_the_fields_that_have_them(tmp_path):
         assert 'rpCommentSpans' in ''.join(user.client.head_html)  # (the green: comments.js, on every page)
 
         await user.open('/settings')
-        for marker in ('memory-instructions', 'compaction-instructions', 'compaction-prefill', 'format-rules'):
+        for marker in ('compaction-instructions', 'compaction-prefill', 'format-rules'):
             assert 'rp-comments' in the(user, marker).classes, marker
         the(user, 'compaction-instructions').set_value('// later, my own')
         await user.should_see('Only comments: the default instructions are used.')

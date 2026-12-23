@@ -202,7 +202,7 @@ class PresetsSection:
             form.long_text(preset, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
                 .mark('prefill')
             ui.label('Sent with every reply, continued scene, and extension by hidden instruction; not to extend a '
-                     'reply by prefill (the reply is the start of the AI\'s message then), nor for memories, '
+                     'reply by prefill (the reply is the start of the AI\'s message then), nor for the memory, '
                      'summaries and reformatting. Empty, or only spaces: no prefill.').classes('text-sm muted -mt-2')
             form.switch(preset, 'keep_prefill', 'Keep it in the reply').mark('keep-prefill')
             ui.label('On, the reply in the chat starts with it. Off, it\'s only what the AI wrote after it. With a '
@@ -212,7 +212,7 @@ class PresetsSection:
         with self._part('modules', 'Modules', 'Instructions to add, that each chat turns on or off', audience='ai',
                         about='In the chats where a module is on, its instructions come after the prompt\'s '
                               'instructions, its final instructions after the final ones, and its memory instructions '
-                              'after the memory instructions (Settings › Memory) when memories are written. Those '
+                              'with the memory\'s own (Settings › Memory) when the memory is written. Those '
                               'left empty are left out. Each chat turns modules on or off in its settings (its ⋮ '
                               f'menu › Settings); until it does, they\'re as set here. {COMMENTS_HINT}'):
             self._modules(preset, form, changed)

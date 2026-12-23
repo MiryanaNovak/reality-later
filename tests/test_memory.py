@@ -1,135 +1,217 @@
-"""Memories: reading the AI's answer, applying and undoing updates, and when they're generated."""
+"""The memory (memory.py): what to read, the request and its schema, the answer checked and applied as steps, and
+the memory written in the background, shown in the chat and on the Memory page."""
 import asyncio
 import json
 
 import pytest
 from conftest import FakeConnection
-from test_chat import choose
 from nicegui import ui
 from nicegui.testing import user_simulation
+from test_chat import choose
 
+from rpapp import memory as memory_module
 from rpapp.characters import CharacterStore, new_character
-from rpapp.connections import connection_store
+from rpapp.connections import Reply, connection_store
 from rpapp.conversations import ChatMessage, ConversationStore
 from rpapp.lorebooks import new_lore_book
 from rpapp.memory import (
-    MemoryCallError, MemoryChange, Memories, add_memory, apply_changes, batches, memory_prompt, parse_changes,
-    unread,
+    DEFAULT_FIELDS,
+    Acquaintance,
+    Memory,
+    MemoryCallError,
+    MemoryChanges,
+    MemoryState,
+    MemoryStep,
+    Person,
+    Plotline,
+    StateField,
+    changes_from,
+    memory_request,
+    read_answer,
+    replay,
+    to_read,
 )
 from rpapp.personas import PersonaStore, new_persona
 from rpapp.settings import ConnectionRef, SettingsStore
 from rpapp.ui.app import build_root
 
-
-# --- the AI's answer -------------------------------------------------------------------------
-
-def test_parse_changes():
-    answer = 'Here you go:\n```json\n[{"action": "add", "title": "Brann", "keys": "Brann", "text": "A ferryman."},' \
-             ' {"action": "explode"}, {"action": "remove", "id": 2}]\n```'
-    changes = parse_changes(answer)
-    assert [c.action for c in changes] == ['add', 'remove']  # the odd one is skipped
-    assert changes[0].keys == ['Brann']
-    assert parse_changes('[]') == []
-    for bad in ('Nothing to add.', '[{"action": "add", "text": "x"', '[{"action": "fly"}]'):
-        with pytest.raises(MemoryCallError):
-            parse_changes(bad)
+NOTHING = {'events': [], 'people': [], 'met': [], 'plotlines': {'open': [], 'update': [], 'close': []},
+           'state': {'clothing': None, 'condition': None}}
 
 
-def test_apply_changes():
-    book = new_lore_book('Memories')
-    apply_changes(book, [MemoryChange(action='add', title='Brann', keys=['Brann', 'brann', ' ferry '],
-                                      text='A gruff ferryman.'),
-                         MemoryChange(action='add', title='Sera', keys=['Sera'], text='Bond.', always=True),
-                         MemoryChange(action='add', title='Empty', keys=['x'], text='  ')])
-    assert [(e.comment, e.key, e.constant) for e in book.sorted_entries()] == [
-        ('Brann', ['Brann', 'ferry'], False), ('Sera', ['Sera'], True)]
-    apply_changes(book, [MemoryChange(action='update', id=0, text='Brann owes Mira a favour.'),
-                         MemoryChange(action='remove', id=1),
-                         MemoryChange(action='update', id=9, text='unknown: skipped')])
-    assert [(e.comment, e.content) for e in book.sorted_entries()] == [('Brann', 'Brann owes Mira a favour.')]
+def answer(**parts) -> dict:
+    return {**json.loads(json.dumps(NOTHING)), **parts}
 
 
-def test_memory_prompt():
-    book = new_lore_book('Memories')
-    empty = memory_prompt(instructions='', char='Seraphina', user='Mira', character='Guardian of {{user}}.',
-                          persona='', book=book, lines=['Mira: Hi.'])
-    assert empty[0].role == 'system' and 'You keep the memory of a long roleplay between Seraphina and Mira' \
-        in empty[0].content and 'Answer with a JSON array of changes' in empty[0].content
-    assert '# Seraphina and the story\nGuardian of Mira.' in empty[1].content and '(none yet)' in empty[1].content
-    assert empty[1].content.endswith('# Messages to remember\nMira: Hi.')
-    assert '# Already in the lore books (the entries these messages bring in)\n(none for these messages)' \
-        in empty[1].content
-    assert 'the lore books already say' in empty[0].content  # (the default instructions say not to repeat them)
-    known = memory_prompt(instructions='', char='S', user='M', character='', persona='', book=book, lines=['M: Hi.'],
-                          lore=[('The ford', 'South of the glade.'), ('', 'Velt is a river kingdom.'), ('Empty', ' ')])
-    assert '# Already in the lore books (the entries these messages bring in)\nThe ford\nSouth of the glade.\n\n' \
-           'Velt is a river kingdom.\n\n# Memory so far' in known[1].content
-    book.add_entry(comment='Brann', key=['Brann'], content='A ferryman.', constant=True)
-    listed = memory_prompt(instructions='Be brief.', char='S', user='M', character='', persona='', book=book,
-                           lines=[])
-    assert listed[0].content.startswith('Be brief.')
-    assert '[id 0] Brann (keys: Brann) [always]\nA ferryman.' in listed[1].content
+# --- what to read ------------------------------------------------------------------------------
+
+def messages(*sizes: int) -> list[ChatMessage]:
+    return [ChatMessage(id=f'm{i}', role='user' if i % 2 else 'assistant', content='x' * size)
+            for i, size in enumerate(sizes)]
 
 
-def test_unread_and_batches():
-    messages = [ChatMessage(id=f'm{i}', role='user', content='word ' * 700) for i in range(5)]  # 1000 tokens each
-    memories = Memories(id='c')
-    assert [m.id for m in unread(messages, memories, until=3)] == ['m0', 'm1', 'm2']
-    memories.read_until = 'm1'
-    assert [m.id for m in unread(messages, memories, until=3)] == ['m2']
-    assert unread(messages, memories, until=1) == []
-    groups = batches([(m, m.content) for m in messages], limit=2500)
-    assert [[m.id for m, _ in g] for g in groups] == [['m0', 'm1'], ['m2', 'm3'], ['m4']]
+def ids(batches) -> list[list[str]]:
+    return [[m.id for m in batch] for batch in batches]
 
 
-# --- applying and undoing --------------------------------------------------------------------
+def test_what_to_read(monkeypatch):
+    monkeypatch.setattr(memory_module, 'BATCH_MIN', 30)
+    monkeypatch.setattr(memory_module, 'BATCH_MAX', 40)
+    chat = messages(10, 10, 15, 20, 5, 10)
+    size = len  # (a message costs its length here)
 
-def proposal(memories: Memories, *titles: str):
-    book = memories.editable.model_copy(deep=True)
-    for title in titles:
-        add_memory(book, taken=memories.taken, comment=title, key=[title], content=f'About {title}.')
-    return book
+    def read(memory=None, until=6, left_out=0):
+        return ids(to_read(chat, memory or Memory(id='c'), until=until, left_out=left_out,
+                           cost=lambda m: size(m.content)))
 
-
-def test_updates_are_applied_then_undone_when_their_messages_go():
-    memories = Memories(id='c')
-    memories.propose('m0', 'm3', proposal(memories, 'Brann'))
-    assert memories.changes().summary == '1 new' and memories.last_read == 'm3' and memories.read_until == ''
-    memories.propose('m4', 'm5', proposal(memories, 'Oona'))  # generated again before your next message
-    assert memories.pending.first == 'm0' and memories.changes().summary == '2 new'
-    assert memories.apply_pending()
-    assert [e.comment for e in memories.book.sorted_entries()] == ['Brann', 'Oona'] and memories.read_until == 'm5'
-    assert not memories.apply_pending()
-
-    memories.propose('m6', 'm9', proposal(memories, 'Ford'))
-    memories.apply_pending()
-    memories.propose('m10', 'm12', proposal(memories, 'Storm'))  # pending
-
-    assert not memories.forget({'m13', 'm14'})  # messages it hadn't read: nothing to undo
-    assert memories.forget({'m8', 'm9', 'm10', 'm11', 'm12', 'm13'})
-    assert memories.pending is None
-    assert [e.comment for e in memories.book.sorted_entries()] == ['Brann', 'Oona'] and memories.read_until == 'm5'
-    memories.forget({f'm{i}' for i in range(14)})
-    assert memories.book.entries == {} and memories.read_until == '' and memories.history == []
+    # Read ahead: once the oldest unread messages add up to BATCH_MIN, BATCH_MAX at most a batch
+    assert read() == [['m0', 'm1', 'm2'], ['m3', 'm4', 'm5']]
+    assert read(until=5) == [['m0', 'm1', 'm2']]                   # (the rest: 25, not enough yet)
+    assert read(until=2) == []
+    assert read(until=2, left_out=1) == [['m0', 'm1']]             # one has left the prompt: read now
+    assert read(until=5, left_out=None) == [['m0', 'm1', 'm2'], ['m3', 'm4']]  # asked for: all of them
+    read_some = Memory(id='c', steps=[MemoryStep(first='m0', last='m2')])
+    assert read(read_some) == [['m3', 'm4', 'm5']] and read(read_some, until=5) == []
+    assert ids(to_read(messages(100, 5), Memory(id='c'), until=2, left_out=None,
+                       cost=lambda m: size(m.content))) == [['m0'], ['m1']]  # (one too long: a batch of its own)
 
 
-def test_changes_compare_with_the_memories_in_use():
-    memories = Memories(id='c')
-    memories.propose('m0', 'm1', proposal(memories, 'Brann', 'Oona'))
-    memories.apply_pending()
-    book = memories.book.model_copy(deep=True)
-    book.entries['0'].content = 'Brann moved away.'
-    book.remove_entry(1)
-    add_memory(book, taken=memories.taken, comment='Ford', key=['ford'], content='A ford.')
-    memories.propose('m2', 'm3', book)
-    changes = memories.changes()
-    assert (changes.added, changes.changed, changes.removed) == (['2'], ['0'], ['1'])
-    assert changes.summary == '1 new, 1 changed, 1 removed'
+# --- the answer ---------------------------------------------------------------------------------
+
+def known() -> MemoryState:
+    return MemoryState(
+        state={'clothing': 'A grey cloak', 'condition': 'A cut on the arm'},
+        met=[Acquaintance(name='the hooded stranger', who='Follows Mira.')],
+        plotlines=[Plotline(id=1, title='The moon curse', status='Mira seeks a cure.', involves=['Mira']),
+                   Plotline(id=3, title='The debt', status='Mira owes Oona.')],
+        people=[Person(id=2, name='Oona', keys=['Oona', 'the herbalist'], text='A herbalist.')],
+        last_plotline_id=3, last_person_id=2)
+
+
+def test_the_answer_checked_and_applied():
+    before = known()
+    changes, notes = changes_from(answer(
+        events=[{'day': 2, 'title': 'Brann at the ford', 'text': 'Brann ferries Mira across.'},
+                {'day': 9, 'title': 'Odd day', 'text': 'A day these messages aren\'t on.'}],
+        people=[{'id': None, 'name': 'Brann', 'text': 'A ferryman.', 'keys': ['the ferryman', 'Brann']},
+                {'id': 2, 'name': 'Oona', 'text': 'A herbalist who owes Brann.', 'keys': []},
+                {'id': 7, 'name': 'Ghost', 'text': '?', 'keys': []}],
+        met=[{'name': 'Kael', 'was': 'the hooded stranger', 'who': 'A ranger who follows Mira.'},
+             {'name': 'Brann', 'was': None, 'who': 'The ferryman.'}],
+        plotlines={'open': [{'title': 'The road south', 'status': 'Mira heads south.', 'involves': ['Mira']}],
+                   'update': [{'id': 1, 'status': 'Oona knows a cure.'}, {'id': 5, 'status': '?'}],
+                   'close': [{'id': 3, 'ending': 'Mira paid Oona back.'}]},
+        state={'clothing': None, 'condition': '', 'mood': 'happy'}), before, days=[1, 2])
+    assert notes == [
+        'events: "Odd day" has no day of these messages (9): day 2',
+        'people: there is no entry 7 (Ghost): left out',
+        'plotlines: there is no open plotline 5 to update',
+        'state: there is no field "mood": left out',
+    ]
+    after = memory_module.apply_changes(before, changes)
+    assert before == known()  # (as it was)
+    assert [(p.id, p.name, p.keys, p.text) for p in after.people] == [
+        (2, 'Oona', ['Oona'], 'A herbalist who owes Brann.'),            # updated whole (its name: a key)
+        (3, 'Brann', ['Brann', 'the ferryman'], 'A ferryman.')]           # new: the next id never used
+    assert [(m.name, m.who) for m in after.met] == [('Kael', 'A ranger who follows Mira.'), ('Brann', 'The ferryman.')]
+    assert [(p.id, p.title, p.status) for p in after.plotlines] == [
+        (1, 'The moon curse', 'Oona knows a cure.'), (4, 'The road south', 'Mira heads south.')]  # (never 3 again)
+    assert [(e.id, e.day, e.title, e.text) for e in after.events] == [
+        (1, 2, 'Brann at the ford', 'Brann ferries Mira across.'), (2, 2, 'Odd day', 'A day these messages aren\'t on.'),
+        (3, 2, 'The debt: how it ended', 'Mira paid Oona back.')]  # (a plotline that ends: an event)
+    assert after.state == {'clothing': 'A grey cloak', 'condition': ''}  # ("": nothing anymore; null: unchanged)
+    assert changes.summary(before) == ('2 events, 1 new person, 1 person updated, 1 character met, 1 plotline opened, '
+                                       '1 plotline moved on, 1 plotline ended, Condition changed')
+    assert MemoryChanges().summary(before) == ''
+
+
+def test_values_of_the_wrong_type():
+    fields = [*DEFAULT_FIELDS, StateField(name='Gold', type='number'), StateField(name='Cursed', type='yes/no'),
+              StateField(name='Mood', type='choice', choices=['calm', 'angry'])]
+    changes, notes = changes_from(answer(state={'gold': '12', 'cursed': True, 'mood': 'sad', 'clothing': 4}),
+                                  MemoryState(), days=[1], fields=fields)
+    assert changes.state == {'cursed': True}
+    assert notes == ['state: Gold can\'t be \'12\': left as it was', 'state: Mood can\'t be \'sad\': left as it was',
+                     'state: Clothing can\'t be 4: left as it was']
+    assert changes_from({'events': 'none', 'plotlines': [1]}, MemoryState(), days=[1]) == (MemoryChanges(), [])
+
+
+def test_reading_the_answer():
+    data = {'events': []}
+    assert read_answer(json.dumps(data)) == data
+    assert read_answer(f'Sure:\n```json\n{json.dumps(data)}\n```') == data
+    assert read_answer(f'<think>{{"no": 1}} hmm</think>\nHere it is: {json.dumps(data)} Done.') == data
+    with pytest.raises(MemoryCallError, match='valid JSON'):
+        read_answer('{"events": [')
+    with pytest.raises(MemoryCallError, match='no JSON object'):
+        read_answer('[1, 2]')
+
+
+def test_steps_replayed_forgotten_and_forked():
+    def step(first, last, name):
+        return MemoryStep(first=first, last=last, changes=MemoryChanges(
+            people=[Person(id=len(name), name=name)], met=[{'name': name}]))
+    memory = Memory(id='c', steps=[step('a', 'b', 'Al'), step('c', 'd', 'Bea'), step('e', 'f', 'Cyrus')])
+    assert [p.name for p in memory.now().people] == ['Al', 'Bea', 'Cyrus'] and memory.read_until == 'f'
+    assert memory.in_effect(list('abcdefg'), left_out=0) == 0
+    assert memory.in_effect(list('abcdefg'), left_out=3) == 2  # (once its first message has left the prompt)
+    fork = memory.until(list('abcde'), new_id='fork')
+    assert (fork.id, [s.last for s in fork.steps]) == ('fork', ['b', 'd'])  # (only the steps it has all of)
+    assert not memory.forget({'g'}) and len(memory.steps) == 3
+    assert memory.forget({'d', 'e', 'f', 'g'}) and [s.last for s in memory.steps] == ['b']  # (and those after)
+    assert [m.name for m in memory.now().met] == ['Al'] and replay(memory.steps) == memory.now()
+
+
+# --- the request --------------------------------------------------------------------------------
+
+def test_the_request():
+    state = known()
+    request, shape = memory_request(
+        char='Seraphina', user='Mira', scenario='The guardian of {{user}}.', persona='A healer.', memory=state,
+        lines=['Narrator (day 1): Oona waves.', 'Mira (day 2): Hello, herbalist.'], days=[1, 2],
+        lore=[('The ford', 'South of the glade.')],
+        modules=[('Combat', '// for me\nRecord every wound.'), ('Empty', '   ')])
+    system, material = request[0].content, request[1].content
+    assert system.startswith('You keep the memory of a long roleplay between Mira and Narrator.')
+    assert '  - clothing (text): what Mira wears, as last described' in system
+    assert '\nRecord every wound.\n' in system and 'for me' not in system  # (a module's, its comments out)
+    assert system.endswith('"state": {"clothing": null, "condition": null}}')
+    assert material.startswith('# Seraphina and the story\nThe guardian of Mira.\n\n# Mira, played by the user\n'
+                               'A healer.\n\n# Already in the lore books (the entries these messages bring in)\n'
+                               'The ford\nSouth of the glade.\n')
+    assert '## Mira\n- Clothing: A grey cloak\n- Condition: A cut on the arm' in material
+    assert '- the hooded stranger: Follows Mira.' in material
+    assert '[id 1] The moon curse: Mira seeks a cure. (involves Mira)\n[id 3] The debt: Mira owes Oona.' in material
+    assert '[id 2] Oona (keys: Oona, the herbalist)\nA herbalist.' in material  # (named: by a key)
+    assert material.endswith('# Messages to remember\nNarrator (day 1): Oona waves.\n\nMira (day 2): Hello, herbalist.')
+
+    props = shape['properties']
+    assert shape['required'] == ['events', 'people', 'met', 'plotlines', 'state']
+    assert shape['additionalProperties'] is False
+    assert props['events']['items']['properties']['day'] == {'type': 'integer', 'enum': [1, 2]}
+    assert props['people']['items']['properties']['id'] == {'type': ['integer', 'null'], 'enum': [2, None]}
+    assert props['met']['items']['properties']['was'] == {'type': ['string', 'null'],
+                                                          'enum': ['the hooded stranger', None]}
+    assert props['plotlines']['properties']['close']['items']['properties']['id'] == {'type': 'integer',
+                                                                                      'enum': [1, 3]}
+    assert props['state']['properties'] == {'clothing': {'type': ['string', 'null']},
+                                            'condition': {'type': ['string', 'null']}}
+
+    # Nothing yet: no ids to name
+    request, shape = memory_request(char='S', user='M', scenario='', persona='', memory=MemoryState(),
+                                    lines=['M (day 1): Hi.'], days=[1])
+    props = shape['properties']
+    assert props['people']['items']['properties']['id'] == {'type': 'null'}
+    assert props['plotlines']['properties']['update']['maxItems'] == 0
+    assert '# People\n(none yet)' in request[1].content and '(no scenario)' in request[1].content
+    request, _ = memory_request(char='S', user='M', scenario='', persona='', memory=known(),
+                                lines=['M (day 1): Hi.'], days=[1])
+    assert '# People\n(none of those known so far is named in these messages)' in request[1].content
 
 
 # --- in the app --------------------------------------------------------------------------------
 
-# A context with room for 3 messages, half the rest kept for memories: 390 tokens, before the day count's
+# A context with room for 3 messages, half the rest kept for the memory: 390 tokens, before the day count's
 # instruction (days.py) took 79 of them; as much room left for the chat with it
 TINY = 567
 
@@ -141,7 +223,7 @@ def make_chat(tmp_path, *, context=600, scenario=''):
     character, persona = new_character('Seraphina'), new_persona('Mira')
     character.first_messages = ['*Seraphina kneels beside {{user}}.*']
     character.scenario = scenario
-    character.summary = 'Just for the list.'  # only for the user: never sent, to memory calls either
+    character.summary = 'Just for the list.'  # only for the user: never sent, to the memory either
     character.description = 'Nor this.'
     characters.save(character)
     personas.save(persona)
@@ -156,8 +238,13 @@ def make_chat(tmp_path, *, context=600, scenario=''):
     return conversations, conversations.start(character, persona)
 
 
-ADD_BRANN = json.dumps([{'action': 'add', 'title': 'Brann the ferryman', 'keys': ['Brann'],
-                         'text': 'Brann, a gruff ferryman, owes Mira a favour.'}])
+ADD_BRANN = json.dumps(answer(
+    events=[{'day': 1, 'title': 'Brann ferries Mira', 'text': 'Brann, a gruff ferryman, takes Mira across the river.'}],
+    people=[{'id': None, 'name': 'Brann', 'text': 'A gruff ferryman who owes Mira a favour.', 'keys': ['the ferryman']}],
+    met=[{'name': 'Brann', 'was': None, 'who': 'The ferryman who owes Mira a favour.'}],
+    plotlines={'open': [{'title': 'Brann\'s favour', 'status': 'Brann owes Mira one.', 'involves': ['Brann']}],
+               'update': [], 'close': []},
+    state={'clothing': 'A wet travelling cloak', 'condition': None}))
 
 
 def the(user, marker):
@@ -178,6 +265,15 @@ async def settled(user) -> None:
     raise AssertionError('still busy')
 
 
+async def memory_settled(conversations, conversation_id, steps: int) -> None:
+    for _ in range(150):
+        await asyncio.sleep(0.03)
+        if len(conversations.memories.get(conversation_id).steps) >= steps:
+            await asyncio.sleep(0.05)
+            return
+    raise AssertionError(f'the memory has fewer than {steps} steps')
+
+
 LONG = 'We talked for a long time about the river, the ferry and the old roads. ' * 4  # about 85 tokens
 
 
@@ -194,100 +290,163 @@ def marker_state(user) -> tuple[str, str, bool, bool]:
     return message_id, label, 'memory-threaded' in column.classes, 'memory-pulsing' in column.classes
 
 
-async def test_memories_after_old_messages_leave_the_prompt(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for memories)
+@pytest.fixture
+def small_batches(monkeypatch):
+    monkeypatch.setattr(memory_module, 'BATCH_MIN', 100)
+    monkeypatch.setattr(memory_module, 'BATCH_MAX', 200)
+
+
+async def test_the_memory_reads_ahead_in_the_background(tmp_path, fake_model, small_batches):
+    conversations, conversation = make_chat(tmp_path, context=50_000)  # (everything fits: read ahead)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Hello.')  # all of it still fits: no memories
-        assert fake_model.memory_calls == []
-        await user.should_not_see(marker='memory-status')
-
-        assert marker_state(user) == ('', '', False, False)  # nothing read yet: no line
+        await send(user, 'Hello.')  # not enough to read yet
+        assert fake_model.memory_calls == [] and marker_state(user) == ('', '', False, False)
 
         fake_model.memory_gate = asyncio.Event()
-        user.find(marker='chat-input').type(LONG + 'Brann helped me cross.')
-        user.find(marker='send').click()
-        await user.should_see(marker='memory-writing')  # after the reply
-        await user.should_see('Rest now.')
-        await user.should_see('Generating memories from 3 messages')
-        assert not the(user, 'chat-input').enabled and the(user, 'send').props['icon'] == 'stop'
-        first_reply = conversations.load(conversation.id).messages[2].id
-        # The line is already where the memories will read up to (the greeting, Hello and the first reply).
-        assert marker_state(user) == (first_reply, 'Generating memories up to here…', True, True)
+        fake_model.replies = [Reply(text='Day 2 — The ford\n\n*Brann poles the ferry across.*')]
+        await send(user, LONG + 'Brann helped me cross.')
+        await user.should_see('Updating the memory from 4 messages')
+        assert the(user, 'chat-input').enabled  # (the chat isn't held up)
+        saved = conversations.load(conversation.id)
+        mine = saved.messages[3]  # (the greeting, Hello, its reply, and this one: not the last reply, which can change)
+        assert marker_state(user) == (mine.id, 'Reading up to here…', True, True)
         fake_model.memory_gate.set()
-        await settled(user)
-        await user.should_see('Memories generated from 3 messages: 1 new.')
-        await user.should_not_see(marker='memory-writing')
-        assert marker_state(user) == (
-            first_reply, 'Memories generated up to here: added with your next message', True, False)
-        user.find(marker='memory-show').click()  # scrolls up to the line (in the browser)
+        await user.should_see('Memory updated from 4 messages: 1 event, 1 new person, 1 character met, '
+                              '1 plotline opened, Clothing changed.')
+        assert marker_state(user) == (mine.id, 'Remembered up to here', True, False)
 
         [call] = fake_model.memory_calls
-        assert call[1].content.split('# Messages to remember\n')[1].startswith('Seraphina: *Seraphina kneels')
-        memories = conversations.memories.get(conversation.id)
-        assert memories.book.entries == {} and memories.pending is not None  # not applied yet
+        lines = call[1].content.split('# Messages to remember\n')[1]
+        assert lines.startswith('Narrator (day 1): *Seraphina kneels beside Mira.*\n\nMira (day 1): Hello.\n\n')
+        assert lines.endswith(f'Mira (day 1): {LONG}Brann helped me cross.')
+        [params] = fake_model.memory_params
+        assert params.response_format['type'] == 'json_schema' and params.max_tokens == 32_000
+        assert params.response_format['json_schema']['schema']['properties']['state']['required'] == \
+            ['clothing', 'condition']
+        memory = conversations.memories.get(conversation.id)
+        [step] = memory.steps
+        assert (step.first, step.last, step.count) == (saved.messages[0].id, mine.id, 4)
+        assert [p.name for p in memory.now().people] == ['Brann']
 
-        # Review: the update shows, and can be edited.
-        user.find(marker='memory-review').click()
-        await user.should_see(marker='memories-pending')
-        await user.should_see('New memories: 1 new')
-        with user.scope(marker='memory-0'):
-            await user.should_see('New')
-            the(user, 'memory-text').set_value('Brann owes Mira a favour since she set his wrist.')
-        conversations.memories.flush()
-        assert conversations.memories.get(conversation.id).pending.proposed.entries['0'].content.endswith('wrist.')
-
-        # Posting the next message applies it, before the reply's prompt is built.
-        await user.open(f'/conversations/{conversation.id}')
-        await user.should_see('Memories generated from 3 messages: 1 new.')
-        assert marker_state(user)[0] == first_reply  # the same after reopening the page
+        # Going on: the next batch sees the memory as this one left it (Brann: named, so shown)
         await send(user, 'Where is Brann now?')
-        await user.should_not_see('Memories generated from 3 messages: 1 new.')
-        memories = conversations.memories.get(conversation.id)
-        assert memories.book.entries['0'].comment == 'Brann the ferryman'  # applied
-        assert memories.changes().summary == ''  # (more messages left the prompt since: nothing new in them)
-        prompt = conversations.prompts.get(conversation.id, conversations.load(conversation.id).messages[-2].id)
-        assert any(p.kind == 'memory' and 'set his wrist' in p.content for p in prompt.parts)
-        assert prompt.report.memories[0].reason == 'keyword "Brann" in the last message'
+        await send(user, LONG)
+        await memory_settled(conversations, conversation.id, 2)
+        second = fake_model.memory_calls[1][1].content
+        assert '[id 1] Brann (keys: Brann, the ferryman)' in second and '- Brann: The ferryman' in second
+        assert '- Clothing: A wet travelling cloak' in second
+        assert 'Narrator (day 2): Day 2 — The ford' in second  # (the day each message starts on)
+        assert conversations.memories.get(conversation.id).steps[1].count == 4  # (from the reply it left out)
+        await user.should_see('Memory checked from 4 messages: nothing new to keep.')
+
+        user.find(marker='memory-review').click()  # See: the Memory page
+        await user.should_see(marker='memory-intro')
+        await user.should_see('A wet travelling cloak')
+        await user.should_see('Brann\'s favour')
+        await user.should_see('Also: the ferryman')
+        await user.should_see('Brann ferries Mira')
+        await user.should_see('Messages 1–4')
 
 
-async def test_what_comes_in_by_itself_follows_only_at_the_end(tmp_path, fake_model, monkeypatch):
-    """A reply, then the memories' notices: the page shows them only while you're at the end of the chat, as you
-    left it (FOLLOW_JS notes it as you scroll): the reply from its start, not the end of the page; the memories,
-    being generated then generated, don't scroll to the end. Sending does, whatever."""
-    from rpapp.ui import chat_page
-    sent = []
-    monkeypatch.setattr(chat_page.ChatPage, '_js', lambda self, code: sent.append(code))
-    to_end = 'window.scrollTo({top: document.body.scrollHeight})'
-    conversations, conversation = make_chat(tmp_path, context=TINY)
+async def test_messages_leaving_the_prompt_are_read_at_once(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (room for 3 messages)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Hello.')
+        assert fake_model.memory_calls == []
+        await send(user, LONG + 'Brann helped me cross.')  # (the first ones leave: read now, few as they are)
+        await memory_settled(conversations, conversation.id, 1)
+        assert len(fake_model.memory_calls) == 1
+        await user.should_see('Memory checked from 4 messages: nothing new to keep.')
+
+
+async def test_update_now_and_undo_by_deleting(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=50_000, scenario='The guardian of the glade.')
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await user.should_see(marker='chat-input')
-        assert chat_page.FOLLOW_JS in sent  # (following, as it opens at the end)
+        await send(user, 'Brann helped me cross the river.')
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Memory updated from 2 messages')
+        # It read everything but the last reply, which can still change: the line is above that reply.
+        [call] = fake_model.memory_calls
+        assert call[1].content.endswith('Mira (day 1): Brann helped me cross the river.')
+        assert '# Seraphina and the story\nThe guardian of the glade.' in call[1].content  # what the AI knows
+        assert 'Just for the list' not in call[1].content and 'Nor this' not in call[1].content  # only for you
+        mine = conversations.load(conversation.id).messages[1]
+        assert marker_state(user)[:2] == (mine.id, 'Remembered up to here')
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Nothing new to read: the memory has read every message so far, except the last '
+                              'reply, while you can still change it.')
+
+        # Deleting the messages it read undoes it.
+        with user.scope(marker=f'message-{mine.id}'):
+            choose(user, 'menu-delete')
+        await user.should_see(marker='confirm-dialog')
+        with user.scope(marker='confirm-dialog'):
+            user.find(kind=ui.button, content='Delete').click()
+        await user.should_not_see(marker=f'message-{mine.id}')
+        assert conversations.memories.get(conversation.id).steps == []
+        assert marker_state(user) == ('', '', False, False)  # the line went with them
+
+        # Editing a message changes nothing.
+        await send(user, 'Again.')
+        user.find(marker='menu-update-the-memory-now').click()
+        await memory_settled(conversations, conversation.id, 1)
+        before = conversations.memories.get(conversation.id).model_dump()
+        c = conversations.load(conversation.id)
+        c.edit(c.messages[0].id, 'Edited.')
+        conversations.save(c)
+        assert conversations.memories.get(conversation.id).model_dump() == before
+
+
+async def test_when_it_fails(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Hello.')
 
+        fake_model.memory_answers = [Reply(text='{"events": [{"day": 1, "ti', finish_reason='length')]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length (32,000 tokens, '
+                              'thinking included): raise it in Settings › Memory.')
+        await user.should_see(marker='memory-retry')
+        assert conversations.memories.get(conversation.id).steps == []
+
+        fake_model.memory_answers = ['Not JSON at all.']
+        user.find(marker='memory-retry').click()
+        await user.should_see('The memory wasn\'t updated: The answer had no JSON object in it.')
+
+        # A server that refuses the answer's shape is asked again without it
+        fake_model.memory_error, fake_model.memory_error_status = 'response_format isn\'t supported', 400
+        calls = len(fake_model.memory_calls)
+        user.find(marker='memory-retry').click()
+        await user.should_see('The memory wasn\'t updated: response_format isn\'t supported')  # (failed twice)
+        assert len(fake_model.memory_calls) == calls + 2
+        assert fake_model.memory_params[-2].response_format and fake_model.memory_params[-1].response_format is None
+        fake_model.memory_error, fake_model.memory_error_status = 'Rate limited.', 429
+        calls = len(fake_model.memory_calls)
+        user.find(marker='memory-retry').click()
+        await user.should_see('The memory wasn\'t updated: Rate limited.')
+        assert len(fake_model.memory_calls) == calls + 1  # (not asked again: the shape wasn't the problem)
+
+
+async def test_stopping_it(tmp_path, fake_model):
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Hello.')
         fake_model.memory_gate = asyncio.Event()
-        del sent[:]
-        user.find(marker='chat-input').type(LONG + 'Brann helped me cross.')
-        user.find(marker='send').click()
-        await user.should_see('Generating memories from 3 messages')
-        reply = conversations.load(conversation.id).messages[-1]
-        box = next(e for e in user.client.layout.descendants() if f'message-{reply.id}' in e._markers)
-        sending, *rest = [code for code in sent if to_end in code or 'rpFollowing' in code]
-        assert to_end in sending  # (sent: to the end, to see "Replying…")
-        assert rest == [chat_page.FOLLOW_REPLY_JS % {'box': box.id}]  # (in: from its start, if following)
-
-        del sent[:]
-        fake_model.memory_gate.set()
-        await settled(user)
-        await user.should_see('Memories generated from 3 messages: 1 new.')
-        assert [code for code in sent if to_end in code or 'rpFollowing' in code] == \
-            [chat_page.FOLLOW_REPLY_JS % {'box': 'null'}]  # (to the end, only if you're there)
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see(marker='memory-writing')
+        user.find(marker='memory-stop').click()
+        await user.should_see('You stopped the memory.')
+        assert conversations.memories.get(conversation.id).steps == []
 
 
-async def test_memory_calls_know_what_the_lore_books_say(tmp_path, fake_model):
+async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model):
     """The entries the messages bring in, as a reply would get them: the character's books and the persona's,
     those always in, all the messages scanned whatever the scan depth. Not the others, nor those switched off."""
     from rpapp.lorebooks import lore_book_store
@@ -312,18 +471,16 @@ async def test_memory_calls_know_what_the_lore_books_say(tmp_path, fake_model):
     personas.save(mira)
     settings = SettingsStore(tmp_path)
     s = settings.load()
-    s.lore.scan_depth = 1  # (a reply would only look in the last message: a memory call, in all it reads)
+    s.lore.scan_depth = 1  # (a reply would only look in the last message: the memory, in all it reads)
     settings.save(s)
-    fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Brann helped me cross the river.')
-        user.find(marker='menu-generate-memories-now').click()
-        await settled(user)
-        await user.should_see('Memories generated from 2 messages: 1 new.')
+        user.find(marker='menu-update-the-memory-now').click()
+        await memory_settled(conversations, conversation.id, 1)
     [call] = fake_model.memory_calls
     known = call[1].content.split('# Already in the lore books (the entries these messages bring in)\n')[1] \
-        .split('# Memory so far')[0]
+        .split('# Where things stood')[0]
     assert 'The glade\nThe glade is sacred.' in known                          # always in
     assert 'The ford\nThe ford crosses the river south of the glade.' in known  # a keyword in the last message
     assert 'Kneeling\nSeraphina kneels only to the wounded.' in known           # in the first one (the greeting)
@@ -332,110 +489,58 @@ async def test_memory_calls_know_what_the_lore_books_say(tmp_path, fake_model):
     assert 'the lore books already say' in call[0].content
 
 
-async def test_generate_now_and_undo_by_deleting(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=50_000, scenario='The guardian of the glade.')
-    fake_model.memory_answers = [ADD_BRANN]
-    async with user_simulation(build_root(tmp_path)) as user:
-        await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Brann helped me cross the river.')
-        user.find(marker='menu-generate-memories-now').click()
-        await settled(user)
-        await user.should_see('Memories generated from 2 messages: 1 new.')
-        # It read everything but the last reply, which can still change: the line is above that reply.
-        [call] = fake_model.memory_calls
-        assert call[1].content.endswith('Mira: Brann helped me cross the river.')
-        assert '# Seraphina and the story\nThe guardian of the glade.' in call[1].content  # what the AI knows
-        assert 'Just for the list' not in call[1].content and 'Nor this' not in call[1].content  # only for you
-        mine = conversations.load(conversation.id).messages[1]
-        assert marker_state(user)[:3] == (
-            mine.id, 'Memories generated up to here: added with your next message', True)
-
-        await send(user, 'Thanks.')  # applies it
-        memories = conversations.memories.get(conversation.id)
-        assert list(memories.book.entries) == ['0']
-        assert marker_state(user) == (mine.id, 'Remembered up to here', False, False)  # it stays
-
-        user.find(marker='menu-generate-memories-now').click()
-        await settled(user)
-        await user.should_see('Memories checked from 2 messages: nothing new to remember.')
-        user.find(marker='menu-generate-memories-now').click()
-        await user.should_see('Nothing new to remember')
-
-        # Deleting the messages it learnt from undoes it.
-        saved = conversations.load(conversation.id)
-        mine = saved.messages[1]
-        with user.scope(marker=f'message-{mine.id}'):
-            choose(user, 'menu-delete')
-        await user.should_see(marker='confirm-dialog')
-        with user.scope(marker='confirm-dialog'):
-            user.find(kind=ui.button, content='Delete').click()
-        await user.should_not_see(marker=f'message-{mine.id}')
-        memories = conversations.memories.get(conversation.id)
-        assert memories.book.entries == {} and memories.read_until == '' and memories.pending is None
-        assert marker_state(user) == ('', '', False, False)  # the line went with them
-
-        # Editing a message changes nothing.
-        before = conversations.memories.get(conversation.id).model_dump()
-        greeting = conversations.load(conversation.id).messages[0]
-        c = conversations.load(conversation.id)
-        c.edit(greeting.id, 'Edited.')
-        conversations.save(c)
-        assert conversations.memories.get(conversation.id).model_dump() == before
-
-
-async def test_memories_page(tmp_path, fake_model):
+async def test_the_memory_page(tmp_path, fake_model):
     conversations, conversation = make_chat(tmp_path, context=50_000)
+    c = conversations.load(conversation.id)
+    for text in ('Hello.', 'Hi.', 'Again.'):
+        c.add('user' if c.messages[-1].role == 'assistant' else 'assistant', text)
+    conversations.save(c)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}/memories')
-        await user.should_see(marker='memories-empty')
-        user.find(marker='memory-add').click()
-        await user.should_see(marker='memory-0')
-        with user.scope(marker='memory-0'):
-            the(user, 'memory-title').set_value('The silver amulet')
-            the(user, 'memory-keys').set_value(['amulet'])
-            the(user, 'memory-text').set_value('Seraphina gave Mira a silver amulet.')
-        conversations.memories.flush()
-        entry = conversations.memories.get(conversation.id).book.entries['0']
-        assert (entry.comment, entry.key, entry.content) == ('The silver amulet', ['amulet'],
-                                                             'Seraphina gave Mira a silver amulet.')
-        with user.scope(marker='memory-0'):
-            user.find(marker='memory-delete').click()
-        await user.should_see(marker='confirm-dialog')
-        with user.scope(marker='confirm-dialog'):
-            user.find(kind=ui.button, content='Delete').click()
-        await user.should_see(marker='memories-empty')
+        await user.should_see(marker='memory-empty')
 
-
-async def test_removed_and_changed_memories_can_be_kept(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=50_000)
-    memories = conversations.memories.get(conversation.id)
-    memories.propose('a', 'b', proposal(memories, 'Brann', 'Oona'))
-    memories.apply_pending()
-    book = memories.book.model_copy(deep=True)
-    book.entries['0'].content = 'Brann moved away.'
-    book.remove_entry(1)
-    memories.propose('c', 'd', book)
-    conversations.memories.save(memories)
-    async with user_simulation(build_root(tmp_path)) as user:
+        before = MemoryState()
+        first, _ = changes_from(json.loads(ADD_BRANN), before, days=[1])
+        second, notes = changes_from(answer(events=[{'day': 1, 'title': 'Oona arrives', 'text': 'She brings herbs.'}],
+                                            people=[{'id': 9, 'name': 'Nobody', 'text': '', 'keys': []}]),
+                                     memory_module.apply_changes(before, first), days=[1])
+        memory = conversations.memories.get(c.id)
+        memory.steps = [MemoryStep(first=c.messages[0].id, last=c.messages[1].id, count=2, changes=first),
+                        MemoryStep(first=c.messages[2].id, last=c.messages[3].id, count=2, changes=second, notes=notes)]
+        conversations.memories.save(memory)
         await user.open(f'/conversations/{conversation.id}/memories')
-        await user.should_see('New memories: 1 changed, 1 removed')
-        with user.scope(marker='memory-0'):
-            await user.should_see('Changed')
-            await user.should_see('About Brann.')  # what it was before
-            user.find(marker='memory-undo').click()
-        await user.should_not_see(marker='memory-undo')
-        user.find(marker='memory-keep').click()
-        await user.should_not_see(marker='memory-keep')
-        conversations.memories.flush()
-        assert conversations.memories.get(conversation.id).changes().summary == ''
+        await user.should_see('4 messages read so far, up to day 1')
+        with user.scope(marker='memory-state'):
+            await user.should_see('Mira')
+            await user.should_see('A wet travelling cloak')
+            await user.should_see('(not known yet)')
+        with user.scope(marker='memory-met'):
+            await user.should_see('The ferryman who owes Mira a favour.')
+        with user.scope(marker='memory-plotlines'):
+            await user.should_see('Brann\'s favour')
+            await user.should_see('With Brann')
+        with user.scope(marker='memory-people'):
+            await user.should_see('A gruff ferryman who owes Mira a favour.')
+        with user.scope(marker='memory-events'):
+            await user.should_see('Day 1')
+            await user.should_see('Oona arrives')
+        with user.scope(marker='memory-step-1'):
+            await user.should_see('Messages 3–4')
+            await user.should_see('1 event')
+            await user.should_see('people: there is no entry 9 (Nobody): left out')
+            await user.should_see('Read ahead')  # (its messages are all in the prompt still)
+        await user.should_see('The last 2 were read ahead: in effect once their messages leave the prompt.')
 
 
-async def test_deleting_the_conversation_deletes_its_memories(tmp_path, fake_model):
+async def test_deleting_the_conversation_deletes_its_memory(tmp_path, fake_model):
     conversations, conversation = make_chat(tmp_path)
-    memories = conversations.memories.get(conversation.id)
-    memories.propose('a', 'b', proposal(memories, 'Brann'))
-    conversations.memories.save(memories)
+    memory = conversations.memories.get(conversation.id)
+    memory.steps = [MemoryStep(first='a', last='b')]
+    conversations.memories.save(memory)
     path = conversations.memories.folder / f'{conversation.id}.json'
-    assert path.exists()
+    old = conversations.folder / 'memories' / f'{conversation.id}.json'  # (the memory before it: left as it was)
+    old.parent.mkdir()
+    old.write_text('{"book": {}}', encoding='utf-8')
+    assert path.exists() and path.parent.name == 'memory'
     conversations.delete(conversation.id)
-    assert not path.exists()
+    assert not path.exists() and not old.exists()

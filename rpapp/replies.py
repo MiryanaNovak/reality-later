@@ -34,10 +34,11 @@ message is the last one, continuing the scene is simply replying to it.
 Stopping cancels the request: providers that support it stop generating (and
 charging) too, since the reply is streamed underneath.
 
-Memories (see memory.py) are written by the same kind of background job,
-right after a reply when old messages have left the prompt, or when you ask.
-Only one job runs at a time per conversation: the chat page waits for the
-reply, then for the memories.
+The memory (see memory.py) is written by background jobs of its own, after a
+reply once there's a batch of messages to read (they're read ahead, before they
+leave the prompt), or when you ask. They don't hold the chat up: a reply can be
+written meanwhile. One memory job at a time per conversation; asked for again
+while one runs, it looks again once done.
 
 Summaries (compaction.py, with Settings › Compaction on) are written apart from
 those, quietly: after each reply, and when a chat is opened, those of the
@@ -84,15 +85,17 @@ from .conversations import ChatMessage, Conversation, ConversationStore
 from .descriptions import without_pictures
 from .lore import Meaning, activate
 from .lorebooks import LoreBook
+from .days import days_of
 from .memory import (
+    DEFAULT_FIELDS,
     DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
     MemoryCallError,
-    apply_changes,
-    batches,
-    memory_prompt,
-    parse_changes,
-    unread,
+    MemoryStep,
+    changes_from,
+    memory_request,
+    read_answer,
+    to_read,
 )
 from .presets import PromptPreset, chat_preset
 from .profiles import ProfileStore
@@ -106,6 +109,7 @@ from .prompts import (
 )
 from .settings import Settings, SettingsStore
 from .storage import JsonStore, StoredModel
+from .tokens import estimate
 
 if TYPE_CHECKING:
     from .characters import Character
@@ -169,20 +173,22 @@ class ReplyRecord(StoredModel):
 class Job:
     """One reply (or one memory update) being written, or that was."""
     conversation_id: str
-    reply_to: str                        # id of the message replied to (memories: the last message then)
+    reply_to: str                        # id of the message replied to (the memory: the last message then)
                                          # ('' for the first message of a chat, when continuing the scene)
     version_of: str = ''                 # for another version of a reply: that reply's id
     extend: bool = False                 # that version: the one shown, extended
     continue_scene: bool = False         # no message of yours to reply to: a hidden instruction in your place
     kind: Literal['reply', 'memory'] = 'reply'
-    manual: bool = False                 # memories: asked for from the chat's menu
-    reading: list[str] = field(default_factory=list)  # memories: ids of the messages to read
+    manual: bool = False                 # the memory: asked for from the chat's menu
+    reading: list[str] = field(default_factory=list)  # the memory: ids of the messages to read
+    groups: list[list[str]] = field(default_factory=list)  # and in which batches
+    at: int = 0                          # the batch being read (counted from 0)
     task: asyncio.Task | None = None
     finished: bool = False
     message: ChatMessage | None = None   # the reply, once added to the conversation
     details: ReplyDetails | None = None
-    summary: str = ''                    # memories: '2 new, 1 changed' ('' for nothing new)
-    progress: str = ''                   # memories: '2 / 3' while reading in batches
+    summary: str = ''                    # the memory: '2 events, 1 new person' ('' for nothing new)
+    progress: str = ''                   # the memory: '2 / 3' while reading in batches
     vectorizing: bool = False            # a reply: vector search is vectorizing what isn't yet (vectors.py)
     note: str = ''                       # a reply: why vector search couldn't be used, if it was on
     error: str = ''
@@ -229,17 +235,29 @@ class Replies:
         self.lore_books = lore_books
         self.settings = settings
         self.connections = connections
-        self._jobs: dict[str, Job] = {}  # the latest job of each conversation, running or finished
+        self._jobs: dict[str, Job] = {}  # the latest reply of each conversation, running or finished
+        self._remembering: dict[str, Job] = {}  # the latest memory job of each conversation, running or finished
+        self._remember_again: set[str] = set()  # asked for again meanwhile: look again once done
         self._compacting: dict[str, asyncio.Task] = {}  # summaries being written, by conversation
         self._compact_again: set[str] = set()  # asked for again meanwhile: look again once done
 
     def running(self, conversation_id: str) -> Job | None:
+        """The reply being written for this conversation, if any."""
         job = self._jobs.get(conversation_id)
         return job if job and not job.finished else None
 
     def last(self, conversation_id: str) -> Job | None:
-        """The latest job for this conversation, running or finished (since the app started)."""
+        """The latest reply for this conversation, written or being written (since the app started)."""
         return self._jobs.get(conversation_id)
+
+    def remembering(self, conversation_id: str) -> Job | None:
+        """The memory job running for this conversation, if any."""
+        job = self._remembering.get(conversation_id)
+        return job if job and not job.finished else None
+
+    def last_memory(self, conversation_id: str) -> Job | None:
+        """The latest memory job for this conversation, running or finished (since the app started)."""
+        return self._remembering.get(conversation_id)
 
     def start(self, conversation_id: str, *, version_of: str = '', extend: bool = False,
               continue_scene: bool = False) -> Job:
@@ -269,46 +287,59 @@ class Replies:
         return job
 
     def start_memory(self, conversation_id: str, *, manual: bool) -> Job | None:
-        """Start writing memories from the messages they haven't read yet (None if there are none).
+        """Start writing the memory, from the messages it hasn't read yet (None if there's nothing to read now; the
+        job already running, if one is: it looks again once done).
 
-        Automatically (`manual` False): the messages that have left the prompt. When asked: all of them,
-        except the AI's last reply while it can still be changed.
+        Automatically (`manual` False): once there's a batch to read (memory.to_read()). When asked: all of them.
+        Never the AI's last reply while it can still be changed.
         """
-        if job := self.running(conversation_id):
+        if job := self.remembering(conversation_id):
+            self._remember_again.add(conversation_id)
             return job
         conversation = self.conversations.get(conversation_id)
         if conversation is None:
             return None
-        to_read = self.to_remember(conversation, manual=manual)
-        if not to_read:
+        groups = self.to_remember(conversation, manual=manual)
+        if not groups:
             return None
         job = Job(conversation_id, reply_to=conversation.messages[-1].id, kind='memory', manual=manual,
-                  reading=[m.id for m in to_read])
-        self._jobs[conversation_id] = job
-        job.task = asyncio.create_task(self._run(job), name=f'memories of {conversation_id}')
+                  reading=[m.id for group in groups for m in group], groups=[[m.id for m in g] for g in groups])
+        self._remembering[conversation_id] = job
+        self._remember_again.discard(conversation_id)
+        job.task = asyncio.create_task(self._run(job), name=f'memory of {conversation_id}')
         job.task.add_done_callback(lambda task: self._finish(job, task))
         return job
 
-    def to_remember(self, conversation: Conversation, *, manual: bool) -> list[ChatMessage]:
-        """The messages the memories should read now (see start_memory)."""
+    def to_remember(self, conversation: Conversation, *, manual: bool) -> list[list[ChatMessage]]:
+        """The batches of messages the memory should read now (see start_memory)."""
         settings = self.current_settings()
         if not settings.memory.enabled:
             return []
-        memories = self.conversations.memories.get(conversation.id)
+        memory = self.conversations.memories.get(conversation.id)
         messages = conversation.messages
-        if manual:
-            until = len(messages) - 1 if conversation.can_change_reply else len(messages)
-        else:
-            until = self._prompt(conversation, settings).report.messages_left_out
-        return unread(messages, memories, until=until)
+        until = len(messages) - 1 if conversation.can_change_reply else len(messages)
+        left_out = None if manual else self._prompt(conversation, settings).report.messages_left_out
+        return to_read(messages, memory, until=until, left_out=left_out,
+                       cost=lambda m: estimate(without_pictures(m.content)))
+
+    def messages_left_out(self, conversation: Conversation) -> int:
+        """How many of the conversation's messages have left the prompt (for the memory: memory.Memory.in_effect)."""
+        return self._prompt(conversation, self.current_settings()).report.messages_left_out
 
     def stop(self, conversation_id: str) -> None:
+        """Stop the reply being written."""
         if (job := self.running(conversation_id)) and job.task:
             job.task.cancel()
 
+    def stop_memory(self, conversation_id: str) -> None:
+        """Stop the memory job (the batches already read stay)."""
+        self._remember_again.discard(conversation_id)
+        if (job := self.remembering(conversation_id)) and job.task:
+            job.task.cancel()
+
     def stop_all(self) -> None:
-        """Cancel every running reply (when the app shuts down)."""
-        for job in list(self._jobs.values()):
+        """Cancel every running reply and memory job (when the app shuts down)."""
+        for job in [*self._jobs.values(), *self._remembering.values()]:
             if not job.finished and job.task:
                 job.task.cancel()
         for task in list(self._compacting.values()):
@@ -334,10 +365,17 @@ class Replies:
             job.stopped = True
         job.finished = True
         if job.kind == 'reply' and job.message and not job.version_of:
-            try:  # old messages may have left the prompt: write memories (before telling the page)
+            try:  # there may be a batch to read now (before telling the page)
                 self.start_memory(job.conversation_id, manual=False)
             except Exception:
-                log.exception('Starting memories failed')
+                log.exception('Starting the memory failed')
+        elif job.kind == 'memory' and not (job.error or job.stopped) and \
+                job.conversation_id in self._remember_again:
+            try:  # asked for again meanwhile: more may have come to read
+                self._remember_again.discard(job.conversation_id)
+                self.start_memory(job.conversation_id, manual=job.manual)
+            except Exception:
+                log.exception('Starting the memory again failed')
         if job.kind == 'reply' and job.message:
             try:  # an exchange may have become old enough to summarize
                 self.compact_soon(job.conversation_id)
@@ -372,8 +410,7 @@ class Replies:
         setup = chat_setup(settings, character, conversation)
         summaries = self.conversations.summaries.get(conversation.id) if settings.compaction.enabled else None
         prompt = build_prompt(conversation, character=character, persona=persona, settings=settings,
-                              connection=self._connection(setup), books=books,
-                              missing_books=missing, memories=self.conversations.memories.get(conversation.id).book,
+                              connection=self._connection(setup), books=books, missing_books=missing,
                               preset=chat_preset(setup.preset, self.presets) if self.presets else None,
                               preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning,
                               summaries=summaries.texts() if summaries is not None else None)
@@ -398,7 +435,6 @@ class Replies:
             if profile is not None:
                 names |= {profile.name, profile.title}
         meaning = await self.vectors.prepare(conversation, books=books, settings=settings, names=names,
-                                             memories=self.conversations.memories.get(conversation.id),
                                              busy=job._set_vectorizing)
         job.note = meaning.note if meaning else ''
         return meaning
@@ -484,10 +520,6 @@ class Replies:
         conversation = self.conversations.get(job.conversation_id)
         if conversation is None:
             raise MemoryCallError('The conversation was deleted.')
-        by_id = {m.id: m for m in conversation.messages}
-        if any(i not in by_id for i in job.reading):
-            raise MemoryCallError('The chat changed: some of the messages to read were deleted.')
-        to_read = [by_id[i] for i in job.reading]
         settings = self.current_settings()
         memory = settings.memory
         character = self.characters.get(conversation.character.id)
@@ -502,61 +534,85 @@ class Replies:
                 setup, character.title if character else conversation.character.title))
         connection = connection.model_copy(deep=True)
         connection.params.stop = []  # stop sequences are for chat replies
-        params = GenerationParams(
-            temperature=memory.temperature if memory.temperature is not None else DEFAULT_TEMPERATURE,
-            max_tokens=memory.max_tokens or DEFAULT_MAX_TOKENS)
+        max_tokens = memory.max_tokens or DEFAULT_MAX_TOKENS
+        temperature = memory.temperature if memory.temperature is not None else DEFAULT_TEMPERATURE
 
         persona = self.personas.get(conversation.persona.id)
         char = (character.name or character.title) if character else conversation.character.title
         user = (persona.name or persona.title) if persona else conversation.persona.title
-        names = {'user': user, 'assistant': char}
         preset = chat_preset(setup.preset, self.presets) if self.presets else None  # (its modules on: presets.py)
-        on = preset.modules_on(conversation.modules) if preset else []
-        modules, module_names = [m.memory_instructions for m in on], [m.name for m in on]
-
-        memories = self.conversations.memories.get(conversation.id)
-        last_read = memories.last_read
-        working = memories.editable.model_copy(deep=True)
-        groups = batches([(m, f'{names.get(m.role, "System")}: {without_pictures(m.content)}') for m in to_read])
+        modules = [(m.name, m.memory_instructions) for m in (preset.modules_on(conversation.modules) if preset else [])]
         books, _ = lore_books_for(character, persona, self.lore_books)
-        for number, group in enumerate(groups, start=1):
-            if len(groups) > 1:
-                job._set_progress(f'{number} / {len(groups)}')
-            known = await self._known_lore(books, [m for m, _ in group], settings=settings, names=names,
+        fields = DEFAULT_FIELDS
+        summaries = []
+        for number, group in enumerate(job.groups, start=1):
+            if len(job.groups) > 1:
+                job.at = number - 1
+                job._set_progress(f'{number} / {len(job.groups)}')
+            conversation = self.conversations.get(job.conversation_id)
+            if conversation is None:
+                raise MemoryCallError('The conversation was deleted.')
+            messages = conversation.messages
+            where = {m.id: i for i, m in enumerate(messages)}
+            if any(i not in where for i in group):
+                raise MemoryCallError('The chat changed: some of the messages to read were deleted.')
+            saved = self.conversations.memories.get(conversation.id)
+            before_id = messages[where[group[0]] - 1].id if where[group[0]] > 0 else ''
+            if saved.read_until != before_id:
+                raise MemoryCallError('The memory changed while it was written: try again.')
+            days = days_of(messages)
+            batch = [messages[where[i]] for i in group]
+            lines = [f'{user if m.role == "user" else "Narrator"} (day {days[where[m.id]].start}): '
+                     f'{without_pictures(m.content).strip()}' for m in batch]
+            covered = sorted({d for m in batch for d in (days[where[m.id]].start, days[where[m.id]].end,
+                                                         *(day for _, day in days[where[m.id]].inside))})
+            state = saved.now()
+            params = GenerationParams(temperature=temperature, max_tokens=max_tokens)
+            known = await self._known_lore(books, batch, settings=settings, names={'user': user, 'assistant': char},
                                            character=character, persona=persona, connection=connection, params=params)
-            messages = memory_prompt(
-                instructions=memory.instructions, char=char, user=user,
-                character=character.scenario if character else '',  # (the description isn't for the AI)
-                persona=persona.description if persona else '', book=working, lines=[line for _, line in group],
-                lore=known, pronouns=persona.pronoun_forms if persona else None, modules=modules,
-                module_names=module_names, facts=Facts.of(connection))
-            reply = await connection.generate(messages, params)
+            request, shape = memory_request(
+                char=char, user=user, scenario=character.scenario if character else '',
+                persona=persona.description if persona else '', memory=state, lines=lines, days=covered,
+                fields=fields, lore=known, modules=modules, pronouns=persona.pronoun_forms if persona else None,
+                facts=Facts.of(connection))
+            reply = await self._ask_for_memory(connection, request, params, shape)
             try:
-                changes = parse_changes(reply.text)
+                answer = read_answer(reply.text)
             except MemoryCallError:
                 if reply.finish_reason == 'length':
-                    raise MemoryCallError('The answer was cut off at the max reply length: raise it in '
-                                          'Settings › Memory.') from None
+                    raise MemoryCallError(f'The answer was cut off at the max length ({max_tokens:,} tokens, thinking '
+                                          'included): raise it in Settings › Memory.') from None
                 raise
-            apply_changes(working, changes, taken=memories.taken)
+            changes, notes = changes_from(answer, state, days=covered, fields=fields)
+            saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
+            if saved.read_until != before_id:
+                raise MemoryCallError('The memory changed while it was written: try again.')
+            saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
+                                                    changes=changes, notes=notes)]
+            self.conversations.memories.save(saved)
+            if summary := changes.summary(state, fields):
+                summaries.append(summary)
+        job.summary = '; '.join(summaries)
 
-        memories = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
-        if memories.last_read != last_read:
-            raise MemoryCallError('The memories changed while they were written: try again.')
-        memories.propose(first=to_read[0].id, last=to_read[-1].id, proposed=working)
-        self.conversations.memories.save(memories)
-        job.summary = memories.changes().summary
-        if self.vectors is not None:  # the new and changed ones, ready before you post (vectors.py)
-            try:
-                await self.vectors.refresh('memories', conversation.id)
-            except Exception:
-                log.warning('Vectorizing the new memories failed: they will be, before the next reply', exc_info=True)
+    async def _ask_for_memory(self, connection: Connection, request: list, params: GenerationParams,
+                              shape: dict) -> Reply:
+        """The memory connection's answer, its shape enforced where the connection allows it: a server that refuses
+        it is asked again without (the answer is checked either way)."""
+        enforced = params.model_copy(update={'response_format': {
+            'type': 'json_schema', 'json_schema': {'name': 'memory_update', 'strict': True, 'schema': shape}}})
+        try:
+            return await connection.generate(request, enforced)
+        except ModelError as e:
+            if e.status not in (400, 404, 415, 422, 500):
+                raise
+            log.info('The memory connection refused the answer\'s schema (%s): asked again without it', e)
+            return await connection.generate(request, params)
 
     async def _known_lore(self, books: list[LoreBook], messages: list[ChatMessage], *, settings: Settings,
                           names: dict[str, str], character: Character | None, persona: Persona | None,
                           connection: Connection, params: GenerationParams) -> list[tuple[str, str]]:
-        """The lore book entries these messages bring in, as a chat reply would get them (see memory.py's notes),
-        all of them scanned: (title, text). In the same share of the memory connection's space as lore in a chat."""
+        """The lore book entries these messages bring in, as a chat reply would get them, all of them scanned:
+        (title, text). In the same share of the memory connection's space as lore in a chat."""
         if not books:
             return []
         char, user = names['assistant'], names['user']

@@ -11,7 +11,7 @@
         "return_key_mobile": "new_line"
       },
       "lore": {"scan_depth": 2, "budget_percent": 25, "recursive": true, ...},
-      "memory": {"enabled": true, "connection": null, "instructions": "", ...},
+      "memory": {"enabled": true, "connection": null, "max_tokens": null, ...},
       "compaction": {"enabled": false, "connection": null, "keep_full": 12, "batch": 4, ...},
       "format": {"connection": null, "rules": ""},
       "appearance": {"accent": "jade"},
@@ -95,10 +95,9 @@ class MemorySettings(BaseModel):
 
     enabled: bool = True
     connection: ConnectionRef | None = None             # None = the chat connection
-    instructions: str = ''                              # '' = memory.DEFAULT_INSTRUCTIONS
-    budget_percent: int = Field(15, ge=1, le=100)       # share of the prompt's space memory entries may take
+    budget_percent: int = Field(15, ge=1, le=100)       # share of the prompt's space kept for the memory
     temperature: float | None = Field(None, ge=0, le=2)  # None = memory.DEFAULT_TEMPERATURE
-    max_tokens: int | None = Field(None, ge=1)          # None = memory.DEFAULT_MAX_TOKENS
+    max_tokens: int | None = Field(None, ge=1)          # None = memory.DEFAULT_MAX_TOKENS, thinking included
 
 
 class CompactionSettings(BaseModel):
@@ -123,10 +122,10 @@ class FormatSettings(BaseModel):
 
 
 class VectorSettings(BaseModel):
-    """Vector search (see vectors.py): memories and lore entries picked by meaning too, not only by keywords."""
+    """Vector search (see vectors.py): lore entries picked by meaning too, not only by keywords."""
     model_config = ConfigDict(extra='ignore', validate_assignment=True)
 
-    memories: bool = False
+    memories: bool = False                              # (for the memory before it was redone: kept for its own)
     lore: bool = False
     model: str = 'all-minilm-l6-v2'                      # a key of embedding_models.json
     source: str = 'huggingface'                         # where it's downloaded from (embeddings.SOURCES)

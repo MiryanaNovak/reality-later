@@ -6,7 +6,7 @@ From top to bottom:
 - Tips, each with its own button and a Dismiss button (a dismissed tip never comes back,
   unless you ask at the bottom of the page: see home.py):
     no connection yet                    -> add one (Connections)
-    none chosen for chats, or the one chosen for memories was deleted -> choose (Settings)
+    none chosen for chats, or the one chosen for the memory was deleted -> choose (Settings)
     no device ever paired                -> pair one (This computer); only on a network, with pairing on
 - Recent conversations: the last ones you chatted in, as cards (the character's picture, with
   your persona's in the corner; the conversation's title, then who's in it; Continue), at most two
@@ -99,11 +99,11 @@ class HomePage:
                 memory = settings.memory.connection if settings.memory.enabled else None
                 if chat is None or chat.id not in connections:
                     found.append(Tip('choose-connection', 'tune',
-                                     'Choose the connection chats use. Memories use it too, unless you pick '
-                                     'another for them.', 'Choose it', '/settings'))
+                                     'Choose the connection chats use. The memory uses it too, unless you pick '
+                                     'another for it.', 'Choose it', '/settings'))
                 elif memory is not None and memory.id not in connections:
                     found.append(Tip('choose-connection', 'tune',
-                                     f'The connection chosen for memories, "{memory.name}", was deleted: '
+                                     f'The connection chosen for the memory, "{memory.name}", was deleted: '
                                      'choose another.', 'Choose it', '/settings'))
         access = self.access
         if access is not None and access.enabled and not access.devices.ever_paired \

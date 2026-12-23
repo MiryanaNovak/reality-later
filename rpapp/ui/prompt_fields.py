@@ -1,5 +1,5 @@
-"""The fields of texts written for the AI: prompts' instructions and prefills, Settings' memory and summary
-instructions, the message format. They can have comments (comments.py) and conditions (conditions.py).
+"""The fields of texts written for the AI: prompts' instructions and prefills (their modules' memory
+instructions too), Settings' summary instructions, the message format. They can have comments (comments.py) and conditions (conditions.py).
 
 Each field (prompt_field()):
 - shows its comments in green, its @if lines in their own color and the lines its page's connection doesn't get
@@ -38,7 +38,7 @@ COMMENTS_HINT = 'Comments, from // to the end of the line or /* between these */
 
 HELP: list[tuple[str, Any]] = [  # (the help's paragraphs: code in monospace; names, each with what it is)
     ('text', ('In what you write for the AI (a prompt\'s instructions, hidden instructions, prefill and modules; '
-             'Settings\' memory and summary instructions, the summary prefill and your message format):')),
+             'Settings\' summary instructions, the summary prefill and your message format):')),
     ('title', ('Comments')),
     ('code', ('// a note, to the end of the line\n/* a note, over several lines if you like,\n'
              '   /* with notes in it */ */')),
@@ -59,7 +59,7 @@ HELP: list[tuple[str, Any]] = [  # (the help's paragraphs: code in monospace; na
     ('text', ('Compare with == and !=, or in ["a", "b"] and not in [...]; join with and, or, not, and parentheses. '
              'A * in a text stands for anything: model.id == "z-ai/glm-5*" holds for every GLM 5. Case is '
              'ignored. model.reasoning goes alone, or with not.')),
-    ('text', ('Summaries, memories and reformatting use their own connections (Settings): there, conditions are '
+    ('text', ('Summaries, the memory and reformatting use their own connections (Settings): there, conditions are '
              'about those. A mistake shows under its field, and a request with one isn\'t sent: it says why.')),
 ]
 

@@ -8,7 +8,7 @@
 - Each message has a ⋯ menu: Copy, Edit (in place), Delete (with every message after it;
   not the first message); for your messages, See prompt; for the AI's, Details, and Fork from
   here (not the first message): a new chat, a copy of this one up to and including that reply,
-  with the memories as they were right after it (see conversations.py), opened right away.
+  with its memory as far as it had read (see conversations.py), opened right away.
 - While the character's first message is the only one, < and > under it switch between
   the character's first messages.
 - Under the AI's last reply (until you answer it), < and > switch between the versions of
@@ -31,11 +31,11 @@ the Send button becomes Stop. On phones, the on-screen keyboard closes: once the
 button is pressed, not as it's touched (SEND_PRESS_JS). If the reply fails or is
 stopped, the reason shows instead, with a Retry button.
 
-Memories (see memory.py): when old messages have left the prompt, they're written
-right after the reply, with "Generating memories…" at the bottom and the field
-locked the same way. Then a bubble says what's new, with a Review button (the
-Memories page); the update is applied when you post your next message. The ⋮
-menu at the top can generate memories now, and open the Memories page.
+The memory (see memory.py) is written in the background, a batch of messages at a
+time before they leave the prompt: the chat goes on meanwhile. A bubble at the
+bottom says it's being updated (Show, Stop), then what's new, with a See button
+(the Memory page), or why it failed, with Retry. The ⋮ menu at the top can have it
+read every message so far (Update the memory now), and open the Memory page.
 
 The ⋮ menu in the top bar can also rename the conversation, or delete it, and open the character's page
 (Character description: their picture, summary and description, nothing to edit) or your persona's (Your
@@ -44,9 +44,9 @@ their messages, or on yours, beside your messages. Change persona makes you anot
 from now on, chosen as a new chat's is (the one it has is marked Current). What's written stays as it is, but a
 greeting that's still the only message is written again for the new persona (conversations.py).
 
-A dashed line among the messages shows how far the memories have read:
+A dashed line among the messages shows how far the memory has read:
 everything above it, nothing below. While the bubble is there, a line on the
-left links it to that point (gently pulsing while memories are generated), and
+left links it to that point (gently pulsing while it's being updated), and
 its Show button scrolls up to it.
 
 The reply is written in the background: leave the page and come back, and it's
@@ -249,6 +249,7 @@ class ChatPage:
         self.reply_label: ui.html | None = None      # "Replying…", "Vectorizing…"
         self.reply_word = 'Replying'
         self.notes_shown: set[str] = set()           # why vector search couldn't be used: said once a page
+        self.memory_job: Job | None = None           # the memory being updated, shown at the bottom
         self.client = ui.context.client
 
         character = characters.store.get(conversation.character.id)
@@ -279,8 +280,8 @@ class ChatPage:
         self.memory_on = settings.memory.enabled
         self.return_sends = settings.chat.return_key_desktop == 'send'  # on computers: for the tooltip
         if self.memory_on:
-            menu = [*menu[:5], ('Generate memories now', self._remember_now, False),
-                    ('Memories', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[5:]]
+            menu = [*menu[:5], ('Update the memory now', self._remember_now, False),
+                    ('Memory', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[5:]]
         # Its summaries (compaction.py): with compaction on, or when it has some
         self.summaries_on = settings.compaction.enabled or bool(self.store.summaries.get(c.id).items)
         if self.summaries_on:
@@ -303,7 +304,7 @@ class ChatPage:
                     self.older_start = ui.label('The start of the chat').classes('text-sm muted')
                 for message in c.messages[self.shown_from:]:
                     self._add_box(message)
-                # How far the memories have read: moved after that message's box (see _place_marker).
+                # How far the memory has read: moved after that message's box (see _place_marker).
                 with ui.element('div').classes('memory-marker').mark('memory-marker') as self.marker:
                     ui.element('div').classes('memory-dash')
                     ui.icon(MEMORY_ICON, size='xs')
@@ -311,7 +312,7 @@ class ChatPage:
                     ui.element('div').classes('memory-dash')
                 self.marker.set_visibility(False)
             self.status = ui.element('div').classes('w-full chat-reply-status')  # "Replying…", or why not
-            self.memory_box = ui.element('div').classes('w-full')  # "Writing memories…", or what's new
+            self.memory_box = ui.element('div').classes('w-full')  # "Updating the memory…", or what's new
             self._update_empty_hint()
             self._update_older()
 
@@ -338,10 +339,12 @@ class ChatPage:
                             .classes('send-menu').mark('send-menu')
 
         if job := self.replies.running(c.id):
-            self._show_marker()
             self._wait_for(job)  # it was started before this page was opened
         else:
             self._show_status()
+        if job := self.replies.remembering(c.id):
+            self._wait_for_memories(job, scroll=False)
+        else:
             self._show_memory_box()
         self._js(FOLLOW_JS)
         self._scroll_to_bottom()
@@ -370,7 +373,7 @@ class ChatPage:
         written stays as it is; while the greeting is the only message, it's written again for the new persona
         (ConversationStore.change_persona). The page is then opened again, all of it as the new persona's."""
         c = self.conversation
-        if self.busy or self.replies.running(c.id):  # (its reply, or memories, are written with the persona)
+        if self.busy or self.replies.running(c.id) or self.replies.remembering(c.id):  # (written with the persona)
             ui.notify(BUSY_TEXT)
             return
         going = len(c.messages) > 1 or (bool(c.messages) and not c.messages[0].greeting)
@@ -604,9 +607,9 @@ class ChatPage:
         menu.open()
 
     def _fork(self, message_id: str) -> None:
-        """A new chat: this one up to and including this reply, with the memories as they were then. Opened."""
+        """A new chat: this one up to and including this reply, with its memory as far as it had read. Opened."""
         c = self.conversation
-        if self.busy or self.replies.running(c.id):  # (the memories could still change)
+        if self.busy or self.replies.running(c.id):
             ui.notify(BUSY_TEXT)
             return
         try:
@@ -731,7 +734,8 @@ class ChatPage:
             self._redraw(c.messages[-1].id)  # now the last one: its < and > may be back
         self._update_empty_hint()
         self._show_status()
-        self._show_memory_box()  # memories learnt from the deleted messages are undone
+        if not self.replies.remembering(c.id):
+            self._show_memory_box()  # what the memory learnt from the deleted messages is undone
 
     # -- sending and replies -----------------------------------------------------------
 
@@ -779,10 +783,7 @@ class ChatPage:
             ui.notify(BUSY_TEXT)
             return
         self._js(BLUR_JS)
-        c = self.conversation
-        if c.messages and c.messages[-1].role == 'assistant':  # the chat goes on (for forks: memory.py)
-            self.store.memories.moving_on(c.id, c.messages[-1].id, posting=False)
-        self._wait_for(self.replies.start(c.id, continue_scene=True))
+        self._wait_for(self.replies.start(self.conversation.id, continue_scene=True))
 
     @property
     def _send_tooltip(self) -> str:
@@ -800,11 +801,9 @@ class ChatPage:
             return
         c = self.conversation
         self.input.value = ''
-        # The memories written since your last message are applied (and where the chat was recorded, for forks)
-        self.store.memories.moving_on(c.id, c.messages[-1].id if c.messages else '', posting=True)
-        self.memory_box.clear()
-        self._link(False)
-        self._show_marker()  # (same place, "Remembered up to here")
+        if not self.replies.remembering(c.id):  # (its notice: read by now)
+            self.memory_box.clear()
+            self._link(False)
         message = c.add('user', text)
         self._save()
         if len(c.messages) >= 2:
@@ -822,9 +821,6 @@ class ChatPage:
         self._wait_for(self.replies.start(self.conversation.id, version_of=message_id))
 
     def _wait_for(self, job: Job) -> None:
-        if job.kind == 'memory':
-            self._wait_for_memories(job)
-            return
         self._set_busy(True)
         self.status.clear()
         self.vectorizing = job.vectorizing
@@ -871,20 +867,19 @@ class ChatPage:
             # The reply, from its start (the end, for one extended: its new part); if you're at the end
             reply = None if job.extend else job.version_of or (added[-1].id if added else None)
             self._follow(self.boxes.get(reply) if reply else None)
-            if (following := self.replies.running(self.conversation.id)) and following.kind == 'memory':
-                self._wait_for_memories(following, scroll=False)  # old messages left the prompt: memories come next
-                return
+            if (memory := self.replies.remembering(self.conversation.id)) and memory is not self.memory_job:
+                self._wait_for_memories(memory, scroll=False)  # there was a batch to read: the memory is updated
             self._js(FOCUS_JS.format(id=self.input.id))
 
     # -- memories ----------------------------------------------------------------------
 
     def _remember_now(self) -> None:
-        if self.busy:
-            ui.notify(BUSY_TEXT)
+        if self.replies.remembering(self.conversation.id):
+            ui.notify('The memory is being updated already.')
             return
         job = self.replies.start_memory(self.conversation.id, manual=True)
         if job is None:
-            ui.notify('Nothing new to remember: the memories have read every message so far'
+            ui.notify('Nothing new to read: the memory has read every message so far'
                       + (', except the last reply, while you can still change it.' if
                          self.conversation.can_change_reply else '.'))
             return
@@ -921,16 +916,12 @@ class ChatPage:
         self.marker.set_visibility(True)
 
     def _show_marker(self) -> None:
-        """Place the dashed line for the memories as they are, or for those being generated."""
-        job = self.replies.running(self.conversation.id)
-        if job and job.kind == 'memory' and job.reading:
-            self._place_marker(job.reading[-1], 'Generating memories up to here…')
-            return
-        memories = self.store.memories.get(self.conversation.id)
-        if memories.pending:
-            self._place_marker(memories.pending.last, 'Memories generated up to here: added with your next message')
+        """Place the dashed line for the memory as it is, or as it's being updated."""
+        job = self.replies.remembering(self.conversation.id)
+        if job and job.groups:  # (the batch being read)
+            self._place_marker(job.groups[min(job.at, len(job.groups) - 1)][-1], 'Reading up to here…')
         else:
-            self._place_marker(memories.read_until, 'Remembered up to here')
+            self._place_marker(self.store.memories.get(self.conversation.id).read_until, 'Remembered up to here')
 
     def _link(self, on: bool, *, pulsing: bool = False) -> None:
         """Show (or hide) the line on the left joining the dashed line to the memory bubble. (Asked for while
@@ -948,30 +939,29 @@ class ChatPage:
         self._js(f'setTimeout(() => getHtmlElement({self.marker.id})'
                  '?.scrollIntoView({behavior: "smooth", block: "center"}), 150)')  # (once drawn)
 
-    def _read_count(self, memories) -> int:
-        """How many messages the pending update read."""
-        ids = [m.id for m in self.conversation.messages]
-        p = memories.pending
-        if p is None or p.first not in ids or p.last not in ids:
-            return 0
-        return ids.index(p.last) - ids.index(p.first) + 1
-
     def _wait_for_memories(self, job: Job, *, scroll: bool = True) -> None:
-        """`scroll`: to the end, to see the notice (asked for: Generate memories now, Retry). Not right after a
-        reply: the page shows the reply (_reply_done)."""
-        self._set_busy(True, stopping='Stop writing memories')
+        """The memory being updated, in the background: a bubble at the bottom says so. `scroll`: to the end, to see
+        it (asked for: Update the memory now, Retry). Not right after a reply: the page shows the reply
+        (_reply_done)."""
+        self.memory_job = job
         self._show_marker()
         count = f' from {plural(len(job.reading), "message")}' if job.reading else ''
         with self._memory_bubble('memory-writing', linked=True):
             with ui.row().classes('items-baseline gap-2 no-wrap'):
-                ui.html(f'Generating memories{count}<span class="chat-dots" aria-hidden="true">'
+                ui.html(f'Updating the memory{count}<span class="chat-dots" aria-hidden="true">'
                         '<span>.</span><span>.</span><span>.</span></span>', sanitize=False).classes('chat-replying')
                 progress = ui.label(job.progress).classes('text-sm muted')
-            with ui.row().classes('w-full justify-end mt-1'):
+            with ui.row().classes('w-full justify-end gap-1 mt-1'):
                 ui.button('Show', icon='north', on_click=self._scroll_to_marker) \
                     .props('flat dense no-caps').mark('memory-show')
+                ui.button('Stop', icon='stop', on_click=lambda: self.replies.stop_memory(self.conversation.id)) \
+                    .props('flat dense no-caps').mark('memory-stop')
         self._link(True, pulsing=True)
-        job.on_progress(lambda j: None if progress.is_deleted else progress.set_text(j.progress))
+        def progressed(j: Job) -> None:
+            if not progress.is_deleted:
+                progress.set_text(j.progress)
+                self._show_marker()  # (the next batch: the line moves down)
+        job.on_progress(progressed)
         if scroll:
             self._scroll_to_bottom()
         job.on_done(self._memories_done)
@@ -980,27 +970,28 @@ class ChatPage:
         if self.client.is_deleted or self.list.is_deleted:
             return
         with self.memory_box:
-            self._set_busy(False)
+            if (following := self.replies.remembering(self.conversation.id)) is not None:
+                self._wait_for_memories(following, scroll=False)  # (asked for again meanwhile: it goes on)
+                return
+            self.memory_job = None
             self._show_memory_box(job)
-            self._js(FOCUS_JS.format(id=self.input.id))
             self._follow()  # (scrolled up to read: you stay there)
 
     def _show_memory_box(self, job: Job | None = None) -> None:
-        """At the bottom: the memories written since your last message, or why they weren't.
-
-        Places the dashed line too.
-        """
+        """At the bottom: what the memory's last update brought, or why it failed (after opening the page: while
+        the chat is as it was then). Places the dashed line too."""
         self.memory_box.clear()
         self._link(False)
         self._show_marker()
         c = self.conversation
-        if job is None:  # after opening the page: a failure is mentioned while the chat is as it was then
-            last = self.replies.last(c.id)
-            if last and last.kind == 'memory' and last.finished and (last.error or last.stopped) \
-                    and c.messages and last.reply_to == c.messages[-1].id:
+        if job is None:
+            last = self.replies.last_memory(c.id)
+            if last and last.finished and c.messages and last.reply_to == c.messages[-1].id:
                 job = last
-        if job and (job.error or job.stopped):
-            text = 'You stopped the memories.' if job.stopped else f'Memories not generated: {job.error}'
+        if job is None:
+            return
+        if job.error or job.stopped:
+            text = 'You stopped the memory.' if job.stopped else f'The memory wasn\'t updated: {job.error}'
             with self._memory_bubble('memory-status'):
                 ui.label(text).classes('text-sm ' + ('muted' if job.stopped else 'text-negative'))
                 with ui.row().classes('w-full justify-end gap-2 mt-1'):
@@ -1009,31 +1000,23 @@ class ChatPage:
                     ui.button('Retry', icon='refresh', on_click=lambda: self._retry_memories(job.manual)) \
                         .props('flat dense no-caps').mark('memory-retry')
             return
-        memories = self.store.memories.get(c.id)
-        if memories.pending is None:
-            return
-        summary = memories.changes().summary
-        count = self._read_count(memories)
-        source = f' from {plural(count, "message")}' if count else ''
+        source = f' from {plural(len(job.reading), "message")}' if job.reading else ''
         with self._memory_bubble('memory-status', linked=True):
-            if not summary:
-                ui.label(f'Memories checked{source}: nothing new to remember.').classes('text-sm muted')
+            if not job.summary:
+                ui.label(f'Memory checked{source}: nothing new to keep.').classes('text-sm muted')
             else:
-                ui.label(f'Memories generated{source}: {summary}.').classes('text-sm text-weight-medium')
-                ui.label('They\'re added when you post your next message.').classes('text-sm muted')
+                ui.label(f'Memory updated{source}: {job.summary}.').classes('text-sm text-weight-medium')
             with ui.row().classes('w-full justify-end gap-1 mt-1'):
                 ui.button('Show', icon='north', on_click=self._scroll_to_marker) \
                     .props('flat dense no-caps').mark('memory-show')
-                if summary:
-                    ui.button('Review', icon='visibility',
-                              on_click=lambda: ui.navigate.to(f'{self.path}/memories')) \
-                        .props('flat dense no-caps').mark('memory-review')
+                ui.button('See', icon='visibility', on_click=lambda: ui.navigate.to(f'{self.path}/memories')) \
+                    .props('flat dense no-caps').mark('memory-review')
 
     def _retry_memories(self, manual: bool) -> None:
         job = self.replies.start_memory(self.conversation.id, manual=manual)
         if job is None:
             self._show_memory_box()
-            ui.notify('Nothing new to remember.')
+            ui.notify('Nothing new to read.')
             return
         self._js(BLUR_JS)
         self._wait_for_memories(job)
@@ -1055,7 +1038,7 @@ class ChatPage:
         if self.busy:
             return
         last = c.messages[-1] if c.messages else None
-        if job is None and (job := self.replies.last(c.id)) and (job.version_of or job.kind == 'memory'):
+        if job is None and (job := self.replies.last(c.id)) and job.version_of:
             job = None  # a failed other version is only mentioned right after it happened
         if job and job.continue_scene and not job.version_of:
             if (last.id if last else '') != job.reply_to or not (job.stopped or job.error):

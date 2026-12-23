@@ -1,123 +1,144 @@
-"""The Memories page of a chat: see and edit what the AI remembers.
+"""The Memory page of a chat: what the AI keeps of its story (memory.py), to see.
 
     /conversations/<conversation id>/memories
 
-Each memory has a title, keywords, a text, and can be set to be in every prompt.
-When memories were just generated, the page shows the memories as they'll be
-once that update is applied (when you post your next message): new and changed
-ones first, marked as such, and the ones it removes at the end, with Keep it.
-Edits then go into the update. Otherwise, edits go straight into the memories.
+Your persona's state, the characters met, the open plotlines, the people and the events, as the memory's last update
+left them; then the updates, the newest first: which messages each read, what it changed, and what in its answer
+couldn't be used. The last ones may have been read ahead, before their messages left the prompt: said so. Nothing
+to edit here yet.
 """
 from __future__ import annotations
+
+from itertools import groupby
 
 from nicegui import ui
 
 from ..conversations import Conversation, ConversationStore
-from ..lorebooks import LoreEntry
-from ..memory import Memories, add_memory
+from ..days import current_day
+from ..memory import DEFAULT_FIELDS, Memory, MemoryState, apply_changes, shown_value
 from ..replies import Replies
-from .form import Form
-from .widgets import confirm, page_header
+from .list_view import plural
+from .widgets import page_header
 
 
 class MemoriesPage:
     def __init__(self, conversation: Conversation, *, store: ConversationStore, replies: Replies,
-                 char_name: str) -> None:
+                 char_name: str, user_name: str = 'You') -> None:
         self.conversation = conversation
         self.store = store
         self.replies = replies
         self.char_name = char_name
+        self.user_name = user_name
         self.chat_path = f'/conversations/{conversation.id}'
 
     def build(self) -> None:
         c = self.conversation
-        page_header('Memories', subtitle=f'What {self.char_name} remembers of "{c.title}"', back=self.chat_path)
-        if self.replies.running(c.id):
-            ui.label('A reply or memories are being generated for this chat: come back in a moment.') \
-                .classes('muted').mark('memories-busy')
+        page_header('Memory', subtitle=f'What the AI keeps of "{c.title}"', back=self.chat_path)
+        settings = self.replies.current_settings()
+        if not settings.memory.enabled:
+            ui.label('The memory is off: Settings › Memory turns it on.').classes('muted').mark('memory-off')
+        if self.replies.remembering(c.id):
+            ui.label('The memory is being updated: what it reads shows here once it\'s done.') \
+                .classes('muted').mark('memory-busy')
+        memory = self.store.memories.get(c.id)
+        if not memory.steps:
+            ui.label('Nothing kept yet. The memory reads the messages a batch at a time, before they leave the '
+                     'prompt; a chat\'s menu (Update the memory now) has it read every message so far.') \
+                .classes('muted').mark('memory-empty')
             return
-        memories = self.store.memories.get(c.id)
-        ui.label('A memory comes back into the prompt when one of its keywords appears in the last messages, '
-                 'or every time if it\'s set to be in every prompt.').classes('muted -mt-2')
+        ids = [m.id for m in c.messages]
+        ahead = len(memory.steps) - memory.in_effect(ids, self.replies.messages_left_out(c))
+        read = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
+        ui.label(f'Written from the messages before they leave the prompt: {plural(read, "message")} read so far, '
+                 f'up to day {current_day(c.messages[:read])}. It isn\'t sent with replies yet.') \
+            .classes('muted -mt-2').mark('memory-intro')
+        state = memory.now()
+        self._state(state)
+        self._met(state)
+        self._plotlines(state)
+        self._people(state)
+        self._events(state)
+        self._updates(memory, ids, ahead)
 
-        @ui.refreshable
-        def body() -> None:
-            self._body(memories, body.refresh)
+    def _state(self, state: MemoryState) -> None:
+        with ui.column().classes('panel gap-1').mark('memory-state'):
+            ui.label(self.user_name).classes('panel-title')
+            for field in DEFAULT_FIELDS:
+                with ui.row().classes('gap-2 no-wrap items-baseline'):
+                    ui.label(field.name).classes('text-sm text-weight-medium')
+                    ui.label(shown_value(state.state.get(field.key))).classes('text-sm') \
+                        .mark(f'memory-field-{field.key}')
 
-        body()
+    def _met(self, state: MemoryState) -> None:
+        with ui.column().classes('panel gap-1').mark('memory-met'):
+            ui.label('Characters met').classes('panel-title')
+            if not state.met:
+                ui.label('No one yet.').classes('text-sm muted')
+            for met in state.met:
+                with ui.row().classes('gap-2 items-baseline').mark('memory-acquaintance'):
+                    ui.label(met.name).classes('text-sm text-weight-medium')
+                    ui.label(met.who).classes('text-sm')
 
-    def _save(self, memories: Memories) -> None:
-        self.store.memories.save_soon(memories)
+    def _plotlines(self, state: MemoryState) -> None:
+        with ui.column().classes('panel gap-2').mark('memory-plotlines'):
+            ui.label('Open plotlines').classes('panel-title')
+            if not state.plotlines:
+                ui.label('None yet.').classes('text-sm muted')
+            for plotline in state.plotlines:
+                with ui.column().classes('gap-0').mark(f'memory-plotline-{plotline.id}'):
+                    ui.label(plotline.title).classes('text-weight-medium')
+                    ui.label(plotline.status).classes('text-sm')
+                    if plotline.involves:
+                        ui.label('With ' + ', '.join(plotline.involves)).classes('text-xs muted')
 
-    def _body(self, memories: Memories, refresh) -> None:
-        book = memories.editable
-        changes = memories.changes()
-        if memories.pending:
-            with ui.column().classes('panel gap-1').mark('memories-pending'):
-                ui.label(f'New memories: {changes.summary or "nothing new"}').classes('panel-title')
-                ui.label('Generated from the latest messages. They\'re added when you post your next message: '
-                         'until then, you can change them here.').classes('text-sm muted')
+    def _people(self, state: MemoryState) -> None:
+        with ui.column().classes('panel gap-2').mark('memory-people'):
+            ui.label('People').classes('panel-title')
+            if not state.people:
+                ui.label('No one yet.').classes('text-sm muted')
+            for person in state.people:
+                with ui.column().classes('gap-0').mark(f'memory-person-{person.id}'):
+                    ui.label(person.name).classes('text-weight-medium')
+                    others = [k for k in person.keys if k.casefold() != person.name.casefold()]
+                    if others:
+                        ui.label('Also: ' + ', '.join(others)).classes('text-xs muted')
+                    ui.label(person.text).classes('text-sm')
 
-        def add() -> None:
-            add_memory(book, taken=memories.taken, comment='New memory', key=[], content='')
-            self._save(memories)
-            refresh()
+    def _events(self, state: MemoryState) -> None:
+        with ui.column().classes('panel gap-2').mark('memory-events'):
+            ui.label('Events').classes('panel-title')
+            if not state.events:
+                ui.label('None yet.').classes('text-sm muted')
+            by_day = sorted(state.events, key=lambda e: (-e.day, e.id))  # (the latest day first, each in order)
+            for day, events in groupby(by_day, key=lambda e: e.day):
+                ui.label(f'Day {day}').classes('text-xs muted text-weight-medium mt-1')
+                for event in events:
+                    with ui.column().classes('gap-0').mark(f'memory-event-{event.id}'):
+                        ui.label(event.title).classes('text-weight-medium')
+                        ui.label(event.text).classes('text-sm')
 
-        flagged = {**{k: 'New' for k in changes.added}, **{k: 'Changed' for k in changes.changed}}
-        order = [*[k for k in book.entries if k in flagged], *[k for k in book.entries if k not in flagged]]
-        if not order and not changes.removed:
-            ui.label('No memories yet. They\'re generated when old messages leave the prompt, or when you ask '
-                     'from the chat\'s menu. You can also add your own.').classes('muted').mark('memories-empty')
-        for key in order:
-            self._card(memories, key, flagged.get(key, ''), refresh)
-        ui.button('Add a memory', icon='add', on_click=add).props('outline').mark('memory-add')
-
-        if changes.removed:
-            ui.label('Removed by the update').classes('section-title mt-4')
-            for key in changes.removed:
-                entry = memories.book.entries[key]
-                with ui.column().classes('panel gap-1').mark(f'memory-removed-{key}'):
-                    with ui.row().classes('w-full items-center no-wrap'):
-                        ui.label(entry.comment or 'Untitled').classes('panel-title grow')
-
-                        def keep(key: str = key) -> None:
-                            memories.pending.proposed.entries[key] = memories.book.entries[key].model_copy(deep=True)
-                            self._save(memories)
-                            refresh()
-                        ui.button('Keep it', icon='undo', on_click=keep).props('flat dense no-caps') \
-                            .mark('memory-keep')
-                    ui.label(entry.content).classes('text-sm muted')
-
-    def _card(self, memories: Memories, key: str, flag: str, refresh) -> None:
-        entry: LoreEntry = memories.editable.entries[key]
-        form = Form(on_change=lambda: self._save(memories))
-        with ui.column().classes('panel gap-3').mark(f'memory-{key}'):
-            with ui.row().classes('w-full items-center no-wrap gap-2'):
-                if flag:
-                    ui.badge(flag).props('color=primary rounded').mark('memory-flag')
-                form.text(entry, 'comment', 'Title').classes('grow').mark('memory-title')
-
-                async def delete() -> None:
-                    if await confirm(f'Delete the memory "{entry.comment or "Untitled"}"?',
-                                     'The AI won\'t remember this any more, unless it comes up again.', 'Delete'):
-                        memories.editable.remove_entry(key)
-                        self._save(memories)
-                        refresh()
-                ui.button(icon='delete_outline', on_click=delete) \
-                    .props('flat round dense aria-label="Delete this memory"').mark('memory-delete')
-            form.chips(entry, 'key', 'Keywords', hint='It comes back when one of these appears. Enter after each') \
-                .mark('memory-keys')
-            form.textarea(entry, 'content', 'What to remember').mark('memory-text')
-            form.switch(entry, 'constant', 'In every prompt').mark('memory-always')
-            if flag == 'Changed':
-                before = memories.book.entries[key]
-
-                def undo() -> None:
-                    memories.pending.proposed.entries[key] = before.model_copy(deep=True)
-                    self._save(memories)
-                    refresh()
-                with ui.column().classes('w-full gap-1'):
-                    ui.label('Before').classes('text-xs muted text-weight-medium')
-                    ui.label(before.content).classes('text-sm muted')
-                    ui.button('Undo the change', icon='undo', on_click=undo).props('flat dense no-caps') \
-                        .mark('memory-undo')
+    def _updates(self, memory: Memory, ids: list[str], ahead: int) -> None:
+        ui.label('Updates').classes('section-title mt-4')
+        ahead_text = '' if not ahead else \
+            ' The last one was read ahead: in effect once its messages leave the prompt.' if ahead == 1 else \
+            f' The last {ahead} were read ahead: in effect once their messages leave the prompt.'
+        ui.label('The newest first. Deleting messages undoes the updates that read them.' + ahead_text) \
+            .classes('text-sm muted -mt-2').mark('memory-ahead')
+        before = [MemoryState()]  # (the memory before each: what its summary compares with)
+        for step in memory.steps[:-1]:
+            before.append(apply_changes(before[-1], step.changes))
+        for number in reversed(range(len(memory.steps))):
+            step = memory.steps[number]
+            first = ids.index(step.first) + 1 if step.first in ids else '?'
+            last = ids.index(step.last) + 1 if step.last in ids else '?'
+            with ui.column().classes('panel gap-1').mark(f'memory-step-{number}'):
+                with ui.row().classes('w-full items-center gap-2'):
+                    ui.label(f'Messages {first}–{last}' if first != last else f'Message {first}') \
+                        .classes('text-weight-medium')
+                    if number >= len(memory.steps) - ahead:
+                        ui.badge('Read ahead').props('color=primary rounded outline').mark('memory-read-ahead')
+                    ui.space()
+                    ui.label(step.created_at.astimezone().strftime('%d %b, %H:%M')).classes('text-xs muted')
+                ui.label(step.changes.summary(before[number]) or 'Nothing new to keep.').classes('text-sm')
+                for note in step.notes:
+                    ui.label(note).classes('text-xs text-negative').mark('memory-note')
