@@ -192,7 +192,8 @@ async def test_the_fields_that_have_them(tmp_path):
         assert 'rpCommentSpans' in ''.join(user.client.head_html)  # (the green: comments.js, on every page)
 
         await user.open('/settings')
-        for marker in ('compaction-instructions', 'compaction-prefill', 'format-rules'):
+        for marker in ('compaction-instructions', 'compaction-prefill', 'format-rules', 'memory-instructions',
+                       'memory-prefill'):
             assert 'rp-comments' in the(user, marker).classes, marker
         the(user, 'compaction-instructions').set_value('// later, my own')
         await user.should_see('Only comments: the default instructions are used.')

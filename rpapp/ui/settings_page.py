@@ -23,7 +23,8 @@ from ..compaction import DEFAULT_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from ..connections import Connection
 from ..embeddings import SOURCES, DownloadError, EmbeddingModel, catalog, download, is_installed, runtime_problem, \
     uninstall
-from ..memory import DEFAULT_MAX_TOKENS, memory_instructions
+from ..memory import DEFAULT_INSTRUCTIONS as MEMORY_INSTRUCTIONS
+from ..memory import DEFAULT_MAX_TOKENS
 from ..prompts import DEFAULT_CONTEXT
 from ..reformat import DEFAULT_RULES, INSTRUCTIONS
 from ..presets import PromptPreset
@@ -594,13 +595,31 @@ class SettingsSection:
             form.number(memory, 'budget_percent', 'Memory room (%)', integer=True, min=1, max=100, step=5,
                         optional=False, hint='Share of a chat prompt kept for the memory, used or not')
 
-        ui.label('Its instructions are fixed, so that the app can always read the answer. The memory instructions '
-                 'of the prompt\'s modules on in the chat go before the answer\'s shape:') \
-            .classes('text-sm muted mt-2')
-        ui.label(memory_instructions(user='{{user}}')).classes('prompt-text').mark('memory-instructions')
+        self._instructions_editor(memory, form, label='Memory instructions', default=MEMORY_INSTRUCTIONS,
+                                  marker='memory', height=14, preview=preview, whose='memory',
+                                  field='update_instructions')
+        ui.label('The app writes three parts of them: {{fields}}, your persona\'s fields (Clothing, Condition), each '
+                 'with what to keep in it; {{modules}}, the memory instructions of the prompt\'s modules on in the '
+                 'chat; {{shape}}, the answer\'s shape. Without {{modules}} or {{shape}}, they go at the end. {{char}}, '
+                 '{{user}}, {{day}} (the last day of the messages read) and the pronoun placeholders work too. The '
+                 'app reads the answer only in that shape: change what it asks for, not its shape.') \
+            .classes('text-sm muted mt-2').mark('memory-parts')
         ui.label('With them, the AI is given the scenario, your persona\'s description, the lore book entries the '
                  'messages bring in, the memory so far (the people the messages name, the last events), and the '
                  'messages, each with the day it starts on.').classes('text-sm muted').mark('memory-material')
+        form.preview = preview  # (the prefill's: the memory connection's)
+        form.long_text(memory, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
+            .classes('mt-4').mark('memory-prefill')
+        form.preview = None
+        ui.label('The start of each answer, written for the AI: it goes on from it, at the very end of the request. '
+                 'Empty, or only spaces (or comments): no prefill. {{char}}, {{user}}, {{day}} and the pronoun '
+                 'placeholders work here too. Not every model or server allows it: if updates fail, or ignore it, '
+                 'empty it.').classes('text-sm muted -mt-2')
+        ui.label('The answer is read from the prefill on, so it can start the JSON, or open the AI\'s thinking '
+                 '(<think>, and the start of short notes, to keep it short): the JSON is then what follows it. As the '
+                 'answer starts with your prefill, it isn\'t held to its shape, only checked. With a local model '
+                 'that\'s let think, the prefill is the start of its thinking (no <think> needed), and the answer '
+                 'is still held to its shape.').classes('text-sm muted').mark('memory-prefill-hint')
 
     # -- compaction (compaction.py) -------------------------------------------------------------------------
 
@@ -695,28 +714,31 @@ class SettingsSection:
 
     @staticmethod
     def _instructions_editor(section: Any, form: Form, *, label: str, default: str, marker: str,
-                             height: int, preview: Preview | None = None, whose: str = '') -> None:
-        """`section.instructions`, showing the default ones until you change them ('' is saved for the default)."""
+                             height: int, preview: Preview | None = None, whose: str = '',
+                             field: str = 'instructions') -> None:
+        """`section.instructions` (or its `field`), showing the default ones until you change them ('' is saved for
+        the default)."""
         def set_value(value: str | None) -> None:
             value = value or ''
-            section.instructions = '' if value.strip() == default.strip() else value
+            setattr(section, field, '' if value.strip() == default.strip() else value)
             state.refresh()
 
         editor = ui.textarea(label) \
             .props(f'autogrow stack-label input-style="min-height: {height}rem"').mark(f'{marker}-instructions')
-        form.bind(editor, lambda: section.instructions or default, set_value)
+        form.bind(editor, lambda: getattr(section, field) or default, set_value)
 
         @ui.refreshable
         def state() -> None:
+            own = getattr(section, field)
             with ui.row().classes('w-full items-center gap-2 -mt-2 text-sm muted'):
                 ui.label(prompt_stats(editor.value or '', preview))
                 ui.space()
-                if not section.instructions:
+                if not own:
                     ui.label('Empty: the default instructions are used.' if not (editor.value or '').strip()
                              else 'The default instructions.').mark(f'{marker}-default')
                 else:
                     ui.label('Only comments: the default instructions are used.'
-                             if not uncomment(section.instructions).strip() else 'Your own instructions.') \
+                             if not uncomment(own).strip() else 'Your own instructions.') \
                         .mark(f'{marker}-own')
                     ui.button('Reset to default', icon='restart_alt',
                               on_click=lambda: editor.set_value(default)) \

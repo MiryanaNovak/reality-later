@@ -6,9 +6,9 @@ from nicegui import ui
 from nicegui.testing import user_simulation
 
 from rpapp.connections import OpenAICompatibleConnection, OpenRouterConnection, connection_store
-from rpapp.memory import memory_instructions
+from rpapp.memory import DEFAULT_INSTRUCTIONS as MEMORY_INSTRUCTIONS
 from rpapp.presets import preset_store
-from rpapp.settings import ConnectionRef, PresetRef, SettingsStore, chat_connection
+from rpapp.settings import ConnectionRef, MemorySettings, PresetRef, SettingsStore, chat_connection
 from rpapp.ui.app import build_root
 
 
@@ -36,7 +36,7 @@ def test_defaults_file_and_lookup(tmp_path):
                  'recursion_levels': 1, 'chained_close': True, 'priority': 'relevance', 'placement': 'background',
                  'budget_percent': 25},
         'memory': {'enabled': True, 'connection': None, 'budget_percent': 15, 'temperature': None,
-                   'max_tokens': None},
+                   'max_tokens': None, 'update_instructions': '', 'prefill': ''},
         'compaction': {'enabled': False, 'connection': None, 'keep_full': 12, 'batch': 4, 'instructions': '',
                        'prefill': '', 'keep_prefill': False},
         'format': {'connection': None, 'rules': ''},
@@ -203,10 +203,26 @@ async def test_memory_settings(setup):
     assert memory.connection == ConnectionRef(id=cheap.id, name='Cheap')
     assert (memory.enabled, memory.temperature, memory.max_tokens, memory.budget_percent) == (False, 0.2, 3000, 10)
 
-    # Its instructions are fixed: shown, read-only, with {{user}} for your persona's name
-    await user.should_see(marker='memory-instructions')
-    assert user.find(marker='memory-instructions').elements.pop().text == memory_instructions(user='{{user}}')
+    # Its instructions: the default ones until you change them (with the parts the app writes, as placeholders)
+    instructions = user.find(marker='memory-instructions').elements.pop()
+    assert instructions.value == MEMORY_INSTRUCTIONS and '{{shape}}' in instructions.value
+    await user.should_see(marker='memory-default')
+    await user.should_see(marker='memory-parts')
     await user.should_see('the lore book entries the messages bring in')  # (what the AI is given with them)
+    instructions.set_value('Keep what {{user}} will need. {{shape}}')
+    await user.should_see(marker='memory-reset')
+    prefill = user.find(marker='memory-prefill').elements.pop()
+    assert prefill.value == '' and 'rp-comments' in prefill.classes  # (empty: none)
+    prefill.set_value('<think>\nShort notes:')
+    store.flush()
+    memory = store.load().memory
+    assert (memory.update_instructions, memory.prefill) == ('Keep what {{user}} will need. {{shape}}',
+                                                            '<think>\nShort notes:')
+    user.find(marker='memory-reset').click()
+    store.flush()
+    assert store.load().memory.update_instructions == ''
+    # (the instructions of the memory before this one, if a file still has them, aren't these)
+    assert MemorySettings.model_validate({'instructions': 'Old ones.'}).update_instructions == ''
     s = store.load()
     s.memory.max_tokens = None
     store.save(s)

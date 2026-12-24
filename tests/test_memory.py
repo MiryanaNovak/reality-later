@@ -2,6 +2,7 @@
 the memory written in the background, shown in the chat and on the Memory page."""
 import asyncio
 import json
+from datetime import datetime, timezone
 
 import pytest
 from conftest import FakeConnection
@@ -11,7 +12,7 @@ from test_chat import choose
 
 from rpapp import memory as memory_module
 from rpapp.characters import CharacterStore, new_character
-from rpapp.connections import Reply, connection_store
+from rpapp.connections import Reply, Usage, connection_store
 from rpapp.conversations import ChatMessage, ConversationStore
 from rpapp.lorebooks import new_lore_book
 from rpapp.memory import (
@@ -41,6 +42,9 @@ NOTHING = {'events': [], 'people': [], 'met': [], 'plotlines': {'open': [], 'upd
 
 def answer(**parts) -> dict:
     return {**json.loads(json.dumps(NOTHING)), **parts}
+
+
+NOTHING_JSON = json.dumps(NOTHING)
 
 
 # --- what to read ------------------------------------------------------------------------------
@@ -207,6 +211,47 @@ def test_the_request():
     request, _ = memory_request(char='S', user='M', scenario='', persona='', memory=known(),
                                 lines=['M (day 1): Hi.'], days=[1])
     assert '# People\n(none of those known so far is named in these messages)' in request[1].content
+    assert len(request) == 2  # (no prefill)
+
+
+def test_your_instructions_and_prefill():
+    """Settings › Memory: your instructions, as sent (comments out, conditions taken, placeholders filled), with the
+    parts the app writes in their places, or at the end; the prefill, the model's message, last."""
+    from rpapp.conditions import ConditionError, Facts
+    glm = Facts('z-ai/glm-5.3', reasoning=True, connection_kind='openrouter')
+
+    def ask(instructions='', prefill='', modules=(), facts=glm):
+        return memory_request(char='Seraphina', user='Mira', scenario='', persona='', memory=MemoryState(),
+                              lines=['Mira (day 2): Hello.'], days=[1, 2], modules=modules, pronouns=None, facts=facts,
+                              instructions=instructions, prefill=prefill)[0]
+
+    mine = ('Remember {{user}}\'s story with {{char}}, up to day {{day}}. // a note for me\n'
+            '@if model.family == "glm"\nKeep it short.\n@else\nTake your time.\n@endif\n'
+            'Fields:\n{{fields}}\n{{ MODULES }}\nThe shape:\n{{shape}}\nThe end.')
+    system = ask(mine, modules=[('Combat', 'Record every wound.')])[0].content
+    assert system.startswith('Remember Mira\'s story with Seraphina, up to day 2.\nKeep it short.\nFields:\n'
+                             '  - clothing (text): what Mira wears')
+    assert 'a note for me' not in system and 'Take your time' not in system
+    assert '\nRecord every wound.\n' in system
+    assert system.endswith('"state": {"clothing": null, "condition": null}}\nThe end.')  # (in its place)
+    assert 'Answer with JSON only' not in system
+
+    # Without {{modules}} or {{shape}}: they go at the end. Without {{fields}}: no fields
+    system = ask('Remember what matters.', modules=[('Combat', 'Record every wound.')])[0].content
+    assert system.startswith('Remember what matters.\n\nRecord every wound.\n\nAnswer with JSON only, in this '
+                             'shape:\n{"events": [{"day": 2,')
+    assert 'clothing (text)' not in system
+    assert ask('// only a comment')[0].content == ask()[0].content  # (the default ones)
+    assert ask()[0].content.startswith('You keep the memory of a long roleplay between Mira and Narrator.')
+
+    # The prefill: the last message, the model's, as sent
+    request = ask(prefill='<think>\n{{user}}, day {{day}}: // mine\n  ')
+    assert request[-1].role == 'assistant' and request[-1].content == '<think>\nMira, day 2:'
+    assert len(ask(prefill='  \n')) == len(ask(prefill='// only a note')) == 2  # (none)
+    with pytest.raises(ConditionError, match='Memory prefill'):
+        ask(prefill='@if model.family == "glm"\nNo end.')
+    with pytest.raises(ConditionError, match='Memory instructions'):
+        ask('@else\nNo start.')
 
 
 # --- in the app --------------------------------------------------------------------------------
@@ -426,6 +471,12 @@ async def test_when_it_fails(tmp_path, fake_model):
         await user.should_see('The memory wasn\'t updated: response_format isn\'t supported')  # (failed twice)
         assert len(fake_model.memory_calls) == calls + 2
         assert fake_model.memory_params[-2].response_format and fake_model.memory_params[-1].response_format is None
+        refused = conversations.memory_requests_of(conversation.id)[0]
+        assert refused.shape_refused == 'response_format isn\'t supported'  # (said in its details)
+        user.find(marker='memory-details').click()
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('The server wouldn\'t hold the answer to its shape')
+            user.find(marker='memory-request-close').click()
         fake_model.memory_error, fake_model.memory_error_status = 'Rate limited.', 429
         calls = len(fake_model.memory_calls)
         user.find(marker='memory-retry').click()
@@ -441,9 +492,16 @@ async def test_stopping_it(tmp_path, fake_model):
         fake_model.memory_gate = asyncio.Event()
         user.find(marker='menu-update-the-memory-now').click()
         await user.should_see(marker='memory-writing')
+        for _ in range(100):  # (sent: waiting for the answer)
+            if fake_model.memory_calls:
+                break
+            await asyncio.sleep(0.02)
         user.find(marker='memory-stop').click()
         await user.should_see('You stopped the memory.')
         assert conversations.memories.get(conversation.id).steps == []
+        [request] = conversations.memory_requests_of(conversation.id)  # (kept: what was sent)
+        assert request.problem == 'You stopped it before the answer came.' and not request.answered
+        await user.should_see(marker='memory-details')
 
 
 async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model):
@@ -530,6 +588,185 @@ async def test_the_memory_page(tmp_path, fake_model):
             await user.should_see('people: there is no entry 9 (Nobody): left out')
             await user.should_see('Read ahead')  # (its messages are all in the prompt still)
         await user.should_see('The last 2 were read ahead: in effect once their messages leave the prompt.')
+
+
+async def test_its_requests_are_kept(tmp_path, fake_model):
+    """Each request, answered or not: what was sent, the thinking and the answer as they came, and what came of it.
+    To see from the chat when an update fails, and on the Memory page; to download."""
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Brann helped me cross the river.')
+
+        # Cut off while it thought: the error says how much of it was thinking; Details shows it all
+        thinking = 'Brann? A ferryman, met at the river. ' * 40
+        fake_model.memory_answers = [Reply(text='', reasoning=thinking, finish_reason='length', model='fake/model-v2',
+                                           provider='Fakes Inc', usage=Usage(prompt_tokens=900, completion_tokens=32_000,
+                                                                             reasoning_tokens=31_990))]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length (32,000 tokens, '
+                              '31,990 of them thinking): raise it in Settings › Memory.')
+        [failed] = conversations.memory_requests_of(conversation.id)
+        messages = conversations.load(conversation.id).messages
+        assert failed.reading == [messages[0].id, messages[1].id]
+        assert failed.messages == fake_model.memory_calls[0] and [m.role for m in failed.messages] == ['system', 'user']
+        assert failed.shape == fake_model.memory_params[0].response_format['json_schema']['schema']
+        assert (failed.reasoning, failed.answer, failed.answered, failed.finish_reason) == (thinking, '', True, 'length')
+        assert failed.problem.startswith('The answer was cut off') and failed.outcome == ''
+        assert (failed.connection, failed.model, failed.answered_by, failed.max_tokens) == \
+            ('Fake', 'fake/model', 'fake/model-v2', 32_000)
+        user.find(marker='memory-details').click()
+        await user.should_see(marker='memory-request-dialog')
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('Memory request')
+            await user.should_see('· Messages 1–2')
+            await user.should_see('Not used: The answer was cut off')
+            await user.should_not_see('The answer was cut off: it reached the max length.')  # (said already)
+            await user.should_not_see('It ended with')
+            await user.should_see('Fake · fake/model-v2 (Fakes Inc)')
+            await user.should_see('900 tokens read, 32,000 written (31,990 thinking) · max length 32,000 tokens')
+            await user.should_see('Nothing: it wrote no answer.')
+            await user.should_see(marker='memory-request-thinking')  # (opened: there's no answer to see)
+            user.find(marker='memory-request-download').click()
+        downloaded = json.loads((await user.download.next()).content)
+        assert downloaded['reasoning'] == thinking and downloaded['messages'][1]['content'] == failed.messages[1].content
+        with user.scope(marker='memory-request-dialog'):
+            user.find(marker='memory-request-close').click()
+        await user.should_not_see(marker='memory-request-dialog')
+
+        # A server that won't answer: kept too, said so
+        fake_model.memory_error, fake_model.memory_error_status = 'Rate limited.', 429
+        user.find(marker='memory-retry').click()
+        await user.should_see('The memory wasn\'t updated: Rate limited.')
+        newest = conversations.memory_requests_of(conversation.id)[0]
+        assert (newest.problem, newest.answered, newest.usage) == ('Rate limited.', False, None)
+        user.find(marker='memory-details').click()
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('Nothing: no answer came.')
+            await user.should_see(marker='memory-request-no-thinking')
+            user.find(marker='memory-request-close').click()
+
+        # One that worked: its update links to it
+        fake_model.memory_error = ''
+        fake_model.memory_answers = [Reply(text=ADD_BRANN, reasoning='Short notes.', finish_reason='stop')]
+        user.find(marker='memory-retry').click()
+        await user.should_see('Memory updated from 2 messages')
+        await user.should_not_see(marker='memory-details')  # (only when it fails)
+        [step] = conversations.memories.get(conversation.id).steps
+        worked = conversations.memory_requests_of(conversation.id)[0]
+        assert step.request == worked.id and worked.problem == '' and worked.answer == ADD_BRANN
+        assert worked.outcome == '1 event, 1 new person, 1 character met, 1 plotline opened, Clothing changed'
+
+        await user.open(f'/conversations/{conversation.id}/memories')
+        await user.should_see(marker='memory-requests')
+        with user.scope(marker='memory-request-0'):
+            await user.should_see('Messages 1–2')
+            await user.should_see('Memory updated: 1 event, 1 new person')
+        with user.scope(marker='memory-request-1'):
+            await user.should_see('Not used: Rate limited.')
+        with user.scope(marker='memory-request-2'):
+            await user.should_see('Not used: The answer was cut off')
+        user.find(marker='memory-step-request-0').click()
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('Memory updated: 1 event, 1 new person')
+            await user.should_see('Short notes.')
+            await user.should_see(ADD_BRANN[:40])  # (opened: the answer)
+            await user.should_see('What it was sent')
+
+
+async def test_a_prefill(tmp_path, fake_model, monkeypatch):
+    """The prefill (Settings › Memory), sent as the prompt's: the start of the model's answer, read from it on (its
+    shape not enforced: it would start over); or of its thinking, for a model that thinks first."""
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    settings = SettingsStore(tmp_path)
+    s = settings.load()
+    s.memory.prefill = '{"notes": "'
+    settings.save(s)
+    rest = ADD_BRANN.removeprefix('{')  # (the answer, without its start: the prefill has it)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Brann helped me cross the river.')
+        fake_model.memory_answers = [Reply(text=f'Brann ferries Mira.", {rest}')]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Memory updated from 2 messages: 1 event, 1 new person')
+        assert fake_model.memory_calls[-1][-1].role == 'assistant'
+        assert fake_model.memory_calls[-1][-1].content == '{"notes": "'
+        assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format is None
+        request = conversations.memory_requests_of(conversation.id)[0]
+        assert request.prefill_in == 'answer' and request.answer.startswith('Brann ferries Mira.')
+        await user.open(f'/conversations/{conversation.id}/memories')
+        user.find(marker='memory-step-request-0').click()
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('The prefill starts the answer, so the answer wasn\'t held to its shape')
+            await user.should_see('Prefill: the start of its answer')
+
+        # A prefill that opens its thinking: the answer is what follows it; never ended, there's none
+        await user.open(f'/conversations/{conversation.id}')
+        s.memory.prefill = '<think>\nShort notes:'
+        settings.save(s)
+        await send(user, 'Then Oona came.')
+        fake_model.memory_answers = [Reply(text=' Oona, the herbalist. {"draft": 1}', finish_reason='length')]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length')
+        fake_model.memory_answers = [Reply(text=' Oona, the herbalist. {"draft": 1}', finish_reason='stop')]
+        user.find(marker='memory-retry').click()
+        await user.should_see('The memory wasn\'t updated: The answer is only thinking: it never ended it')
+        fake_model.memory_answers = [Reply(text=f' Oona. {{"draft": 1}}</think>\n{NOTHING_JSON}')]
+        user.find(marker='memory-retry').click()
+        await user.should_see('Memory checked from 2 messages: nothing new to keep.')
+
+        # A model that thinks first (a local model that's let think): the start of its thinking, the shape held
+        monkeypatch.setattr(FakeConnection, 'thinks_first', lambda self: True)
+        await send(user, 'We rested.')
+        fake_model.memory_answers = [Reply(text=NOTHING_JSON, reasoning=' Nothing new.')]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Memory checked from 2 messages: nothing new to keep.')
+        assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format
+        request = conversations.memory_requests_of(conversation.id)[0]
+        assert (request.prefill_in, request.reasoning) == ('thinking', '<think>\nShort notes: Nothing new.')
+
+
+async def test_the_requests_kept_and_deleted(tmp_path, fake_model, monkeypatch):
+    """The last KEEP_REQUESTS of a chat; deleting messages deletes those that read them; a fork has those of its
+    memory; the Memory page shows them before there's any memory."""
+    monkeypatch.setattr(memory_module, 'KEEP_REQUESTS', 3)
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    c = conversations.load(conversation.id)
+    for text in ('One.', 'Two.', 'Three.', 'Four.'):
+        c.add('user' if c.messages[-1].role == 'assistant' else 'assistant', text)
+    conversations.save(c)
+    ids = [m.id for m in c.messages]  # greeting, One, Two, Three, Four
+    for number, reading in enumerate([ids[:1], ids[1:3], ids[3:4], ids[4:]], start=1):
+        request = memory_module.MemoryRequest(made_at=datetime(2026, 12, 1, 10, number, tzinfo=timezone.utc),
+                                              reading=reading, problem='Rate limited.' if number == 4 else '')
+        conversations.keep_memory_request(c.id, request)
+    kept = conversations.memory_requests_of(c.id)
+    assert [r.reading for r in kept] == [ids[4:], ids[3:4], ids[1:3]]  # (the newest first: the oldest went)
+
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}/memories')
+        await user.should_see(marker='memory-empty')
+        with user.scope(marker='memory-request-0'):
+            await user.should_see('Message 5')
+            await user.should_see('Not used: Rate limited.')
+        with user.scope(marker='memory-request-2'):
+            await user.should_see('Messages 2–3')
+            await user.should_see('Memory checked: nothing new to keep.')
+
+    memory = conversations.memories.get(c.id)
+    memory.steps = [MemoryStep(first=ids[1], last=ids[2], request=kept[2].id),
+                    MemoryStep(first=ids[3], last=ids[3], request=kept[1].id)]
+    conversations.memories.save(memory)
+    fork = conversations.fork(c.id, ids[2])  # (it has the first step's messages only)
+    assert [r.id for r in conversations.memory_requests_of(fork.id)] == [kept[2].id]
+
+    c.messages = [m for m in c.messages if m.id != ids[3]]
+    conversations.save(c)
+    conversations.delete_message_files(c.id, [ids[3]])
+    assert [r.id for r in conversations.memory_requests_of(c.id)] == [kept[0].id, kept[2].id]
+    conversations.delete(c.id)
+    assert not (conversations.memory_requests.folder / c.id).exists()
+    assert [r.id for r in conversations.memory_requests_of(fork.id)] == [kept[2].id]
 
 
 async def test_deleting_the_conversation_deletes_its_memory(tmp_path, fake_model):

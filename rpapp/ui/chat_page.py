@@ -81,6 +81,7 @@ from ..dialogue import mark_dialogue
 from ..replies import Job, Replies
 from ..safe_html import chat_html
 from .list_view import plural, thumbnail
+from .memory_request_view import show_memory_request
 from .prompt_view import show_prompt
 from .story_page import show_summary
 from .reply_view import show_reply_details
@@ -992,9 +993,14 @@ class ChatPage:
             return
         if job.error or job.stopped:
             text = 'You stopped the memory.' if job.stopped else f'The memory wasn\'t updated: {job.error}'
+            request = self.store.memory_requests.get(c.id, job.request) if job.request else None
             with self._memory_bubble('memory-status'):
                 ui.label(text).classes('text-sm ' + ('muted' if job.stopped else 'text-negative'))
                 with ui.row().classes('w-full justify-end gap-2 mt-1'):
+                    if request is not None:
+                        ui.button('Details', icon='receipt_long', on_click=lambda: show_memory_request(
+                            request, positions={m.id: i for i, m in enumerate(c.messages, start=1)})) \
+                            .props('flat dense no-caps').mark('memory-details')
                     if job.error and 'Settings' in job.error:
                         ui.button('Settings', on_click=lambda: ui.navigate.to('/settings')).props('flat dense no-caps')
                     ui.button('Retry', icon='refresh', on_click=lambda: self._retry_memories(job.manual)) \

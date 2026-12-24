@@ -91,6 +91,7 @@ from .memory import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
     MemoryCallError,
+    MemoryRequest,
     MemoryStep,
     changes_from,
     memory_request,
@@ -188,6 +189,7 @@ class Job:
     message: ChatMessage | None = None   # the reply, once added to the conversation
     details: ReplyDetails | None = None
     summary: str = ''                    # the memory: '2 events, 1 new person' ('' for nothing new)
+    request: str = ''                    # the memory: the id of its last request (kept: memory.MemoryRequest)
     progress: str = ''                   # the memory: '2 / 3' while reading in batches
     vectorizing: bool = False            # a reply: vector search is vectorizing what isn't yet (vectors.py)
     note: str = ''                       # a reply: why vector search couldn't be used, if it was on
@@ -574,39 +576,77 @@ class Replies:
                 char=char, user=user, scenario=character.scenario if character else '',
                 persona=persona.description if persona else '', memory=state, lines=lines, days=covered,
                 fields=fields, lore=known, modules=modules, pronouns=persona.pronoun_forms if persona else None,
-                facts=Facts.of(connection))
-            reply = await self._ask_for_memory(connection, request, params, shape)
+                facts=Facts.of(connection), instructions=memory.update_instructions, prefill=memory.prefill)
+            # The prefill: the start of the model's message, as the prompt's is sent. Of its thinking, for a model
+            # that thinks first (a local model's: no <think> needed); else of its answer, read from it on.
+            prefill = request[-1].content if request[-1].role == 'assistant' else ''
+            thinks = bool(prefill) and connection.thinks_first()
+            record = MemoryRequest(reading=list(group), batch=number, batches=len(job.groups), messages=list(request),
+                                   shape=shape, connection=connection.name, model=connection.model,
+                                   temperature=temperature, max_tokens=max_tokens,
+                                   prefill_in=('thinking' if thinks else 'answer') if prefill else '')
+            job.request = record.id
             try:
-                answer = read_answer(reply.text)
-            except MemoryCallError:
-                if reply.finish_reason == 'length':
-                    raise MemoryCallError(f'The answer was cut off at the max length ({max_tokens:,} tokens, thinking '
-                                          'included): raise it in Settings › Memory.') from None
+                started = time.monotonic()
+                reply = await self._ask_for_memory(connection, request, params, shape, record, prefill=prefill,
+                                                   enforce=not prefill or thinks)
+                record.took(reply, time.monotonic() - started)
+                if thinks:
+                    record.reasoning = after_prefill(prefill, reply.reasoning)
+                try:
+                    answer = read_answer(after_prefill(prefill, reply.text) if prefill and not thinks else reply.text)
+                except MemoryCallError:
+                    if reply.finish_reason == 'length':
+                        thinking = reply.usage.reasoning_tokens
+                        spent = f', {thinking:,} of them thinking' if thinking else ', thinking included'
+                        raise MemoryCallError(f'The answer was cut off at the max length ({max_tokens:,} tokens'
+                                              f'{spent}): raise it in Settings › Memory.') from None
+                    raise
+                changes, notes = changes_from(answer, state, days=covered, fields=fields)
+                saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
+                if saved.read_until != before_id:
+                    raise MemoryCallError('The memory changed while it was written: try again.')
+                saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
+                                                        changes=changes, notes=notes, request=record.id)]
+                self.conversations.memories.save(saved)
+                record.outcome, record.notes = changes.summary(state, fields), notes
+            except asyncio.CancelledError:
+                record.problem = 'You stopped it before the answer came.'
                 raise
-            changes, notes = changes_from(answer, state, days=covered, fields=fields)
-            saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
-            if saved.read_until != before_id:
-                raise MemoryCallError('The memory changed while it was written: try again.')
-            saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
-                                                    changes=changes, notes=notes)]
-            self.conversations.memories.save(saved)
-            if summary := changes.summary(state, fields):
-                summaries.append(summary)
+            except (ModelError, MemoryCallError) as e:
+                record.problem = str(e)
+                raise
+            except Exception as e:
+                record.problem = f'Something went wrong: {e}'
+                raise
+            finally:
+                try:
+                    self.conversations.keep_memory_request(conversation.id, record)
+                except Exception:
+                    log.exception('Keeping the memory request failed')
+            if record.outcome:
+                summaries.append(record.outcome)
         job.summary = '; '.join(summaries)
 
     async def _ask_for_memory(self, connection: Connection, request: list, params: GenerationParams,
-                              shape: dict) -> Reply:
-        """The memory connection's answer, its shape enforced where the connection allows it: a server that refuses
-        it is asked again without (the answer is checked either way)."""
+                              shape: dict, record: MemoryRequest, *, prefill: str = '', enforce: bool = True) -> Reply:
+        """The memory connection's answer, its shape enforced where the connection allows it (and if `enforce`: not
+        after a prefill that starts the answer, as the shape would start over): a server that refuses it is asked
+        again without (the answer is checked either way; `record` says so). `prefill`: the request's last message,
+        the start of what the model writes next (Connection.generate())."""
+        continue_last = 'prefill' if prefill else False
+        if not enforce:
+            return await connection.generate(request, params, continue_last=continue_last)
         enforced = params.model_copy(update={'response_format': {
             'type': 'json_schema', 'json_schema': {'name': 'memory_update', 'strict': True, 'schema': shape}}})
         try:
-            return await connection.generate(request, enforced)
+            return await connection.generate(request, enforced, continue_last=continue_last)
         except ModelError as e:
             if e.status not in (400, 404, 415, 422, 500):
                 raise
             log.info('The memory connection refused the answer\'s schema (%s): asked again without it', e)
-            return await connection.generate(request, params)
+            record.shape_refused = str(e)
+            return await connection.generate(request, params, continue_last=continue_last)
 
     async def _known_lore(self, books: list[LoreBook], messages: list[ChatMessage], *, settings: Settings,
                           names: dict[str, str], character: Character | None, persona: Persona | None,

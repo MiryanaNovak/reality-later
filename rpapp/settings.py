@@ -98,6 +98,9 @@ class MemorySettings(BaseModel):
     budget_percent: int = Field(15, ge=1, le=100)       # share of the prompt's space kept for the memory
     temperature: float | None = Field(None, ge=0, le=2)  # None = memory.DEFAULT_TEMPERATURE
     max_tokens: int | None = Field(None, ge=1)          # None = memory.DEFAULT_MAX_TOKENS, thinking included
+    # '' = memory.DEFAULT_INSTRUCTIONS. (Not "instructions": that held the instructions of the memory before this one.)
+    update_instructions: str = ''
+    prefill: str = ''                                   # the start of each answer, for the model to go on from
 
 
 class CompactionSettings(BaseModel):

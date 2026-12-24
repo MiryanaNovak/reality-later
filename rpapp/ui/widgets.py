@@ -129,6 +129,18 @@ def folding_panel(title: str, caption: str = '', *, opened: bool = False, audien
             yield expansion
 
 
+def copy_block(title: str, text: str, marker: str, *, code: bool = False) -> None:
+    """A text as it was (a part of a request, an answer), under its title, with a button to copy it. `code`: in a
+    fixed-width font (JSON)."""
+    with ui.column().classes('w-full gap-1').mark(marker):
+        with ui.row().classes('w-full items-center no-wrap gap-1'):
+            ui.label(title).classes('prompt-role')
+            ui.space()
+            ui.button(icon='content_copy').props('flat round dense size=sm aria-label="Copy"').tooltip('Copy') \
+                .on('click', js_handler=f'() => window.rpCopy({json.dumps(text)})').mark(f'{marker}-copy')
+        ui.label(text).classes('prompt-text' + (' rp-code' if code else ''))
+
+
 async def confirm(title: str, text: str, action_label: str, *, danger: bool = True, warning: str = '') -> bool:
     """Ask a yes/no question in a dialog. `warning`, if given, is an extra line in bold red."""
     with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark('confirm-dialog'):

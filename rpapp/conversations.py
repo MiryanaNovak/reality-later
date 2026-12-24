@@ -49,6 +49,8 @@ long the chat gets:
 and a chat's memory, step by step (memory.py), and the summaries of its older messages (compaction.py):
 
     data/conversations/memory/<conversation id>.json
+    data/conversations/memory-requests/<conversation id>/<request id>.json   its last requests, as they were
+                                                                            sent and answered
     data/conversations/summaries/<conversation id>.json
 
 (data/conversations/memories/ held the memory before it: no longer read, deleted with its chat.)
@@ -56,7 +58,7 @@ and a chat's memory, step by step (memory.py), and the summaries of its older me
 A chat can be forked at one of the AI's replies (ConversationStore.fork): copied up to and including that
 reply, as a chat of its own titled "<title> (fork)", with the files of its messages, its own connection, prompt
 and modules (a copy: changing either chat's leaves the other's as it is), and its memory as far as it had read
-those messages (memory.py). The messages keep their ids.
+those messages (memory.py), with the requests that memory came from. The messages keep their ids.
 """
 from __future__ import annotations
 
@@ -78,6 +80,7 @@ from .storage import JsonStore, StoredModel, new_id
 
 if TYPE_CHECKING:
     from .characters import Character
+    from .memory import MemoryRequest
 
 
 def now() -> datetime:
@@ -304,23 +307,40 @@ class ConversationStore(JsonStore[Conversation]):
         super().__init__(Path(data_dir) / 'conversations', Conversation.model_validate)
         from .prompts import Prompt  # here to avoid circular imports
         from .replies import ReplyRecord
-        from .memory import FOLDER, OLD_FOLDER, MemoryStore
+        from .memory import FOLDER, OLD_FOLDER, REQUESTS_FOLDER, MemoryRequest, MemoryStore
         from .compaction import SummaryRequest, SummaryStore
         self.prompts: MessageFiles[Prompt] = MessageFiles(self.folder / 'prompts', Prompt.model_validate)
         self.replies: MessageFiles[ReplyRecord] = MessageFiles(self.folder / 'replies', ReplyRecord.model_validate)
         self.memories = MemoryStore(self.folder / FOLDER)
         self._old_memories = self.folder / OLD_FOLDER  # (the memory before it: only deleted with its chat)
+        # the memory's last requests (memory.MemoryRequest), by when they were made
+        self.memory_requests: MessageFiles[MemoryRequest] = MessageFiles(self.folder / REQUESTS_FOLDER,
+                                                                         MemoryRequest.model_validate)
         self.summaries = SummaryStore(self.folder / 'summaries')
         # how each summary was last asked for (compaction.SummaryRequest), by its exchange's fingerprint
         self.summary_requests: MessageFiles[SummaryRequest] = MessageFiles(self.folder / 'summary-requests',
                                                                            SummaryRequest.model_validate)
 
     def delete_message_files(self, conversation_id: str, message_ids: list[str]) -> None:
-        """After deleting messages: delete their prompts and reply details, and undo what the memory learnt
-        from them."""
+        """After deleting messages: delete their prompts and reply details, undo what the memory learnt from them,
+        and delete the memory's requests that read them."""
         self.prompts.delete(conversation_id, message_ids)
         self.replies.delete(conversation_id, message_ids)
         self.memories.forget(conversation_id, message_ids)
+        deleted = set(message_ids)
+        self.memory_requests.delete(conversation_id, [r.id for r in self.memory_requests_of(conversation_id)
+                                                      if deleted.intersection(r.reading)])
+
+    def keep_memory_request(self, conversation_id: str, request: MemoryRequest) -> None:
+        """Save one of the memory's requests; only the last memory.KEEP_REQUESTS are kept."""
+        from .memory import KEEP_REQUESTS
+        self.memory_requests.save(conversation_id, request.id, request)
+        self.memory_requests.delete(conversation_id, self.memory_requests.ids(conversation_id)[:-KEEP_REQUESTS])
+
+    def memory_requests_of(self, conversation_id: str) -> list[MemoryRequest]:
+        """The memory's requests kept for the conversation, the newest first (those whose files can be read)."""
+        ids = reversed(self.memory_requests.ids(conversation_id))
+        return [r for i in ids if (r := self.memory_requests.get(conversation_id, i)) is not None]
 
     def start(self, character: Character, persona: Profile) -> Conversation:
         """Create and save a new conversation, opening with the character's first message(s)."""
@@ -349,6 +369,7 @@ class ConversationStore(JsonStore[Conversation]):
         self.replies.delete_conversation(item_id)
         self.memories.delete(item_id)
         (self._old_memories / f'{item_id}.json').unlink(missing_ok=True)
+        self.memory_requests.delete_conversation(item_id)
         self.summaries.delete(item_id)
         self.summary_requests.delete_conversation(item_id)
         delete_vectors(self.folder.parent, 'memories', item_id)  # (vector search's, from before: vector_files.py)
@@ -394,7 +415,9 @@ class ConversationStore(JsonStore[Conversation]):
         self.summary_requests.copy(original.id, fork.id, self.summary_requests.ids(original.id))
         if self.memories.exists(original.id):
             self.memories.flush()
-            self.memories.save(self.memories.get(original.id).until(ids, new_id=fork.id))
+            memory = self.memories.get(original.id).until(ids, new_id=fork.id)
+            self.memories.save(memory)
+            self.memory_requests.copy(original.id, fork.id, [step.request for step in memory.steps if step.request])
         self.save(fork)  # (last: until then, it isn't listed)
         return fork
 

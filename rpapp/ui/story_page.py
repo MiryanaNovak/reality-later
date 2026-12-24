@@ -10,7 +10,6 @@ The page redraws itself when summaries are written in the background, unless you
 """
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -21,7 +20,7 @@ from ..connections import ModelError
 from ..conversations import Conversation, ConversationStore
 from ..replies import Replies, ReplyError
 from .list_view import plural
-from .widgets import Dialog, confirm, page_header
+from .widgets import Dialog, confirm, copy_block, page_header
 
 STATUS = {
     'sent': 'In the prompt, in place of its messages.',
@@ -307,29 +306,18 @@ def _request(request: SummaryRequest) -> None:
         last = index == len(request.messages) - 1
         role = PREFILL_IN.get(request.prefill_in, 'Prefill') if message.role == 'assistant' and last \
             else ROLES.get(message.role, message.role.capitalize())
-        _block(role, message.content, f'request-{message.role}')
+        copy_block(role, message.content, f'request-{message.role}')
     ui.label('Its thinking').classes('panel-title mt-2')
     if request.reasoning.strip():
-        _block('As the model showed it', request.reasoning, 'request-thinking')
+        copy_block('As the model showed it', request.reasoning, 'request-thinking')
     else:
         ui.label('None shown: it didn\'t think, or its provider doesn\'t show it.').classes('text-sm muted') \
             .mark('request-no-thinking')
     ui.label('Its answer').classes('panel-title mt-2')
     if request.answer.strip():
-        _block('As it came (the summary is made from it)', request.answer, 'request-answer')
+        copy_block('As it came (the summary is made from it)', request.answer, 'request-answer')
     else:
         ui.label('Nothing.').classes('text-sm muted').mark('request-no-answer')
-
-
-def _block(title: str, text: str, marker: str) -> None:
-    """A part of it, as it was, with a button to copy it."""
-    with ui.column().classes('w-full gap-1').mark(marker):
-        with ui.row().classes('w-full items-center no-wrap gap-1'):
-            ui.label(title).classes('prompt-role')
-            ui.space()
-            ui.button(icon='content_copy').props('flat round dense size=sm aria-label="Copy"').tooltip('Copy') \
-                .on('click', js_handler=f'() => window.rpCopy({json.dumps(text)})').mark(f'{marker}-copy')
-        ui.label(text).classes('prompt-text')
 
 
 def _delete(dialog: ui.dialog) -> None:

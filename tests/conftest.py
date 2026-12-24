@@ -22,6 +22,7 @@ class FakeModel:
         self.memory_answers: list[str | Reply] = []  # memory calls answer these in order, then '{}' (nothing new)
         self.memory_calls: list[list[Message]] = []
         self.memory_params: list = []         # (for each: its GenerationParams, the answer's schema with them)
+        self.memory_continued: list = []      # (for each: its continue_last, 'prefill' with a prefill)
         self.memory_gate: asyncio.Event | None = None
         self.memory_error = ''                # if set, memory calls fail with it
         self.memory_error_status: int | None = None
@@ -104,6 +105,7 @@ class FakeConnection(Connection):
             FAKE.summary_params.append(params)
         elif is_memory(messages):
             FAKE.memory_params.append(params)
+            FAKE.memory_continued.append(continue_last)
         else:
             FAKE.continued.append(continue_last)
         return await FAKE.generate(messages)

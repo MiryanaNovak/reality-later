@@ -4,8 +4,9 @@
 
 Your persona's state, the characters met, the open plotlines, the people and the events, as the memory's last update
 left them; then the updates, the newest first: which messages each read, what it changed, and what in its answer
-couldn't be used. The last ones may have been read ahead, before their messages left the prompt: said so. Nothing
-to edit here yet.
+couldn't be used. The last ones may have been read ahead, before their messages left the prompt: said so. Then the
+requests to the model, the last ones kept, answered or not, each to see in full (ui/memory_request_view.py): what it
+was sent, its thinking and its answer. Nothing to edit here yet.
 """
 from __future__ import annotations
 
@@ -15,9 +16,18 @@ from nicegui import ui
 
 from ..conversations import Conversation, ConversationStore
 from ..days import current_day
-from ..memory import DEFAULT_FIELDS, Memory, MemoryState, apply_changes, shown_value
+from ..memory import (
+    DEFAULT_FIELDS,
+    KEEP_REQUESTS,
+    Memory,
+    MemoryRequest,
+    MemoryState,
+    apply_changes,
+    shown_value,
+)
 from ..replies import Replies
 from .list_view import plural
+from .memory_request_view import facts, messages_read, outcome, show_memory_request
 from .widgets import page_header
 
 
@@ -41,10 +51,13 @@ class MemoriesPage:
             ui.label('The memory is being updated: what it reads shows here once it\'s done.') \
                 .classes('muted').mark('memory-busy')
         memory = self.store.memories.get(c.id)
+        requests = self.store.memory_requests_of(c.id)
+        self.positions = {m.id: i for i, m in enumerate(c.messages, start=1)}
         if not memory.steps:
             ui.label('Nothing kept yet. The memory reads the messages a batch at a time, before they leave the '
                      'prompt; a chat\'s menu (Update the memory now) has it read every message so far.') \
                 .classes('muted').mark('memory-empty')
+            self._requests(requests)
             return
         ids = [m.id for m in c.messages]
         ahead = len(memory.steps) - memory.in_effect(ids, self.replies.messages_left_out(c))
@@ -58,7 +71,8 @@ class MemoriesPage:
         self._plotlines(state)
         self._people(state)
         self._events(state)
-        self._updates(memory, ids, ahead)
+        self._updates(memory, ids, ahead, {r.id: r for r in requests})
+        self._requests(requests)
 
     def _state(self, state: MemoryState) -> None:
         with ui.column().classes('panel gap-1').mark('memory-state'):
@@ -117,7 +131,7 @@ class MemoriesPage:
                         ui.label(event.title).classes('text-weight-medium')
                         ui.label(event.text).classes('text-sm')
 
-    def _updates(self, memory: Memory, ids: list[str], ahead: int) -> None:
+    def _updates(self, memory: Memory, ids: list[str], ahead: int, requests: dict[str, MemoryRequest]) -> None:
         ui.label('Updates').classes('section-title mt-4')
         ahead_text = '' if not ahead else \
             ' The last one was read ahead: in effect once its messages leave the prompt.' if ahead == 1 else \
@@ -142,3 +156,32 @@ class MemoriesPage:
                 ui.label(step.changes.summary(before[number]) or 'Nothing new to keep.').classes('text-sm')
                 for note in step.notes:
                     ui.label(note).classes('text-xs text-negative').mark('memory-note')
+                if (request := requests.get(step.request)) is not None:
+                    with ui.row().classes('w-full justify-end -mb-1'):
+                        ui.button('Request', icon='receipt_long',
+                                  on_click=lambda r=request: show_memory_request(r, positions=self.positions)) \
+                            .props('flat dense no-caps').mark(f'memory-step-request-{number}')
+
+    def _requests(self, requests: list[MemoryRequest]) -> None:
+        """The last requests to the model, answered or not: each to see in full."""
+        if not requests:
+            return
+        ui.label('Requests to the model').classes('section-title mt-4')
+        ui.label(f'The newest first: what each was sent, the model\'s thinking and its answer (a chat keeps the last '
+                 f'{KEEP_REQUESTS}).').classes('text-sm muted -mt-2').mark('memory-requests')
+        for number, request in enumerate(requests):
+            with ui.column().classes('panel gap-1').mark(f'memory-request-{number}'):
+                with ui.row().classes('w-full items-center gap-2'):
+                    label = messages_read(request.reading, self.positions)
+                    if request.batches > 1:
+                        label += f' (batch {request.batch} of {request.batches})'
+                    ui.label(label).classes('text-weight-medium')
+                    ui.space()
+                    made = request.made_at.astimezone()
+                    ui.label(made.strftime('%d %b, %H:%M')).classes('text-xs muted')
+                ui.label(outcome(request)).classes('text-sm' + (' text-negative' if request.problem else ''))
+                with ui.row().classes('w-full items-center no-wrap gap-2'):
+                    ui.label(facts(request, when=False)).classes('text-xs muted min-w-0 col')
+                    ui.button('Details', icon='receipt_long',
+                              on_click=lambda r=request: show_memory_request(r, positions=self.positions)) \
+                        .props('flat dense no-caps').classes('shrink-0').mark(f'memory-request-details-{number}')

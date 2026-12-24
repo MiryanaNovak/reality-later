@@ -17,10 +17,13 @@ nothing is ever out of both the prompt and the memory; or as soon as one of them
 (Generate memories now): all of them. Never the AI's last reply while < > can still change it.
 
 Each batch is one request to the memory connection (Settings › Memory), in the background: the chat goes on
-meanwhile. The request (memory_request()) holds fixed instructions (with the memory instructions of the chat's prompt
-modules), the memory so far (the people the messages name, the last events), and the messages, labelled with the
-day each starts on. The answer is JSON in a fixed shape (schema()): enforced where the connection allows it,
-checked anyway (changes_from()). Thinking helps a lot here, and takes room: DEFAULT_MAX_TOKENS.
+meanwhile. The request (memory_request()) holds the instructions (yours, Settings › Memory, or DEFAULT_INSTRUCTIONS:
+with the memory instructions of the chat's prompt modules, and the answer's shape), the memory so far (the people the
+messages name, the last events), and the messages, labelled with the day each starts on; then the prefill, if
+Settings › Memory has one: the start of the model's message, as the prompt's prefill is sent (or of its thinking, for
+a model that thinks first). The answer is JSON in a fixed shape (schema()): enforced where the connection allows it
+(not after a prefill that starts the answer: the shape would start over), checked anyway (changes_from()). Thinking
+helps a lot here, and takes room: DEFAULT_MAX_TOKENS.
 
 Steps, and going back
 ---------------------
@@ -32,7 +35,12 @@ at any point is its steps replayed from the start (replay()). So:
 A step is in effect once the first message it read has left the prompt (in_effect()); until then, it was read ahead.
 The memory isn't sent with replies yet: the chat's Memory page shows it (ui/memories_page.py).
 
+Each request is kept too, answered or not (MemoryRequest): what was sent, the model's thinking and its answer as they
+came, and what came of it; the last KEEP_REQUESTS of a chat, to see on its Memory page, or from the chat when an update
+fails. Deleting messages deletes the requests that read them.
+
     data/conversations/memory/<conversation id>.json
+    data/conversations/memory-requests/<conversation id>/<request id>.json
 
 The memory before this one (data/conversations/memories/) isn't used anymore: its files are left as they were.
 """
@@ -48,7 +56,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field
 
 from .conditions import Facts, prepare
-from .connections import Message
+from .connections import Message, Usage
 from .lore import key_matches
 from .macros import fill
 from .storage import JsonStore, StoredModel
@@ -65,6 +73,8 @@ MAX_PLOTLINES = 8              # open at once, asked for (the model may go past)
 RECENT_EVENTS = 12             # the last events, shown with a batch (until they're chosen by meaning)
 
 FOLDER = 'memory'              # under data/conversations
+REQUESTS_FOLDER = 'memory-requests'
+KEEP_REQUESTS = 30             # a chat's last requests kept (MemoryRequest)
 OLD_FOLDER = 'memories'        # the memory before this one's (left as it was)
 
 FieldType = Literal['text', 'number', 'yes/no', 'choice']
@@ -207,6 +217,54 @@ class MemoryStep(BaseModel):
     created_at: datetime = Field(default_factory=_now)
     changes: MemoryChanges = Field(default_factory=MemoryChanges)
     notes: list[str] = Field(default_factory=list)  # what in the answer couldn't be used, and why
+    request: str = ''  # the id of the request it came from (MemoryRequest; '': from before they were kept)
+
+
+def request_id(when: datetime) -> str:
+    """A request's id, from when it was made: in order, by name."""
+    return when.strftime('%Y%m%d-%H%M%S-%f')
+
+
+class MemoryRequest(StoredModel):
+    """One batch of the memory as it was asked for, and what came back, used or not: to see what the model was given,
+    what it thought and what it wrote (the Memory page). One file per request, by when it was made."""
+    name: str = Field('', exclude=True)  # (StoredModel's: unused)
+    made_at: datetime = Field(default_factory=_now)
+    reading: list[str] = Field(default_factory=list)  # the ids of the messages it read
+    batch: int = 1                # which batch of its update (from 1), of how many
+    batches: int = 1
+    messages: list[Message] = Field(default_factory=list)  # as sent: the instructions, then the material
+    shape: dict[str, Any] = Field(default_factory=dict)   # the answer's JSON schema
+    prefill_in: Literal['', 'answer', 'thinking'] = ''     # the prefill (the last message): the start of which
+                                                           # ('': none). Of the answer: the shape not enforced
+    shape_refused: str = ''       # why the server wouldn't enforce it (asked again without: the answer was checked)
+    connection: str = ''          # its name
+    model: str = ''               # the model asked for; answered_by: the one that answered, as the server said
+    answered_by: str = ''
+    provider: str = ''            # (OpenRouter's)
+    temperature: float | None = None
+    max_tokens: int | None = None
+    reasoning: str = ''           # the model's thinking, as it showed it (none: '')
+    answer: str = ''              # what it wrote, as it came
+    finish_reason: str = ''       # 'stop'; 'length': cut off at max_tokens
+    usage: Usage | None = None
+    request_id: str = ''          # the server's
+    seconds: float = 0
+    answered: bool = False        # an answer came (even an empty one)
+    outcome: str = ''             # what the memory took from it ('' for nothing new); see problem
+    notes: list[str] = Field(default_factory=list)  # what in the answer couldn't be used, and why
+    problem: str = ''             # why the memory wasn't updated from it ('': it was)
+
+    def took(self, reply: Any, seconds: float) -> None:
+        """The answer that came (a connections.Reply)."""
+        self.answered = True
+        self.answer, self.reasoning, self.finish_reason = reply.text, reply.reasoning, reply.finish_reason
+        self.usage, self.request_id, self.seconds = reply.usage, reply.request_id, round(seconds, 2)
+        self.answered_by, self.provider = reply.model, reply.provider
+
+    def model_post_init(self, context: Any, /) -> None:
+        if not self.id:
+            self.id = request_id(self.made_at)
 
 
 def apply_changes(before: MemoryState, changes: MemoryChanges) -> MemoryState:
@@ -370,14 +428,16 @@ def to_read(messages: Sequence[ChatMessage], memory: Memory, *, until: int, left
 
 # --- the request ---------------------------------------------------------------------------------
 
-INSTRUCTIONS = """\
-You keep the memory of a long roleplay between {user} and Narrator. Narrator voices every other character and \
+# The instructions of each request, unless you wrote yours (Settings › Memory). {{fields}}, {{modules}} and {{shape}}:
+# the parts the app writes (memory_instructions()).
+DEFAULT_INSTRUCTIONS = """\
+You keep the memory of a long roleplay between {{user}} and Narrator. Narrator voices every other character and \
 describes the world. You read messages that are about to leave the AI's view, and record what must not be lost.
 
-Each message starts with its sender, {user} or Narrator, and the day it starts on. A Narrator line starting with \
+Each message starts with its sender, {{user}} or Narrator, and the day it starts on. A Narrator line starting with \
 "Day N" begins a new day. Attribute what is said and done to the characters who say and do it, not to Narrator. \
 Name characters, never use pronouns. Read irony, sarcasm and rhetorical questions for what they mean. Record only \
-what the messages show: never guess or invent, and leave out what the scenario, {user}'s description and the lore \
+what the messages show: never guess or invent, and leave out what the scenario, {{user}}'s description and the lore \
 books already say. Give times as days ("on day 3", "by day 8", "two weeks before day 1"), never as "today", \
 "tomorrow" or "two weeks ago": what you write is read on later days.
 
@@ -393,8 +453,8 @@ not the back-and-forth. Keep the terms of a deal, a promise or a threat: who get
 - Leave out what the past events or where things stood already hold.
 
 PEOPLE
-- Characters other than {user} about whom these messages tell something lasting: who they are, their looks, their \
-role, what they want or know, how they stand with {user}. Lasting facts only: who they are, not what they are \
+- Characters other than {{user}} about whom these messages tell something lasting: who they are, their looks, their \
+role, what they want or know, how they stand with {{user}}. Lasting facts only: who they are, not what they are \
 doing or mean to do now ("a knight sworn to the Duke", not "is questioning Mira" or "means to free her"): that \
 belongs in the events and the plotlines.
 - To update a character's entry, give its id and its whole new text, not only what changed. A character with no \
@@ -404,9 +464,9 @@ if any: their name is a key already. Never pronouns or common words.
 - Leave out characters these messages add nothing to.
 
 CHARACTERS MET
-- Every character who appears with {user} in these messages and isn't in the list yet. Under the name the story \
-gives them, unless the messages show {user} doesn't know it: then a description, such as "the hooded stranger".
-- who: one short line: who they are to {user}, as a lasting fact (not how or when they met).
+- Every character who appears with {{user}} in these messages and isn't in the list yet. Under the name the story \
+gives them, unless the messages show {{user}} doesn't know it: then a description, such as "the hooded stranger".
+- who: one short line: who they are to {{user}}, as a lasting fact (not how or when they met).
 - A character already in the list whose name is revealed, or whose line must change: name as now, was: the name in \
 the list. A new one: was null.
 
@@ -421,14 +481,18 @@ quiet stays open.
 - Keep at most {max_plotlines} open: rather than open a new one, update a related one.
 
 STATE
-- {user} as of the end of these messages. For each field, its new value if these messages changed it, else null:
-{fields}
-{modules}
+- {{user}} as of the end of these messages. For each field, its new value if these messages changed it, else null:
+{{fields}}
+{{modules}}
 If you think first, keep it to short notes on what to record, then write the JSON once: don't draft it while \
 thinking.
 
 Answer with JSON only, in this shape:
-{shape}"""
+{{shape}}""".replace('{max_plotlines}', str(MAX_PLOTLINES))
+
+# Where the parts the app writes go in the instructions, and what goes at the end without them
+_PART = re.compile(r'\{\{\s*(fields|modules|shape)\s*\}\}', re.IGNORECASE)
+SHAPE_AT_END = 'Answer with JSON only, in this shape:'
 
 MATERIAL = """\
 # {char} and the story
@@ -522,10 +586,15 @@ def shown_value(value: Any) -> str:
     return str(value)
 
 
-def memory_instructions(*, user: str, fields: Sequence[StateField] = DEFAULT_FIELDS, modules: Sequence[str] = (),
-                        day: int = 1) -> str:
-    """The instructions of a memory request: fixed, with the fields kept about `user`, the memory instructions of the
-    chat's prompt modules (as sent: `modules`), and the answer's shape (its example event on `day`)."""
+def memory_instructions(*, user: str, char: str = '', fields: Sequence[StateField] = DEFAULT_FIELDS,
+                        modules: Sequence[str] = (), day: int = 1, instructions: str = '',
+                        pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> str:
+    """The instructions of a memory request, as sent: `instructions` (yours: Settings › Memory; '' or only comments:
+    DEFAULT_INSTRUCTIONS), their comments out and the branches of their conditions taken for the memory connection's
+    `facts` (conditions.py: a mistake raises ConditionError), their placeholders filled ({{day}}: `day`). Then the
+    parts the app writes, in their places: {{fields}}, the fields kept about `user`; {{modules}}, the memory
+    instructions of the chat's prompt modules (as sent: `modules`); {{shape}}, the answer's shape (its example event
+    on `day`). Instructions without {{modules}} or {{shape}} get them at the end; without {{fields}}, no fields."""
     def field_line(field: StateField) -> str:
         what = {'text': 'text', 'number': 'a whole number', 'yes/no': 'true or false',
                 'choice': 'one of ' + ', '.join(f'"{c}"' for c in field.choices)}[field.type]
@@ -544,14 +613,25 @@ def memory_instructions(*, user: str, fields: Sequence[StateField] = DEFAULT_FIE
         '               "close": ' + one([{'id': 1, 'ending': '...'}]) + '},',
         ' "state": ' + one({f.key: None for f in fields}) + '}',
     ])
-    return INSTRUCTIONS.format(user=user, max_plotlines=MAX_PLOTLINES, fields='\n'.join(field_line(f) for f in fields),
-                               modules=''.join(f'\n{text}\n' for text in modules), shape=shape)
+    text = prepare(instructions, facts or Facts(), where='Memory instructions (Settings › Memory)').strip() \
+        or DEFAULT_INSTRUCTIONS
+    text = fill(text, char=char, user=user, pronouns=pronouns, day=day)
+    parts = {'fields': '\n'.join(field_line(f) for f in fields), 'modules': ''.join(f'\n{m}\n' for m in modules),
+             'shape': shape}
+    there = {m.lower() for m in _PART.findall(text)}
+    text = _PART.sub(lambda m: parts[m[1].lower()], text)
+    if modules and 'modules' not in there:
+        text = text.rstrip() + '\n' + parts['modules']
+    if 'shape' not in there:
+        text = f'{text.rstrip()}\n\n{SHAPE_AT_END}\n{shape}'
+    return text
 
 
 def memory_request(*, char: str, user: str, scenario: str, persona: str, memory: MemoryState, lines: Sequence[str],
                    days: Sequence[int], fields: Sequence[StateField] = DEFAULT_FIELDS,
                    lore: Sequence[tuple[str, str]] = (), modules: Sequence[tuple[str, str]] = (),
-                   pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> tuple[list[Message], dict]:
+                   pronouns: Sequence[str] | None = None, facts: Facts | None = None, instructions: str = '',
+                   prefill: str = '') -> tuple[list[Message], dict]:
     """The messages of one memory request, and the answer's schema.
 
     `lines`: the messages to read, as "Name (day N): text" (the AI's as Narrator's); `days`: those they're on;
@@ -559,6 +639,10 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
     description; `lore`: the lore book entries the messages bring in, (title, text); `modules`: the memory
     instructions of the chat's prompt modules on, (name, text), after the fixed ones (their comments out, their
     conditions taken for the memory connection's `facts`: conditions.py, a mistake raising ConditionError).
+    `instructions`: yours (memory_instructions()). `prefill` (Settings › Memory; empty, spaces or comments: none):
+    the start of the model's message, already written, for it to go on from, as the last message (as sent: its
+    comments out, its conditions taken, its placeholders filled, its trailing spaces trimmed: some providers refuse
+    them). The answer is read from it on, unless it starts the thinking of a model that thinks first.
     """
     facts = facts or Facts()
 
@@ -572,7 +656,8 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
         if text:
             added.append(filled(text))
 
-    system = memory_instructions(user=user, fields=fields, modules=added, day=max(days))
+    system = memory_instructions(user=user, char=char, fields=fields, modules=added, day=max(days),
+                                 instructions=instructions, pronouns=pronouns, facts=facts)
     known = '\n\n'.join(f'{title}\n{text}' if title.strip() else text for title, text in lore if text.strip())
     people = '\n\n'.join(f'[id {p.id}] {p.name} (keys: {", ".join(p.keys)})\n{p.text}' for p in shown) or (
         '(none of those known so far is named in these messages)' if memory.people else '(none yet)')
@@ -587,17 +672,23 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
         people=people,
         events='\n'.join(f'Day {e.day}, {e.title}: {e.text}' for e in memory.events[-RECENT_EVENTS:]) or '(none yet)',
         messages='\n\n'.join(lines))
-    return ([Message(role='system', content=system), Message(role='user', content=material)],
-            schema(memory, days=days, fields=fields, people=shown))
+    messages = [Message(role='system', content=system), Message(role='user', content=material)]
+    prefill = prepare(prefill, facts, where='Memory prefill (Settings › Memory)')
+    prefill = fill(prefill, char=char, user=user, pronouns=pronouns, day=max(days)).rstrip() if prefill.strip() else ''
+    if prefill:
+        messages.append(Message(role='assistant', content=prefill))
+    return messages, schema(memory, days=days, fields=fields, people=shown)
 
 
 # --- the answer ------------------------------------------------------------------------------------
 
 def read_answer(text: str) -> dict:
-    """The answer's JSON: alone, in a ``` block, or with words around it (thinking left in it included).
-    Raises MemoryCallError if there's none."""
+    """The answer's JSON: alone, in a ``` block, or with words around it (thinking left in it included: what follows
+    its </think>). Raises MemoryCallError if there's none."""
     if '</think>' in text:
         text = text.rsplit('</think>', 1)[1]
+    elif text.lstrip().startswith('<think>'):  # (a prefill that opens it, say)
+        raise MemoryCallError('The answer is only thinking: it never ended it (</think>).')
     fenced = re.search(r'```(?:json)?\s*(.*?)```', text, re.DOTALL)
     body = fenced[1] if fenced else text
     try:
