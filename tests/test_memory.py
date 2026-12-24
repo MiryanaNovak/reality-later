@@ -96,18 +96,22 @@ def test_the_answer_checked_and_applied():
     before = known()
     changes, notes = changes_from(answer(
         events=[{'day': 2, 'title': 'Brann at the ford', 'text': 'Brann ferries Mira across.'},
-                {'day': 9, 'title': 'Odd day', 'text': 'A day these messages aren\'t on.'}],
+                {'day': 9, 'title': 'Odd day', 'text': 'A day after these messages.'},
+                {'day': 'two weeks before Day 1', 'title': 'The fire', 'text': 'Mira\'s village burns.'},
+                {'day': 'Day 1', 'title': 'The oath', 'text': 'Mira swore on day 1, she says.'},
+                {'day': 'on the third night', 'title': 'Unknown', 'text': 'When?'}],
         people=[{'id': None, 'name': 'Brann', 'text': 'A ferryman.', 'keys': ['the ferryman', 'Brann']},
                 {'id': 2, 'name': 'Oona', 'text': 'A herbalist who owes Brann.', 'keys': []},
                 {'id': 7, 'name': 'Ghost', 'text': '?', 'keys': []}],
         met=[{'name': 'Kael', 'was': 'the hooded stranger', 'who': 'A ranger who follows Mira.'},
              {'name': 'Brann', 'was': None, 'who': 'The ferryman.'}],
         plotlines={'open': [{'title': 'The road south', 'status': 'Mira heads south.', 'involves': ['Mira']}],
-                   'update': [{'id': 1, 'status': 'Oona knows a cure.'}, {'id': 5, 'status': '?'}],
+                   'update': [{'id': 1, 'status': 'Oona knows a cure.', 'involves': ['Mira', 'Oona']},
+                              {'id': 5, 'status': '?', 'involves': []}],
                    'close': [{'id': 3, 'ending': 'Mira paid Oona back.'}]},
         state={'clothing': None, 'condition': '', 'mood': 'happy'}), before, days=[1, 2])
     assert notes == [
-        'events: "Odd day" has no day of these messages (9): day 2',
+        'events: "Odd day" has no day up to these messages\' (9): day 2',
         'people: there is no entry 7 (Ghost): left out',
         'plotlines: there is no open plotline 5 to update',
         'state: there is no field "mood": left out',
@@ -118,15 +122,27 @@ def test_the_answer_checked_and_applied():
         (2, 'Oona', ['Oona'], 'A herbalist who owes Brann.'),            # updated whole (its name: a key)
         (3, 'Brann', ['Brann', 'the ferryman'], 'A ferryman.')]           # new: the next id never used
     assert [(m.name, m.who) for m in after.met] == [('Kael', 'A ranger who follows Mira.'), ('Brann', 'The ferryman.')]
-    assert [(p.id, p.title, p.status) for p in after.plotlines] == [
-        (1, 'The moon curse', 'Oona knows a cure.'), (4, 'The road south', 'Mira heads south.')]  # (never 3 again)
-    assert [(e.id, e.day, e.title, e.text) for e in after.events] == [
-        (1, 2, 'Brann at the ford', 'Brann ferries Mira across.'), (2, 2, 'Odd day', 'A day these messages aren\'t on.'),
-        (3, 2, 'The debt: how it ended', 'Mira paid Oona back.')]  # (a plotline that ends: an event)
+    assert [(p.id, p.title, p.status, p.involves) for p in after.plotlines] == [
+        (1, 'The moon curse', 'Oona knows a cure.', ['Mira', 'Oona']),     # (who's involved now: all of them)
+        (4, 'The road south', 'Mira heads south.', ['Mira'])]             # (never 3 again)
+    assert [(e.id, e.day, e.when, e.title) for e in after.events] == [
+        (1, 2, '', 'Brann at the ford'), (2, 2, '', 'Odd day'),
+        (3, 0, 'Two weeks before Day 1', 'The fire'),  # (before day 1: how long)
+        (4, 1, '', 'The oath'),                        # (a day before these messages': theirs)
+        (5, 0, 'On the third night', 'Unknown'),
+        (6, 2, '', 'The debt: how it ended')]          # (a plotline that ends: an event)
+    assert [e.said_when for e in after.events[1:4]] == ['Day 2', 'Two weeks before Day 1', 'Day 1']
     assert after.state == {'clothing': 'A grey cloak', 'condition': ''}  # ("": nothing anymore; null: unchanged)
-    assert changes.summary(before) == ('2 events, 1 new person, 1 person updated, 1 character met, 1 plotline opened, '
+    assert changes.summary(before) == ('5 events, 1 new person, 1 person updated, 1 character met, 1 plotline opened, '
                                        '1 plotline moved on, 1 plotline ended, Condition changed')
     assert MemoryChanges().summary(before) == ''
+    # An update that names no one: who's involved stays as it was
+    kept, _ = changes_from(answer(plotlines={'open': [], 'close': [],
+                                             'update': [{'id': 1, 'status': 'Still cursed.', 'involves': []}]}),
+                           before, days=[3])
+    assert memory_module.apply_changes(before, kept).plotlines[0].involves == ['Mira']
+    assert [memory_module.event_day(d) for d in [3, '12', 'by day 4', 0, True, 'three days after Day 1', '']] == [
+        (3, ''), (12, ''), (4, ''), (None, ''), (None, ''), (None, ''), (None, '')]
 
 
 def test_values_of_the_wrong_type():
@@ -177,9 +193,23 @@ def test_the_request():
         modules=[('Combat', '// for me\nRecord every wound.'), ('Empty', '   ')])
     system, material = request[0].content, request[1].content
     assert system.startswith('You keep the memory of a long roleplay between Mira and Narrator.')
-    assert '  - clothing (text): what Mira wears, as last described' in system
-    assert '\nRecord every wound.\n' in system and 'for me' not in system  # (a module's, its comments out)
-    assert system.endswith('"state": {"clothing": null, "condition": null}}')
+    assert '\n\n- clothing: the clothes Mira currently wears, as last established.' in system
+    assert '\n\n- condition: Mira\'s current injuries' in system
+    assert 'has ended.\n\nRecord every wound.\n\nEXTRACTION PROCEDURE' in system and 'for me' not in system  # (a
+    # module's: its comments out, after the fields)
+    assert 'Maintain at most 8 open plotlines.' in system
+    assert system.endswith('Keep reasoning brief. Do not draft, rewrite or review candidate JSON entries during '
+                           'reasoning. Write the entries directly in the final answer.\n\n'
+                           'Answer with JSON only, in this shape:\n\n'
+                           '{"events": [{"day": 2, "text": "...", "title": "..."}],\n'
+                           ' "people": [{"id": null, "name": "...", "text": "...", "keys": ["..."]}],\n'
+                           ' "met": [{"name": "...", "was": null, "who": "..."}],\n'
+                           ' "plotlines": {\n'
+                           '     "open": [{"title": "...", "status": "...", "involves": ["..."]}],\n'
+                           '     "update": [{"id": 1, "status": "...", "involves": ["..."]}],\n'
+                           '     "close": [{"id": 1, "ending": "..."}]\n'
+                           ' },\n'
+                           ' "state": {"clothing": null, "condition": null}}')
     assert material.startswith('# Seraphina and the story\nThe guardian of Mira.\n\n# Mira, played by the user\n'
                                'A healer.\n\n# Already in the lore books (the entries these messages bring in)\n'
                                'The ford\nSouth of the glade.\n')
@@ -192,7 +222,11 @@ def test_the_request():
     props = shape['properties']
     assert shape['required'] == ['events', 'people', 'met', 'plotlines', 'state']
     assert shape['additionalProperties'] is False
-    assert props['events']['items']['properties']['day'] == {'type': 'integer', 'enum': [1, 2]}
+    assert props['events']['items']['properties']['day'] == {'anyOf': [
+        {'type': 'integer', 'minimum': 1, 'maximum': 2},  # (up to the last day of these messages)
+        {'type': 'string', 'description': 'Relative time before Day 1, e.g. two weeks before Day 1.'}]}
+    assert props['plotlines']['properties']['open']['maxItems'] == 8
+    assert props['plotlines']['properties']['update']['items']['required'] == ['id', 'status', 'involves']
     assert props['people']['items']['properties']['id'] == {'type': ['integer', 'null'], 'enum': [2, None]}
     assert props['met']['items']['properties']['was'] == {'type': ['string', 'null'],
                                                           'enum': ['the hooded stranger', None]}
@@ -230,7 +264,7 @@ def test_your_instructions_and_prefill():
             'Fields:\n{{fields}}\n{{ MODULES }}\nThe shape:\n{{shape}}\nThe end.')
     system = ask(mine, modules=[('Combat', 'Record every wound.')])[0].content
     assert system.startswith('Remember Mira\'s story with Seraphina, up to day 2.\nKeep it short.\nFields:\n'
-                             '  - clothing (text): what Mira wears')
+                             '- clothing: the clothes Mira currently wears')
     assert 'a note for me' not in system and 'Take your time' not in system
     assert '\nRecord every wound.\n' in system
     assert system.endswith('"state": {"clothing": null, "condition": null}}\nThe end.')  # (in its place)
@@ -239,8 +273,8 @@ def test_your_instructions_and_prefill():
     # Without {{modules}} or {{shape}}: they go at the end. Without {{fields}}: no fields
     system = ask('Remember what matters.', modules=[('Combat', 'Record every wound.')])[0].content
     assert system.startswith('Remember what matters.\n\nRecord every wound.\n\nAnswer with JSON only, in this '
-                             'shape:\n{"events": [{"day": 2,')
-    assert 'clothing (text)' not in system
+                             'shape:\n\n{"events": [{"day": 2,')
+    assert '- clothing' not in system
     assert ask('// only a comment')[0].content == ask()[0].content  # (the default ones)
     assert ask()[0].content.startswith('You keep the memory of a long roleplay between Mira and Narrator.')
 
@@ -544,7 +578,7 @@ async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model
     assert 'Kneeling\nSeraphina kneels only to the wounded.' in known           # in the first one (the greeting)
     assert 'Brann\nBrann is Mira\'s cousin, a ferryman.' in known              # the persona's book
     assert 'dragon' not in known and 'Switched off' not in known
-    assert 'the lore books already say' in call[0].content
+    assert 'characters\' descriptions, lore books or existing memories' in call[0].content
 
 
 async def test_the_memory_page(tmp_path, fake_model):
@@ -675,8 +709,9 @@ async def test_its_requests_are_kept(tmp_path, fake_model):
 
 
 async def test_a_prefill(tmp_path, fake_model, monkeypatch):
-    """The prefill (Settings › Memory), sent as the prompt's: the start of the model's answer, read from it on (its
-    shape not enforced: it would start over); or of its thinking, for a model that thinks first."""
+    """The prefill (Settings › Memory), sent as the prompt's: the start of the model's answer, read from it on (or
+    without it: held to its shape, a model may start over); or of its thinking, for a model that thinks first. The
+    shape enforced or not as Settings › Memory says, a prefill or not."""
     conversations, conversation = make_chat(tmp_path, context=50_000)
     settings = SettingsStore(tmp_path)
     s = settings.load()
@@ -691,14 +726,22 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
         await user.should_see('Memory updated from 2 messages: 1 event, 1 new person')
         assert fake_model.memory_calls[-1][-1].role == 'assistant'
         assert fake_model.memory_calls[-1][-1].content == '{"notes": "'
-        assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format is None
+        assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format
         request = conversations.memory_requests_of(conversation.id)[0]
         assert request.prefill_in == 'answer' and request.answer.startswith('Brann ferries Mira.')
+        assert request.shape_enforced
         await user.open(f'/conversations/{conversation.id}/memories')
         user.find(marker='memory-step-request-0').click()
         with user.scope(marker='memory-request-dialog'):
-            await user.should_see('The prefill starts the answer, so the answer wasn\'t held to its shape')
             await user.should_see('Prefill: the start of its answer')
+            await user.should_not_see(marker='memory-request-not-enforced')
+
+        # Held to its shape, the model started over: what it wrote, read alone
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Brann waved.')
+        fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Memory checked from 2 messages: nothing new to keep.')
 
         # A prefill that opens its thinking: the answer is what follows it; never ended, there's none
         await user.open(f'/conversations/{conversation.id}')
@@ -709,10 +752,14 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
         user.find(marker='menu-update-the-memory-now').click()
         await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length')
         fake_model.memory_answers = [Reply(text=' Oona, the herbalist. {"draft": 1}', finish_reason='stop')]
-        user.find(marker='memory-retry').click()
+        user.find(marker='memory-retry').click()  # (not its draft: braces in its thinking)
         await user.should_see('The memory wasn\'t updated: The answer is only thinking: it never ended it')
         fake_model.memory_answers = [Reply(text=f' Oona. {{"draft": 1}}</think>\n{NOTHING_JSON}')]
         user.find(marker='memory-retry').click()
+        await user.should_see('Memory checked from 2 messages: nothing new to keep.')
+        await send(user, 'Oona left.')  # (held to its shape, the JSON only: read alone)
+        fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
+        user.find(marker='menu-update-the-memory-now').click()
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
 
         # A model that thinks first (a local model that's let think): the start of its thinking, the shape held
@@ -724,6 +771,21 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
         assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format
         request = conversations.memory_requests_of(conversation.id)[0]
         assert (request.prefill_in, request.reasoning) == ('thinking', '<think>\nShort notes: Nothing new.')
+
+        # Not held to its shape (Settings › Memory): only checked, and said so
+        s.memory.enforce_shape = False
+        settings.save(s)
+        await send(user, 'We left at dawn.')
+        fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
+        user.find(marker='menu-update-the-memory-now').click()
+        await user.should_see('Memory checked from 2 messages: nothing new to keep.')
+        assert fake_model.memory_params[-1].response_format is None
+        request = conversations.memory_requests_of(conversation.id)[0]
+        assert not request.shape_enforced and not request.shape_refused
+        await user.open(f'/conversations/{conversation.id}/memories')
+        user.find(marker='memory-request-details-0').click()
+        with user.scope(marker='memory-request-dialog'):
+            await user.should_see('The answer wasn\'t held to its shape (Settings › Memory): it was checked instead.')
 
 
 async def test_the_requests_kept_and_deleted(tmp_path, fake_model, monkeypatch):

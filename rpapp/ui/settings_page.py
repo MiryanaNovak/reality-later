@@ -616,10 +616,13 @@ class SettingsSection:
                  'placeholders work here too. Not every model or server allows it: if updates fail, or ignore it, '
                  'empty it.').classes('text-sm muted -mt-2')
         ui.label('The answer is read from the prefill on, so it can start the JSON, or open the AI\'s thinking '
-                 '(<think>, and the start of short notes, to keep it short): the JSON is then what follows it. As the '
-                 'answer starts with your prefill, it isn\'t held to its shape, only checked. With a local model '
-                 'that\'s let think, the prefill is the start of its thinking (no <think> needed), and the answer '
-                 'is still held to its shape.').classes('text-sm muted').mark('memory-prefill-hint')
+                 '(<think>, and the start of short notes, to keep it short): the JSON is then what follows it. With a '
+                 'local model that\'s let think, the prefill is the start of its thinking: no <think> needed.') \
+            .classes('text-sm muted').mark('memory-prefill-hint')
+        form.switch(memory, 'enforce_shape', 'Hold the answer to its shape').classes('mt-2').mark('memory-enforce-shape')
+        ui.label('The server is given the answer\'s shape (a JSON schema) and makes the AI write only that. Where the '
+                 'server can\'t, it\'s asked again without. Off: the answer is only checked, and what\'s off in it is '
+                 'left out.').classes('text-sm muted -mt-1')
 
     # -- compaction (compaction.py) -------------------------------------------------------------------------
 

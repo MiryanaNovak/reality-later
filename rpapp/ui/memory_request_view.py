@@ -98,9 +98,9 @@ def _request(request: MemoryRequest) -> None:
                 .mark('memory-request-cut-off')
     elif request.finish_reason and request.finish_reason != 'stop':
         ui.label(FINISH.get(request.finish_reason, f'It ended with "{request.finish_reason}".')).classes('text-sm')
-    if request.prefill_in == 'answer':
-        ui.label('The prefill starts the answer, so the answer wasn\'t held to its shape: it was checked instead, read '
-                 'from the prefill on.').classes('text-xs muted').mark('memory-request-prefill-answer')
+    if not request.shape_enforced and not request.shape_refused:
+        ui.label('The answer wasn\'t held to its shape (Settings › Memory): it was checked instead.') \
+            .classes('text-xs muted').mark('memory-request-not-enforced')
     if request.shape_refused:
         ui.label('The server wouldn\'t hold the answer to its shape, so it was asked again without, and the answer '
                  f'was checked instead. It said: {request.shape_refused}').classes('text-xs muted') \

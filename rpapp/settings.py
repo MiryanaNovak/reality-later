@@ -101,6 +101,7 @@ class MemorySettings(BaseModel):
     # '' = memory.DEFAULT_INSTRUCTIONS. (Not "instructions": that held the instructions of the memory before this one.)
     update_instructions: str = ''
     prefill: str = ''                                   # the start of each answer, for the model to go on from
+    enforce_shape: bool = True      # ask the server to hold the answer to its shape (a JSON schema); else only checked
 
 
 class CompactionSettings(BaseModel):

@@ -92,8 +92,8 @@ def test_in_memory_requests():
                              lines=['Mira (day 1): Hi.'], days=[1], pronouns=('she', 'her', 'her', 'hers', 'herself'),
                              modules=[('Combat', 'Note who is hurt.'), ('Blank', '  '), ('Romance', 'Note {{poss}} feelings.')])
     system = call[0].content
-    assert '"" once the last one recorded in where things stood has ended\n\nNote who is hurt.\n\nNote her feelings.' \
-           '\n\nIf you think first' in system  # (after the fixed instructions, before the answer's shape)
+    assert 'Use an empty string when the last previously recorded condition has ended.\n\nNote who is hurt.\n\n' \
+           'Note her feelings.\n\nEXTRACTION PROCEDURE' in system  # (after the fields, before the procedure)
 
 
 async def test_memory_calls_of_a_chat(tmp_path, fake_model):

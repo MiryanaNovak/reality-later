@@ -36,7 +36,7 @@ def test_defaults_file_and_lookup(tmp_path):
                  'recursion_levels': 1, 'chained_close': True, 'priority': 'relevance', 'placement': 'background',
                  'budget_percent': 25},
         'memory': {'enabled': True, 'connection': None, 'budget_percent': 15, 'temperature': None,
-                   'max_tokens': None, 'update_instructions': '', 'prefill': ''},
+                   'max_tokens': None, 'update_instructions': '', 'prefill': '', 'enforce_shape': True},
         'compaction': {'enabled': False, 'connection': None, 'keep_full': 12, 'batch': 4, 'instructions': '',
                        'prefill': '', 'keep_prefill': False},
         'format': {'connection': None, 'rules': ''},
@@ -221,6 +221,11 @@ async def test_memory_settings(setup):
     user.find(marker='memory-reset').click()
     store.flush()
     assert store.load().memory.update_instructions == ''
+    shape = user.find(marker='memory-enforce-shape').elements.pop()
+    assert shape.value is True  # (on unless you say otherwise)
+    shape.set_value(False)
+    store.flush()
+    assert store.load().memory.enforce_shape is False
     # (the instructions of the memory before this one, if a file still has them, aren't these)
     assert MemorySettings.model_validate({'instructions': 'Old ones.'}).update_instructions == ''
     s = store.load()

@@ -224,6 +224,22 @@ class Job:
                 log.exception('A progress listener failed')
 
 
+def _read_after_prefill(prefill: str, text: str) -> dict:
+    """The JSON of an answer that a prefill started: read from the prefill on (a prefill that starts the JSON, or
+    opens the thinking), else from what the model wrote alone, if that starts with the JSON (held to the shape, a
+    model may start it over; not braces in thinking it never ended). Raises the first's MemoryCallError if neither
+    reads."""
+    try:
+        return read_answer(after_prefill(prefill, text))
+    except MemoryCallError as first:
+        if not text.lstrip().startswith(('{', '```')):
+            raise
+        try:
+            return read_answer(text)
+        except MemoryCallError:
+            raise first from None
+
+
 class Replies:
     def __init__(self, conversations: ConversationStore, *, characters: ProfileStore, personas: ProfileStore,
                  lore_books: JsonStore[LoreBook], settings: SettingsStore,
@@ -589,12 +605,13 @@ class Replies:
             try:
                 started = time.monotonic()
                 reply = await self._ask_for_memory(connection, request, params, shape, record, prefill=prefill,
-                                                   enforce=not prefill or thinks)
+                                                   enforce=memory.enforce_shape)
                 record.took(reply, time.monotonic() - started)
                 if thinks:
                     record.reasoning = after_prefill(prefill, reply.reasoning)
                 try:
-                    answer = read_answer(after_prefill(prefill, reply.text) if prefill and not thinks else reply.text)
+                    answer = read_answer(reply.text) if not prefill or thinks else \
+                        _read_after_prefill(prefill, reply.text)
                 except MemoryCallError:
                     if reply.finish_reason == 'length':
                         thinking = reply.usage.reasoning_tokens
@@ -630,11 +647,11 @@ class Replies:
 
     async def _ask_for_memory(self, connection: Connection, request: list, params: GenerationParams,
                               shape: dict, record: MemoryRequest, *, prefill: str = '', enforce: bool = True) -> Reply:
-        """The memory connection's answer, its shape enforced where the connection allows it (and if `enforce`: not
-        after a prefill that starts the answer, as the shape would start over): a server that refuses it is asked
-        again without (the answer is checked either way; `record` says so). `prefill`: the request's last message,
-        the start of what the model writes next (Connection.generate())."""
+        """The memory connection's answer, its shape enforced if `enforce` (Settings › Memory), where the connection
+        allows it: a server that refuses it is asked again without (the answer is checked either way; `record` says
+        so). `prefill`: the request's last message, the start of what the model writes next (Connection.generate())."""
         continue_last = 'prefill' if prefill else False
+        record.shape_enforced = enforce
         if not enforce:
             return await connection.generate(request, params, continue_last=continue_last)
         enforced = params.model_copy(update={'response_format': {
@@ -645,7 +662,7 @@ class Replies:
             if e.status not in (400, 404, 415, 422, 500):
                 raise
             log.info('The memory connection refused the answer\'s schema (%s): asked again without it', e)
-            record.shape_refused = str(e)
+            record.shape_refused, record.shape_enforced = str(e), False
             return await connection.generate(request, params, continue_last=continue_last)
 
     async def _known_lore(self, books: list[LoreBook], messages: list[ChatMessage], *, settings: Settings,

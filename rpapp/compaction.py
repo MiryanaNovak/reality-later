@@ -79,7 +79,8 @@ READ
 
 SUMMARIZE
 - remove literary style, irrelevant descriptions and information already summarized, keep everything else
-- prioritize factual accuracy and information density over prose quality, use present tense'''
+- prioritize factual accuracy and information density over prose quality
+- answer with the summary only, no title, no comments'''
 NARRATOR = 'Narrator'  # who the AI's messages are from, in a summary's request (not {{char}}: it voices several)
 
 HEADER = 'The story so far, in short (the earlier messages, summarized):'

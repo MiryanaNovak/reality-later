@@ -124,11 +124,13 @@ class MemoriesPage:
             if not state.events:
                 ui.label('None yet.').classes('text-sm muted')
             by_day = sorted(state.events, key=lambda e: (-e.day, e.id))  # (the latest day first, each in order)
-            for day, events in groupby(by_day, key=lambda e: e.day):
-                ui.label(f'Day {day}').classes('text-xs muted text-weight-medium mt-1')
+            for day, events in groupby(by_day, key=lambda e: e.day):  # (before day 1: day 0, the last)
+                ui.label(f'Day {day}' if day > 0 else 'Before day 1').classes('text-xs muted text-weight-medium mt-1')
                 for event in events:
                     with ui.column().classes('gap-0').mark(f'memory-event-{event.id}'):
                         ui.label(event.title).classes('text-weight-medium')
+                        if day <= 0 and event.when:
+                            ui.label(event.when).classes('text-xs muted')
                         ui.label(event.text).classes('text-sm')
 
     def _updates(self, memory: Memory, ids: list[str], ahead: int, requests: dict[str, MemoryRequest]) -> None:

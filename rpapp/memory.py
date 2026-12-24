@@ -22,8 +22,8 @@ with the memory instructions of the chat's prompt modules, and the answer's shap
 messages name, the last events), and the messages, labelled with the day each starts on; then the prefill, if
 Settings › Memory has one: the start of the model's message, as the prompt's prefill is sent (or of its thinking, for
 a model that thinks first). The answer is JSON in a fixed shape (schema()): enforced where the connection allows it
-(not after a prefill that starts the answer: the shape would start over), checked anyway (changes_from()). Thinking
-helps a lot here, and takes room: DEFAULT_MAX_TOKENS.
+(unless Settings › Memory says not to), checked anyway (changes_from()). Thinking helps a lot here, and takes room:
+DEFAULT_MAX_TOKENS.
 
 Steps, and going back
 ---------------------
@@ -95,12 +95,13 @@ class StateField(BaseModel):
 
 
 DEFAULT_FIELDS: tuple[StateField, ...] = (
-    StateField(name='Clothing', instruction='what {user} wears, as last described: the clothes, not how they are '
-                                            'worn for a moment (a top loosened for an exam)'),
-    StateField(name='Condition', instruction='{user}\'s injuries, illnesses, curses, exhaustion and other lasting '
-                                             'effects, not a passing restraint, mood or treatment (a pill taken, a '
-                                             'shot given); "" once the last one recorded in where things stood has '
-                                             'ended'),
+    StateField(name='Clothing', instruction='the clothes {user} currently wears, as last established. Ignore '
+                                            'temporary adjustments, such as loosening clothing for an examination.'),
+    StateField(name='Condition', instruction='{user}\'s current injuries, illnesses, curses, exhaustion and other '
+                                             'lasting physical or magical effects. Exclude passing restraints, moods '
+                                             'and individual treatments such as taking a pill or receiving an '
+                                             'injection. Use an empty string when the last previously recorded '
+                                             'condition has ended.'),
 )
 
 
@@ -132,9 +133,19 @@ class Plotline(BaseModel):
 
 class Event(BaseModel):
     id: int
-    day: int
+    day: int      # 0: before day 1, `when` says when ("two weeks before Day 1")
     title: str
     text: str = ''
+    when: str = ''
+
+    @property
+    def said_when(self) -> str:
+        """'Day 3', or when before day 1."""
+        return said_when(self.day, self.when)
+
+
+def said_when(day: int, when: str = '') -> str:
+    return f'Day {day}' if day > 0 else when or 'Before day 1'
 
 
 class MemoryState(BaseModel):
@@ -151,9 +162,10 @@ class MemoryState(BaseModel):
 
 
 class NewEvent(BaseModel):
-    day: int
+    day: int      # 0: before day 1 (when)
     title: str
     text: str = ''
+    when: str = ''
 
 
 class MetChange(BaseModel):
@@ -164,7 +176,8 @@ class MetChange(BaseModel):
 
 class StatusChange(BaseModel):
     id: int
-    status: str
+    status: str = ''                     # its new status ('': as it was)
+    involves: list[str] | None = None    # who's involved now, all of them (None: as it was)
 
 
 class Ending(BaseModel):
@@ -236,7 +249,8 @@ class MemoryRequest(StoredModel):
     messages: list[Message] = Field(default_factory=list)  # as sent: the instructions, then the material
     shape: dict[str, Any] = Field(default_factory=dict)   # the answer's JSON schema
     prefill_in: Literal['', 'answer', 'thinking'] = ''     # the prefill (the last message): the start of which
-                                                           # ('': none). Of the answer: the shape not enforced
+                                                           # ('': none)
+    shape_enforced: bool = True   # the server was asked to hold the answer to its shape (and didn't refuse)
     shape_refused: str = ''       # why the server wouldn't enforce it (asked again without: the answer was checked)
     connection: str = ''          # its name
     model: str = ''               # the model asked for; answered_by: the one that answered, as the server said
@@ -290,7 +304,9 @@ def apply_changes(before: MemoryState, changes: MemoryChanges) -> MemoryState:
     for change in changes.updated:
         for plotline in after.plotlines:
             if plotline.id == change.id:
-                plotline.status = change.status
+                plotline.status = change.status or plotline.status
+                if change.involves is not None:
+                    plotline.involves = list(change.involves)
     for ending in changes.closed:  # (it becomes an event)
         plotline = next((p for p in after.plotlines if p.id == ending.id), None)
         if plotline is None:
@@ -432,62 +448,132 @@ def to_read(messages: Sequence[ChatMessage], memory: Memory, *, until: int, left
 # the parts the app writes (memory_instructions()).
 DEFAULT_INSTRUCTIONS = """\
 You keep the memory of a long roleplay between {{user}} and Narrator. Narrator voices every other character and \
-describes the world. You read messages that are about to leave the AI's view, and record what must not be lost.
+describes the world. You read messages that are about to leave the AI's view and record important new information.
 
-Each message starts with its sender, {{user}} or Narrator, and the day it starts on. A Narrator line starting with \
-"Day N" begins a new day. Attribute what is said and done to the characters who say and do it, not to Narrator. \
-Name characters, never use pronouns. Read irony, sarcasm and rhetorical questions for what they mean. Record only \
-what the messages show: never guess or invent, and leave out what the scenario, {{user}}'s description and the lore \
-books already say. Give times as days ("on day 3", "by day 8", "two weeks before day 1"), never as "today", \
-"tomorrow" or "two weeks ago": what you write is read on later days.
+Each message starts with its sender, {{user}} or Narrator, and the day it starts on. A Narrator line starting \
+with "Day N" begins a new day.
 
-Write, in this order:
+GENERAL RULES
+
+- Attribute words and actions to the characters responsible for them, not to Narrator.
+- Name characters instead of using pronouns.
+- Preserve established proper names of characters, places, organizations, groups and abilities instead of \
+replacing them with generic descriptions.
+- Understand irony, sarcasm and rhetorical questions according to their intended meaning.
+- Record only information established by the messages. Preserve uncertainty: suspected, reported or alleged facts \
+must not become confirmed facts. Never guess or invent.
+- Do not repeat facts already established in the scenario, {{user}}'s description, characters' descriptions, lore \
+books or existing memories. New developments involving those facts must still be recorded.
+- Express times relative to the numbered days ("on day 3", "by day 8", "two weeks before day 1"), never as \
+"today", "tomorrow" or "two weeks ago".
+- Categories are independent. Information may appear in multiple categories when it satisfies their respective \
+requirements.
+
+Write the following categories in order.
 
 EVENTS
-- What happened in these messages that will matter later: one event per development (a revelation, a decision, a \
-deal or a promise, a fight and its outcome), so that each can be found on its own later. Not one per message, and \
-not the back-and-forth. Keep the terms of a deal, a promise or a threat: who gets what, and what happens if.
-- day: the day it happened, from the day lines.
-- text: one to three sentences, in the present tense: who does what, where, and why if it is known.
-- title: a few words naming it.
-- Leave out what the past events or where things stood already hold.
+
+- Record meaningful developments: revelations, discoveries, decisions, agreements, promises, threats, conflicts, \
+outcomes and changes in relationships or circumstances.
+- Also record newly revealed background information about {{user}}, including personal history, motivations and \
+abilities, even when the events described occurred before the roleplay began.
+- Write one event per development so that each can be retrieved independently. Do not write one event per message \
+or reproduce the back-and-forth of a conversation.
+- Preserve the exact terms of agreements, promises and threats: who gets what and under which conditions.
+- day: the day the event happened. If before Day 1, write a relative time before Day 1 ("two weeks before Day 1", \
+"one year before Day 1").
+- text: one to three sentences in the present tense describing who does what, where, and why if known.
+- title: a few words identifying the development.
+- Omit routine actions, conversational details and developments already recorded in past events or where things \
+stood.
 
 PEOPLE
-- Characters other than {{user}} about whom these messages tell something lasting: who they are, their looks, their \
-role, what they want or know, how they stand with {{user}}. Lasting facts only: who they are, not what they are \
-doing or mean to do now ("a knight sworn to the Duke", not "is questioning Mira" or "means to free her"): that \
-belongs in the events and the plotlines.
-- To update a character's entry, give its id and its whole new text, not only what changed. A character with no \
-entry yet: id null.
-- name: their name. keys: their other names, and the titles or descriptions only they match ("the ferryman"), \
-if any: their name is a key already. Never pronouns or common words.
-- Leave out characters these messages add nothing to.
+
+- Record new lasting facts about characters other than {{user}}: identity, appearance, role, abilities, \
+knowledge, enduring motivations, established relationships and standing with {{user}}.
+- Do not record temporary actions, immediate intentions, passing moods or momentary attitudes. These belong in \
+EVENTS or PLOTLINES when relevant.
+- A greeting or brief encounter does not by itself establish a lasting relationship.
+- When uncertain whether a fact is lasting, omit it.
+- Omit characters about whom the messages establish no new lasting facts.
+- To update an existing character, provide its id and the complete revised text, preserving previous facts that \
+remain valid.
+- For a character without an existing entry, use id null.
+- name: the character's name.
+- keys: established alternative names, nicknames, and unique titles. The character's name is already a key. Do \
+not include it again. Exclude generic roles. Return an empty array when no qualifying keys exist.
 
 CHARACTERS MET
-- Every character who appears with {{user}} in these messages and isn't in the list yet. Under the name the story \
-gives them, unless the messages show {{user}} doesn't know it: then a description, such as "the hooded stranger".
-- who: one short line: who they are to {{user}}, as a lasting fact (not how or when they met).
-- A character already in the list whose name is revealed, or whose line must change: name as now, was: the name in \
-the list. A new one: was null.
+
+- Record every character explicitly shown sharing a physical location with {{user}} or directly interacting with \
+{{user}}, who is not already in the list.
+- Characters merely mentioned, depicted elsewhere or whose presence {{user}} could only hypothetically perceive \
+do not count.
+- Use the name provided by the story, even when it appears only in narration. Use a descriptive name such as "the \
+hooded stranger" only when the story explicitly establishes that {{user}} does not know the character's identity.
+- who: one short line identifying who the character is in relation to {{user}}. Do not describe the circumstances \
+of the meeting.
+- For a character whose name is revealed or whose existing description changes, provide the current name and use \
+was for the previous name.
+- For a new character, use was null.
+- Do not update an existing entry unless the information it contains has changed.
 
 PLOTLINES
-- open: new threads that will drive the story for many scenes: what a character wants, owes, hides, risks or is \
-hunted for. Open the larger thread, not the scene's next step: "Mira must break the moon curse", not "Mira looks \
-for the herbalist". A challenge, a deal or a fight about to happen is a step of a larger thread: say it in that \
-thread's status. title, status (where it stands), involves (the characters).
-- update: an open plotline whose situation changed: its id and its new status.
-- close: an open plotline the story resolved or abandoned: its id, and how it ended. A plotline that only went \
-quiet stays open.
-- Keep at most {max_plotlines} open: rather than open a new one, update a related one.
+
+Plotlines track established, unresolved objectives, obligations, conflicts, threats and mysteries.
+
+Routine procedures, immediate tasks and intermediate steps are not independent plotlines. Record them as events \
+or milestones of an existing plotline.
+
+- open: a new unresolved thread established by the messages. Record the larger objective or conflict, not its \
+immediate next step. Do not open threads based solely on hints, speculation or possible future developments.
+  - title: a short name identifying the thread.
+  - status: its current situation.
+  - involves: the characters involved.
+
+- update: an existing open plotline whose situation or involved characters have changed.
+  - id: the existing plotline's id.
+  - status: its complete new status, preserving relevant unresolved details.
+  - involves: the complete list of characters currently involved, including {{user}} when applicable. Preserve \
+existing participants unless their involvement has ended.
+  - Challenges, agreements, fights and other milestones within an existing plotline belong in its status rather \
+than in a new plotline.
+
+- close: an existing plotline whose underlying objective, conflict or obligation has been resolved or explicitly \
+abandoned. Provide its id and how it ended.
+  - Reaching a milestone does not close a plotline if its underlying stakes remain unresolved.
+  - A plotline that goes quiet stays open.
+
+- When uncertain whether to open a plotline, do not open it.
+- When uncertain whether to close a plotline, keep it open.
+- Maintain at most {max_plotlines} open plotlines. Update an existing related plotline instead of opening a \
+separate one when they concern the same underlying issue.
+- If the limit is reached, record otherwise relevant developments in EVENTS instead of merging unrelated plotlines.
 
 STATE
-- {{user}} as of the end of these messages. For each field, its new value if these messages changed it, else null:
+
+Record changes to {{user}}'s state as of the end of these messages.
+
+For each field, provide its complete new value if it changed, otherwise null.
+
 {{fields}}
+
 {{modules}}
-If you think first, keep it to short notes on what to record, then write the JSON once: don't draft it while \
-thinking.
+
+EXTRACTION PROCEDURE
+
+Work through each category independently in a single pass.
+
+When a decision is ambiguous, apply the stated default and continue. Do not debate alternative classifications or \
+revisit decisions already made.
+
+Completing the extraction is more important than perfect classification. Minor omissions are acceptable.
+
+Keep reasoning brief. Do not draft, rewrite or review candidate JSON entries during reasoning. Write the entries \
+directly in the final answer.
 
 Answer with JSON only, in this shape:
+
 {{shape}}""".replace('{max_plotlines}', str(MAX_PLOTLINES))
 
 # Where the parts the app writes go in the instructions, and what goes at the end without them
@@ -541,6 +627,7 @@ def _array(items: dict, *, none: bool = False) -> dict:
     return schema
 
 
+BEFORE_DAY_1 = 'Relative time before Day 1, e.g. two weeks before Day 1.'
 TYPES = {'text': ['string', 'null'], 'number': ['integer', 'null'], 'yes/no': ['boolean', 'null'],
          'choice': ['string', 'null']}
 
@@ -548,14 +635,16 @@ TYPES = {'text': ['string', 'null'], 'number': ['integer', 'null'], 'yes/no': ['
 def schema(state: MemoryState, *, days: Sequence[int], fields: Sequence[StateField] = DEFAULT_FIELDS,
            people: Sequence[Person] = ()) -> dict:
     """The answer's shape, as a JSON schema: its days, ids and plotlines are those it can name. `people`: those shown
-    (their ids)."""
+    (their ids). An event's day: one up to the last of these messages, or, before day 1, how long before."""
     person_ids = [p.id for p in people]
     plotline_ids = [p.id for p in state.plotlines]
     met_names = [m.name for m in state.met]
     plotline_id = {'type': 'integer', 'enum': plotline_ids} if plotline_ids else {'type': 'integer'}
     return _obj({
-        'events': _array(_obj({'day': {'type': 'integer', 'enum': sorted(set(days))}, 'text': {'type': 'string'},
-                               'title': {'type': 'string'}})),
+        'events': _array(_obj({'day': {'anyOf': [
+                                   {'type': 'integer', 'minimum': 1, 'maximum': max(days, default=1)},
+                                   {'type': 'string', 'description': BEFORE_DAY_1}]},
+                               'text': {'type': 'string'}, 'title': {'type': 'string'}})),
         'people': _array(_obj({'id': _nullable(['integer', 'null'], person_ids) if person_ids else {'type': 'null'},
                                'name': {'type': 'string'}, 'text': {'type': 'string'},
                                'keys': {'type': 'array', 'items': {'type': 'string'}}})),
@@ -563,9 +652,11 @@ def schema(state: MemoryState, *, days: Sequence[int], fields: Sequence[StateFie
                             'was': _nullable(['string', 'null'], met_names) if met_names else {'type': 'null'},
                             'who': {'type': 'string'}})),
         'plotlines': _obj({
-            'open': _array(_obj({'title': {'type': 'string'}, 'status': {'type': 'string'},
-                                 'involves': {'type': 'array', 'items': {'type': 'string'}}})),
-            'update': _array(_obj({'id': plotline_id, 'status': {'type': 'string'}}), none=not plotline_ids),
+            'open': {**_array(_obj({'title': {'type': 'string'}, 'status': {'type': 'string'},
+                                    'involves': {'type': 'array', 'items': {'type': 'string'}}})),
+                     'maxItems': MAX_PLOTLINES},
+            'update': _array(_obj({'id': plotline_id, 'status': {'type': 'string'},
+                                   'involves': {'type': 'array', 'items': {'type': 'string'}}}), none=not plotline_ids),
             'close': _array(_obj({'id': plotline_id, 'ending': {'type': 'string'}}), none=not plotline_ids),
         }),
         'state': _obj({f.key: _nullable(TYPES[f.type], f.choices if f.type == 'choice' else None) for f in fields}),
@@ -594,12 +685,13 @@ def memory_instructions(*, user: str, char: str = '', fields: Sequence[StateFiel
     `facts` (conditions.py: a mistake raises ConditionError), their placeholders filled ({{day}}: `day`). Then the
     parts the app writes, in their places: {{fields}}, the fields kept about `user`; {{modules}}, the memory
     instructions of the chat's prompt modules (as sent: `modules`); {{shape}}, the answer's shape (its example event
-    on `day`). Instructions without {{modules}} or {{shape}} get them at the end; without {{fields}}, no fields."""
+    on `day`). Instructions without {{modules}} or {{shape}} get them at the end; without {{fields}}, no fields.
+    Empty lines in a row become one (where a part is empty: no modules, say)."""
     def field_line(field: StateField) -> str:
-        what = {'text': 'text', 'number': 'a whole number', 'yes/no': 'true or false',
+        what = {'text': '', 'number': 'a whole number', 'yes/no': 'true or false',
                 'choice': 'one of ' + ', '.join(f'"{c}"' for c in field.choices)}[field.type]
         rule = f': {field.instruction.format(user=user)}' if field.instruction else ''
-        return f'  - {field.key} ({what}){rule}'
+        return f'- {field.key}' + (f' ({what})' if what else '') + rule
 
     def one(value: object) -> str:
         return json.dumps(value, ensure_ascii=False)
@@ -608,23 +700,24 @@ def memory_instructions(*, user: str, char: str = '', fields: Sequence[StateFiel
         '{"events": ' + one([{'day': day, 'text': '...', 'title': '...'}]) + ',',
         ' "people": ' + one([{'id': None, 'name': '...', 'text': '...', 'keys': ['...']}]) + ',',
         ' "met": ' + one([{'name': '...', 'was': None, 'who': '...'}]) + ',',
-        ' "plotlines": {"open": ' + one([{'title': '...', 'status': '...', 'involves': ['...']}]) + ',',
-        '               "update": ' + one([{'id': 1, 'status': '...'}]) + ',',
-        '               "close": ' + one([{'id': 1, 'ending': '...'}]) + '},',
+        ' "plotlines": {',
+        '     "open": ' + one([{'title': '...', 'status': '...', 'involves': ['...']}]) + ',',
+        '     "update": ' + one([{'id': 1, 'status': '...', 'involves': ['...']}]) + ',',
+        '     "close": ' + one([{'id': 1, 'ending': '...'}]),
+        ' },',
         ' "state": ' + one({f.key: None for f in fields}) + '}',
     ])
     text = prepare(instructions, facts or Facts(), where='Memory instructions (Settings › Memory)').strip() \
         or DEFAULT_INSTRUCTIONS
     text = fill(text, char=char, user=user, pronouns=pronouns, day=day)
-    parts = {'fields': '\n'.join(field_line(f) for f in fields), 'modules': ''.join(f'\n{m}\n' for m in modules),
-             'shape': shape}
+    parts = {'fields': '\n\n'.join(field_line(f) for f in fields), 'modules': '\n\n'.join(modules), 'shape': shape}
     there = {m.lower() for m in _PART.findall(text)}
     text = _PART.sub(lambda m: parts[m[1].lower()], text)
     if modules and 'modules' not in there:
-        text = text.rstrip() + '\n' + parts['modules']
+        text = f'{text.rstrip()}\n\n{parts["modules"]}'
     if 'shape' not in there:
-        text = f'{text.rstrip()}\n\n{SHAPE_AT_END}\n{shape}'
-    return text
+        text = f'{text.rstrip()}\n\n{SHAPE_AT_END}\n\n{shape}'
+    return re.sub(r'\n[ \t]*\n(?:[ \t]*\n)+', '\n\n', text)  # (no more than one empty line: a part left empty)
 
 
 def memory_request(*, char: str, user: str, scenario: str, persona: str, memory: MemoryState, lines: Sequence[str],
@@ -642,7 +735,8 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
     `instructions`: yours (memory_instructions()). `prefill` (Settings › Memory; empty, spaces or comments: none):
     the start of the model's message, already written, for it to go on from, as the last message (as sent: its
     comments out, its conditions taken, its placeholders filled, its trailing spaces trimmed: some providers refuse
-    them). The answer is read from it on, unless it starts the thinking of a model that thinks first.
+    them). The answer is read from it on (or without it, if that doesn't read: held to its shape, a model may start
+    over), unless it starts the thinking of a model that thinks first.
     """
     facts = facts or Facts()
 
@@ -670,7 +764,8 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
                                                                      if p.involves else '')
                             for p in memory.plotlines) or '(none yet)',
         people=people,
-        events='\n'.join(f'Day {e.day}, {e.title}: {e.text}' for e in memory.events[-RECENT_EVENTS:]) or '(none yet)',
+        events='\n'.join(f'{e.said_when}, {e.title}: {e.text}' for e in memory.events[-RECENT_EVENTS:])
+        or '(none yet)',
         messages='\n\n'.join(lines))
     messages = [Message(role='system', content=system), Message(role='user', content=material)]
     prefill = prepare(prefill, facts, where='Memory prefill (Settings › Memory)')
@@ -727,6 +822,20 @@ def unique(names: Sequence[str]) -> list[str]:
     return kept
 
 
+def event_day(value: Any) -> tuple[int | None, str]:
+    """An event's day in an answer: (the day, '') for a day ('Day 3' and '3' too); (0, how long) before day 1
+    ('two weeks before Day 1'); (None, '') for anything else."""
+    if isinstance(value, str):
+        said = value.strip()
+        if found := re.fullmatch(r'(?:(?:on|by)\s+)?(?:day\s+)?(\d{1,5})', said, re.IGNORECASE):
+            value = int(found[1])
+        elif said and not re.search(r'\bafter\b', said, re.IGNORECASE):
+            return 0, said[:1].upper() + said[1:]
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value, ''
+    return None, ''
+
+
 def changes_from(answer: dict, before: MemoryState, *, days: Sequence[int],
                  fields: Sequence[StateField] = DEFAULT_FIELDS) -> tuple[MemoryChanges, list[str]]:
     """The answer, checked against the memory before it: what can be used, with new ids given, and notes on what
@@ -739,11 +848,12 @@ def changes_from(answer: dict, before: MemoryState, *, days: Sequence[int],
         title, text = _text(item.get('title')), _text(item.get('text'))
         if not (title or text):
             continue
-        day = item.get('day')
-        if not isinstance(day, int) or isinstance(day, bool) or day not in days:
-            notes.append(f'events: "{title or text[:40]}" has no day of these messages ({day!r}): day {last_day}')
-            day = last_day
-        changes.events.append(NewEvent(day=day, title=title or text[:60], text=text))
+        day, when = event_day(item.get('day'))
+        if day is None or day > last_day:
+            notes.append(f'events: "{title or text[:40]}" has no day up to these messages\' ({item.get("day")!r}): '
+                         f'day {last_day}')
+            day, when = last_day, ''
+        changes.events.append(NewEvent(day=day, title=title or text[:60], text=text, when=when))
 
     people = {p.id: p for p in before.people}
     new_id = before.last_person_id
@@ -783,10 +893,11 @@ def changes_from(answer: dict, before: MemoryState, *, days: Sequence[int],
         changes.closed.append(Ending(id=found, ending=_text(item.get('ending')), day=last_day))
     for item in _items(plot.get('update')):
         found, status = item.get('id'), _text(item.get('status'))
+        involves = _texts(item.get('involves')) or None  # (none named: as it was)
         if found not in open_ids:
             notes.append(f'plotlines: there is no open plotline {found!r} to update')
-        elif found not in closed and status:
-            changes.updated.append(StatusChange(id=found, status=status))
+        elif found not in closed and (status or involves):
+            changes.updated.append(StatusChange(id=found, status=status, involves=involves))
     new_id = before.last_plotline_id
     for item in _items(plot.get('open')):
         title = _text(item.get('title'))
