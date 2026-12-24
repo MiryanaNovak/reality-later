@@ -164,7 +164,9 @@ async def test_shown_in_the_chat_only_in_the_greeting(tmp_path, fake_model):
         assert '<img' not in greeting._props['innerHTML']
 
 
-async def test_memories_and_summaries_get_none(tmp_path, fake_model):
+async def test_memories_and_summaries_get_none(tmp_path, fake_model, monkeypatch):
+    from rpapp import memory
+    monkeypatch.setattr(memory, 'BATCH_MIN', 10)  # (small batches: read once the first ones leave the prompt)
     conversations, conversation, _, _ = pictured(tmp_path, context=TINY)
     turn_on(tmp_path, keep_full=2, batch=1)
     async with user_simulation(build_root(tmp_path)) as user:

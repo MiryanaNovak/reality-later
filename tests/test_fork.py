@@ -91,14 +91,16 @@ def menu_items(user, message_id: str) -> set[str]:
     return {m for e in box.descendants() for m in e._markers if m.startswith('menu-')}
 
 
-async def test_fork_from_the_chat(tmp_path, fake_model):
+async def test_fork_from_the_chat(tmp_path, fake_model, monkeypatch):
+    from rpapp import memory
+    monkeypatch.setattr(memory, 'BATCH_MIN', 100)  # (small batches)
     conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for the memory)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Hello.')
         await send(user, LONG + 'Brann helped me cross.')
-        await user.should_see('Memory updated from 4 messages')  # (the first ones left the prompt: read)
+        await user.should_see('Memory updated from 4 messages')  # (the prompt had to drop the first ones: read)
         await send(user, 'Where is Brann now?')
         messages = conversations.load(conversation.id).messages
         greeting, hello, r1, _, r2, _, r3 = messages

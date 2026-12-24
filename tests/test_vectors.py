@@ -288,7 +288,7 @@ async def test_vectorizing_then_replying_and_the_prompt_says_why(tmp_path, fake_
         assert ('The harbor fire', 'close in meaning to the chat (0.99)') in [(u.entry, u.reason) for u in report.lore]
 
 
-async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, topic_search):
+async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, topic_search, memory_reads_everything):
     """What the lore books already say, for a memory request: entries close in meaning to its messages too."""
     conversations, conversation = make_chat(tmp_path, context=50_000)
     books = lore_book_store(tmp_path)
@@ -303,7 +303,6 @@ async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, top
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'We need a boat to cross the water.')  # (no keyword of any entry)
-        user.find(marker='menu-update-the-memory-now').click()
         await memory_settled(conversations, conversation.id, 1)
     known = fake_model.memory_calls[-1][1].content.split('# Already in the lore books')[1] \
         .split('# Where things stood')[0]

@@ -112,6 +112,23 @@ class FakeConnection(Connection):
 
 
 @pytest.fixture
+def memory_reads_everything(monkeypatch):
+    """As if the prompt were about to drop every message, so that the memory reads them all after each reply (it
+    reads those the prompt will drop soon: a test's big context keeps them all in). Not the last reply, while it
+    can still change, nor a chat that has only its greeting (opened: nothing to read yet)."""
+    from rpapp import memory
+    from rpapp.replies import Replies
+
+    def to_remember(self, conversation):
+        messages = conversation.messages
+        until = len(messages) - 1 if conversation.can_change_reply else len(messages)
+        everything = len(messages) if len(messages) > 1 else 0
+        return memory.to_read(messages, self.conversations.memories.get(conversation.id), wanted=everything,
+                              limit=everything, until=until)
+    monkeypatch.setattr(Replies, 'to_remember', to_remember)
+
+
+@pytest.fixture
 def fake_model() -> FakeModel:
     FAKE.__init__()
     yield FAKE

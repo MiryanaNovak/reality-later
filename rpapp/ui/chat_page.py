@@ -32,10 +32,11 @@ button is pressed, not as it's touched (SEND_PRESS_JS). If the reply fails or is
 stopped, the reason shows instead, with a Retry button.
 
 The memory (see memory.py) is written in the background, a batch of messages at a
-time before they leave the prompt: the chat goes on meanwhile. A bubble at the
-bottom says it's being updated (Show, Stop), then what's new, with a See button
-(the Memory page), or why it failed, with Retry. The ⋮ menu at the top can have it
-read every message so far (Update the memory now), and open the Memory page.
+time as they leave the prompt: the chat goes on meanwhile. A bubble at the bottom
+says it's being updated (Show, Stop), then what's new, with a See button (the
+Memory page), or why it failed, with Details and Retry. Opening a chat starts it if
+it has catching up to do. The ⋮ menu at the top opens the Memory page. A reply that
+waits for it says "Finishing the memory…".
 
 The ⋮ menu in the top bar can also rename the conversation, or delete it, and open the character's page
 (Character description: their picture, summary and description, nothing to edit) or your persona's (Your
@@ -65,6 +66,7 @@ chat's page (Copy carries the whole message).
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from functools import lru_cache
@@ -95,6 +97,8 @@ if TYPE_CHECKING:
     from ..characters import Character
     from ..personas import Persona
     from .profile_page import ProfileSection
+
+log = logging.getLogger(__name__)
 
 MARKDOWN = ['break-on-newline']  # a line break in a message is a line break on screen
 BUSY_TEXT = 'Wait for the reply, or stop it first.'
@@ -246,7 +250,8 @@ class ChatPage:
         self.busy = False                            # a reply is on its way
         self.rewriting: str | None = None            # id of the reply getting another version
         self.extending = False                       # that version: the one shown, extended
-        self.vectorizing = False                     # the reply's job is vectorizing first (vectors.py)
+        self.waiting_word = ''                       # what the reply's job does first: "Vectorizing" (vectors.py),
+        #                                              "Finishing the memory" (replies.py)
         self.reply_label: ui.html | None = None      # "Replying…", "Vectorizing…"
         self.reply_word = 'Replying'
         self.notes_shown: set[str] = set()           # why vector search couldn't be used: said once a page
@@ -281,8 +286,7 @@ class ChatPage:
         self.memory_on = settings.memory.enabled
         self.return_sends = settings.chat.return_key_desktop == 'send'  # on computers: for the tooltip
         if self.memory_on:
-            menu = [*menu[:5], ('Update the memory now', self._remember_now, False),
-                    ('Memory', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[5:]]
+            menu = [*menu[:5], ('Memory', lambda: ui.navigate.to(f'{self.path}/memories'), False), *menu[5:]]
         # Its summaries (compaction.py): with compaction on, or when it has some
         self.summaries_on = settings.compaction.enabled or bool(self.store.summaries.get(c.id).items)
         if self.summaries_on:
@@ -343,6 +347,11 @@ class ChatPage:
             self._wait_for(job)  # it was started before this page was opened
         else:
             self._show_status()
+        if self.memory_on and not self.replies.remembering(c.id):  # catching up, if it has to (memory.py)
+            try:
+                self.replies.start_memory(c.id)
+            except Exception:
+                log.exception('Starting the memory failed')
         if job := self.replies.remembering(c.id):
             self._wait_for_memories(job, scroll=False)
         else:
@@ -562,19 +571,23 @@ class ChatPage:
             ui.element('div').classes('day-rule')
 
     def _replying_text(self, word: str = 'Replying') -> ui.html:
-        """"Replying…" (or `word`), animated; "Vectorizing…" first while vector search prepares (vectors.py)."""
+        """"Replying…" (or `word`), animated; first "Vectorizing…" while vector search prepares (vectors.py), or
+        "Finishing the memory…" while the reply waits for it (replies.py)."""
         self.reply_word = word
-        self.reply_label = ui.html(waiting('Vectorizing' if self.vectorizing else word), sanitize=False) \
-            .classes('chat-replying')
+        self.reply_label = ui.html(waiting(self.waiting_word or word), sanitize=False).classes('chat-replying')
         return self.reply_label
 
-    def _vectorizing(self, job: Job) -> None:
-        """The reply's job started or stopped vectorizing: say so, in place of "Replying…"."""
-        if self.client.is_deleted or job.vectorizing == self.vectorizing:
+    @staticmethod
+    def _first_of(job: Job) -> str:
+        return 'Vectorizing' if job.vectorizing else 'Finishing the memory' if job.finishing_memory else ''
+
+    def _job_progress(self, job: Job) -> None:
+        """The reply's job started or stopped doing something first: say so, in place of "Replying…"."""
+        if self.client.is_deleted or self._first_of(job) == self.waiting_word:
             return
-        self.vectorizing = job.vectorizing
+        self.waiting_word = self._first_of(job)
         if self.reply_label is not None and not self.reply_label.is_deleted:
-            self.reply_label.set_content(waiting('Vectorizing' if self.vectorizing else self.reply_word))
+            self.reply_label.set_content(waiting(self.waiting_word or self.reply_word))
 
     def _menu(self, message: ChatMessage) -> None:
         """The ⋯ button. Its menu is filled when it's opened (see the notes at the top)."""
@@ -824,8 +837,8 @@ class ChatPage:
     def _wait_for(self, job: Job) -> None:
         self._set_busy(True)
         self.status.clear()
-        self.vectorizing = job.vectorizing
-        job.on_progress(self._vectorizing)
+        self.waiting_word = self._first_of(job)
+        job.on_progress(self._job_progress)
         if job.version_of:  # "Replying…" in the reply itself ("Extending…" under it)
             self.rewriting, self.extending = job.version_of, job.extend
             self._redraw(job.version_of)
@@ -844,7 +857,7 @@ class ChatPage:
             fresh = self.store.get(self.conversation.id)
             if fresh is not None:
                 self.conversation = fresh
-            self.rewriting, self.extending, self.vectorizing = None, False, False
+            self.rewriting, self.extending, self.waiting_word = None, False, ''
             self._update_days()  # (before the new boxes: they're drawn with them)
             if job.note and job.note not in self.notes_shown:  # vector search was on, but couldn't be used
                 self.notes_shown.add(job.note)
@@ -873,19 +886,6 @@ class ChatPage:
             self._js(FOCUS_JS.format(id=self.input.id))
 
     # -- memories ----------------------------------------------------------------------
-
-    def _remember_now(self) -> None:
-        if self.replies.remembering(self.conversation.id):
-            ui.notify('The memory is being updated already.')
-            return
-        job = self.replies.start_memory(self.conversation.id, manual=True)
-        if job is None:
-            ui.notify('Nothing new to read: the memory has read every message so far'
-                      + (', except the last reply, while you can still change it.' if
-                         self.conversation.can_change_reply else '.'))
-            return
-        self._js(BLUR_JS)
-        self._wait_for_memories(job)
 
     def _memory_bubble(self, marker: str, *, linked: bool = False) -> ui.element:
         """A bubble at the bottom of the chat, with the memory icon; returns its inside.
@@ -942,8 +942,7 @@ class ChatPage:
 
     def _wait_for_memories(self, job: Job, *, scroll: bool = True) -> None:
         """The memory being updated, in the background: a bubble at the bottom says so. `scroll`: to the end, to see
-        it (asked for: Update the memory now, Retry). Not right after a reply: the page shows the reply
-        (_reply_done)."""
+        it (asked for: Retry). Not right after a reply: the page shows the reply (_reply_done)."""
         self.memory_job = job
         self._show_marker()
         count = f' from {plural(len(job.reading), "message")}' if job.reading else ''
@@ -1003,7 +1002,7 @@ class ChatPage:
                             .props('flat dense no-caps').mark('memory-details')
                     if job.error and 'Settings' in job.error:
                         ui.button('Settings', on_click=lambda: ui.navigate.to('/settings')).props('flat dense no-caps')
-                    ui.button('Retry', icon='refresh', on_click=lambda: self._retry_memories(job.manual)) \
+                    ui.button('Retry', icon='refresh', on_click=self._retry_memories) \
                         .props('flat dense no-caps').mark('memory-retry')
             return
         source = f' from {plural(len(job.reading), "message")}' if job.reading else ''
@@ -1018,11 +1017,11 @@ class ChatPage:
                 ui.button('See', icon='visibility', on_click=lambda: ui.navigate.to(f'{self.path}/memories')) \
                     .props('flat dense no-caps').mark('memory-review')
 
-    def _retry_memories(self, manual: bool) -> None:
-        job = self.replies.start_memory(self.conversation.id, manual=manual)
+    def _retry_memories(self) -> None:
+        job = self.replies.start_memory(self.conversation.id)
         if job is None:
             self._show_memory_box()
-            ui.notify('Nothing new to read.')
+            ui.notify('Nothing to read now: the memory has every message the prompt will drop soon.')
             return
         self._js(BLUR_JS)
         self._wait_for_memories(job)

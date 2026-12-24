@@ -575,11 +575,12 @@ class SettingsSection:
     def _memory(self, memory: MemorySettings, connections: dict[str, Connection], form: Form,
                 preview: Preview | None = None) -> None:
         form.switch(memory, 'enabled', 'Keep a memory of each chat')
-        ui.label('Before old messages leave the prompt, the AI writes down what must not be lost: your persona\'s '
-                 'clothing and condition, the characters you met, the plotlines still open, the people, and the '
-                 'events, each with its day. It reads about 15 messages at a time, in the background: the chat goes '
-                 'on meanwhile. It isn\'t sent with replies yet: each chat\'s Memory page (its ⋮ menu) shows what it '
-                 'keeps. That menu can also have it read every message so far.').classes('text-sm muted -mt-2')
+        ui.label('As old messages leave the prompt (with compaction on, their summaries), the AI writes down what '
+                 'must not be lost: your persona\'s clothing and condition, the characters you met, the plotlines '
+                 'still open, the people, and the events, each with its day. It reads them, about 15 at a time, just '
+                 'before the prompt has to drop them, in the background, and they leave once it has: a message is '
+                 'always in the prompt or in the memory. It isn\'t sent with replies yet: each chat\'s Memory page '
+                 '(its ⋮ menu) shows what it keeps.').classes('text-sm muted -mt-2')
         self._connection_choice(memory, connections, form, label='Memory connection',
                                 none_label='Same as the chat\'s connection', marker='memory-connection-missing',
                                 preview=preview, hint='A capable model does it well, much better with thinking on. '

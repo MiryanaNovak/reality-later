@@ -1,4 +1,4 @@
-"""The memory of a chat: what the AI keeps of the story, written from the messages before they leave the prompt.
+"""The memory of a chat: what the AI keeps of the story, written from the messages as they leave the prompt.
 
 What it holds (MemoryState)
 ---------------------------
@@ -11,10 +11,12 @@ What it holds (MemoryState)
 
 How it's written
 ----------------
-A batch of messages at a time (to_read()), of about BATCH_MIN to BATCH_MAX tokens, the oldest first. After a reply,
-once the oldest messages it hasn't read add up to BATCH_MIN: it reads ahead, while they're still in the prompt, so
-nothing is ever out of both the prompt and the memory; or as soon as one of them has left the prompt. When you ask
-(Generate memories now): all of them. Never the AI's last reply while < > can still change it.
+A message is always in the prompt (in full, or in short with compaction) or in the memory, never neither: the
+memory reads the messages the prompt's cut will drop next a little before it does, and they leave the prompt once
+it has read them (prompts.py: the cut is where its reading stopped). To make a whole batch (to_read(): BATCH_MIN to
+BATCH_MAX tokens), it takes more of them out early, never from the newest half of the prompt. After each reply,
+and when a chat is opened (to catch up on one that had left messages out before), in the background; never the
+AI's last reply while you can still change it. An update that fails is retried after the next reply (or Retry).
 
 Each batch is one request to the memory connection (Settings › Memory), in the background: the chat goes on
 meanwhile. The request (memory_request()) holds the instructions (yours, Settings › Memory, or DEFAULT_INSTRUCTIONS:
@@ -32,7 +34,8 @@ at any point is its steps replayed from the start (replay()). So:
 - deleting messages drops the steps that read any of them, and those after (they built on them);
 - a fork keeps the steps that read only messages it has (conversations.py);
 - editing a message changes nothing.
-A step is in effect once the first message it read has left the prompt (in_effect()); until then, it was read ahead.
+A step is in effect once the first message it read has left the prompt (in_effect()); one that hasn't was read ahead
+(memory written before it only read messages that had left), or its messages came back (a bigger prompt, say).
 The memory isn't sent with replies yet: the chat's Memory page shows it (ui/memories_page.py).
 
 Each request is kept too, answered or not (MemoryRequest): what was sent, the model's thinking and its answer as they
@@ -47,6 +50,7 @@ The memory before this one (data/conversations/memories/) isn't used anymore: it
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -411,34 +415,33 @@ class MemoryCallError(Exception):
     """The memory couldn't be written: the message says why."""
 
 
-def unread(messages: Sequence[ChatMessage], memory: Memory, *, until: int) -> list[ChatMessage]:
-    """The messages before index `until` the memory hasn't read yet."""
+def to_read(messages: Sequence[ChatMessage], memory: Memory, *, wanted: int, limit: int, until: int,
+            ends: set[int] | None = None, cost=lambda m: estimate(m.content)) -> list[list[ChatMessage]]:
+    """The batches to read now, the oldest first (see the notes at the top). Nothing unless some of the messages the
+    prompt will drop soon (those before index `wanted`) aren't read yet; then those, and the messages after them up to
+    a whole batch (BATCH_MIN), which leave the prompt early: up to index `limit` at most, and where an exchange ends
+    if `ends` (with compaction: the summaries go by exchanges). In batches of BATCH_MAX at most, about even. Never
+    from index `until` on (the AI's last reply, while it can still change)."""
     ids = [m.id for m in messages]
     start = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
-    return list(messages[start:max(start, until)])
-
-
-def to_read(messages: Sequence[ChatMessage], memory: Memory, *, until: int, left_out: int | None,
-            cost=lambda m: estimate(m.content)) -> list[list[ChatMessage]]:
-    """The batches to read now, the oldest first (see the notes at the top). `until`: messages from that index on
-    aren't read (the AI's last reply, while it can still change); `left_out`: how many messages have left the
-    prompt (None: when you ask, everything unread is)."""
-    waiting = unread(messages, memory, until=until)
-    index = {m.id: i for i, m in enumerate(messages)}
-    batches: list[list[ChatMessage]] = []
-    while waiting:
-        total = sum(cost(m) for m in waiting)
-        gone = left_out is None or index[waiting[0].id] < left_out
-        if total < BATCH_MIN and not gone:
-            break
-        batch, size = [], 0
-        for message in waiting:
-            if batch and size + cost(message) > BATCH_MAX:
-                break
-            batch.append(message)
-            size += cost(message)
-        batches.append(batch)
-        waiting = waiting[len(batch):]
+    stop = min(limit, until, len(messages))
+    end = min(wanted, stop)
+    if start >= end:
+        return []
+    total = sum(cost(m) for m in messages[start:end])
+    while end < stop and (total < BATCH_MIN or (ends is not None and end not in ends)):
+        total += cost(messages[end])
+        end += 1
+    count = math.ceil(total / BATCH_MAX) if total else 1
+    even = math.ceil(total / count) if total else 0
+    batches: list[list[ChatMessage]] = [[]]
+    size = 0
+    for message in messages[start:end]:
+        if batches[-1] and size + cost(message) > (even if len(batches) < count else BATCH_MAX):
+            batches.append([])
+            size = 0
+        batches[-1].append(message)
+        size += cost(message)
     return batches
 
 

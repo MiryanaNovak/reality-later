@@ -60,8 +60,15 @@ of the chat in the prompt with it. This way, the cut moves only as the chat grow
 
 When messages have to be left out, they go in chunks of about a fifth of the
 chat's space rather than one per reply, so the start of the prompt stays the
-same (and cached) for several replies in a row. The memory has read them by then
-(memory.py: it reads ahead).
+same (and cached) for several replies in a row.
+
+With the memory on (memory.py), a message is always in the prompt (in full or in short) or in the memory, never
+neither (_memory_cut()): the memory reads the messages the cut will drop next a little before it does (when the chat
+is AHEAD tokens from it: an update takes a while), and messages leave only once it has read them, the cut being
+where its reading stopped. To make a whole batch, it may take more of them out early, never from the newest half
+of the room (the summaries with compaction: never a message sent in full). Messages it hasn't read stay in while
+they fit: the room kept for the memory and for lore that isn't there gives them some; past that (the memory failing,
+or catching up on a chat that had left messages out before), they're left out all the same, said so.
 
 With Settings › Compaction on, the cut is reckoned as if the exchanges older than the last messages kept in
 full were summaries already, and those it keeps go as summaries, a batch of exchanges at a time (each batch swapped
@@ -207,7 +214,15 @@ class PromptReport(BaseModel):
     available: int               # space for the prompt
     tokens: int                  # the prompt's estimated size
     messages_total: int
-    messages_left_out: int = 0
+    messages_left_out: int = 0    # the cut: the first message in (in full or in short)
+    # With the memory on (_memory_cut()): it should have read the messages before `memory_wanted` (the cut will
+    # drop them soon), and may read up to `memory_limit` to make a whole batch (they then leave early);
+    # `memory_kept`: unread messages kept in past the cut; `memory_gap`: unread ones left out all the same
+    memory_on: bool = False
+    memory_wanted: int = 0
+    memory_limit: int = 0
+    memory_kept: int = 0
+    memory_gap: int = 0
     compaction: bool = False      # Settings › Compaction was on: older exchanges as summaries (compaction.py)
     summarized_messages: int = 0  # messages sent as summaries
     summaries_sent: int = 0
@@ -300,7 +315,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
                  books: list[LoreBook] = (), missing_books: list[str] = (), preset: PromptPreset | None = None,
                  preset_ref: PresetRef | None | object = SETTINGS_PRESET,
                  extend: ExtendMethod = '', continue_scene: bool = False, meaning: Meaning | None = None,
-                 summaries: dict[str, str] | None = None) -> Prompt:
+                 summaries: dict[str, str] | None = None, memorized: int | None = None) -> Prompt:
     """The prompt for the model's next reply in this conversation.
 
     `character` and `persona` can be None if they were deleted: their remembered titles stand in for
@@ -308,6 +323,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     one was chosen (chat_setup.py: the chat's own, its character's or Settings'), to say when it's missing
     (Settings' when not given).
     `extend`: to extend the last message, a reply of the AI, rather than reply to it (see the notes at the top).
+    `memorized`: with the memory on, how many of the chat's first messages it has read (None: it's off): the cut
+    never drops one it hasn't while it fits, and drops those it has (_memory_cut()).
     `continue_scene`: for the AI's next message without one from you (the chat may end with the AI's, or be empty).
     `meaning`: from vector search (vectors.py), for entries close in meaning to the chat, besides their keywords.
     `summaries`: the chat's (compaction.py: by their exchange's fingerprint), sent instead of its older messages
@@ -464,6 +481,11 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     else:
         compacted = _Compacted(left_out=first_kept(costs, room))
         compacted.full_from = compacted.left_out
+    guide = _MemoryCut(compacted)
+    if memorized is not None:  # what the memory has read leaves, what it hasn't stays (see the notes at the top)
+        guide = _memory_cut(messages, costs, room, room + reserved - lore.tokens, summaries if compact else None,
+                            settings.compaction, memorized, compacted)
+        compacted = guide.compacted
     start = compacted.left_out
     blocks['summaries'] = compacted.parts
     kept = messages[compacted.full_from:]
@@ -498,7 +520,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     report = PromptReport(
         context_size=context, context_known=context_known, reply_tokens=reply, reply_known=reply_known,
         available=available, tokens=sum(p.tokens for p in parts),
-        messages_total=len(messages), messages_left_out=start,
+        messages_total=len(messages), messages_left_out=start, memory_on=memorized is not None,
+        memory_wanted=guide.wanted,
+        memory_limit=guide.limit, memory_kept=guide.kept, memory_gap=guide.gap,
         compaction=compact, summarized_messages=compacted.summarized, summaries_sent=compacted.sent,
         summaries_missing=compacted.missing, keep_full=settings.compaction.keep_full if compact else 0,
         summaries_from=compacted.wanted_from,
@@ -618,6 +642,88 @@ def for_model(conversation: Conversation) -> Conversation:
     messages = [m.model_copy(update={'content': without_pictures(m.content)}) if has_pictures(m.content) else m
                 for m in conversation.messages]
     return conversation.model_copy(update={'messages': messages})
+
+
+AHEAD = 4_000  # the memory reads what the cut will drop next once the chat is this close to it (tokens; a quarter
+#               of the room at most): its update takes a while, and must be done by then
+
+
+@dataclass
+class _MemoryCut:
+    """The chat in the prompt with the memory on, and what the memory should read (see the notes at the top)."""
+    compacted: _Compacted
+    wanted: int = 0     # it should have read the messages before this one: the cut will drop them soon
+    limit: int = 0      # it may read up to this one to make a whole batch (those then leave early)
+    kept: int = 0       # messages it hasn't read, kept in past the cut
+    gap: int = 0        # messages it hasn't read, left out all the same: they didn't fit
+
+
+def _memory_cut(messages, costs: list[int], room: int, fits: int, summaries: dict[str, str] | None,
+                settings: CompactionSettings, memorized: int, compacted: _Compacted) -> _MemoryCut:
+    """Where the chat starts in the prompt when the memory has read its first `memorized` messages (`compacted`:
+    where it would without the memory; `summaries`: with compaction). Messages it has read leave, never from the
+    newest half of the room (with compaction: never a message sent in full); those it hasn't stay, as long as the
+    chat takes `fits` tokens at most (the room, and what's kept for the memory and for lore that isn't there). Also
+    what it should read: what the cut will drop once the chat is AHEAD tokens bigger (the cut reckoned as usual),
+    and how far a batch may go."""
+    count = len(messages)
+    if not count:
+        return _MemoryCut(compacted)
+    memorized = min(max(memorized, 0), count)
+    ahead = min(AHEAD, max(room, 0) // 4)
+    cut = compacted.left_out
+    if summaries is None:
+        wanted = first_kept(costs, room - ahead)
+        newest = count - 1  # (the newest half of the room: never out early)
+        total = costs[newest]
+        while newest > 0 and total + costs[newest - 1] <= room // 2:
+            newest -= 1
+            total += costs[newest]
+        limit = max(wanted, newest)
+        if memorized >= cut:
+            start = max(cut, min(memorized, limit))
+        else:  # behind: back to the first it hasn't read, as far as they fit
+            start, size = cut, sum(costs[cut:])
+            while start > memorized and size + costs[start - 1] <= fits:
+                start -= 1
+                size += costs[start]
+        return _MemoryCut(_Compacted(left_out=start, full_from=start), wanted=wanted, limit=limit,
+                          kept=max(0, cut - start), gap=max(0, start - memorized))
+
+    found, _, full, as_if = _as_if_summarized(messages, costs, summaries, settings.keep_full)
+    starts = [e.start for e in found]
+
+    def exchange_at(index: int) -> int:
+        """The exchange the message at `index` is in (len(found) past the last one)."""
+        return next((k for k in range(len(found) - 1, -1, -1) if starts[k] <= index), 0) if index < count \
+            else len(found)
+
+    def short(k: int) -> int:
+        return _summary_part(summaries[found[k].fingerprint], found[k]).tokens
+
+    first = exchange_at(cut)
+    to = exchange_at(compacted.full_from) if compacted.full_from < count else len(found)
+    wanted_at = min(first_kept(as_if, room - ahead), len(found) - 1)
+    limit_at = min(max(wanted_at, to), len(found) - 1)  # (never a message sent in full early)
+    read = exchange_at(memorized)  # (one it has read part of: in)
+    if read >= first:
+        first = max(first, min(read, limit_at))
+    else:  # behind: back to the first it hasn't read, as far as their summaries are written and fit
+        size = sum(short(k) for k in range(first, to)) + sum(full[to:])
+        while first > read and found[first - 1].fingerprint in summaries and size + short(first - 1) <= fits:
+            first -= 1
+            size += short(first)
+    to = max(to, first)
+    parts = [_summary_part(summaries[e.fingerprint], e) for e in found[first:to]]
+    if parts:
+        parts.insert(0, PromptPart(role='system', content=SUMMARIES_HEADER, kind='summary',
+                                   source='Summaries: their heading'))
+    start = found[first].start
+    placed = _Compacted(left_out=start, full_from=found[to].start if to < len(found) else count, parts=parts,
+                        summarized=sum(e.size for e in found[first:to]), sent=to - first,
+                        missing=compacted.missing, wanted_from=compacted.wanted_from)
+    return _MemoryCut(placed, wanted=found[wanted_at].start, limit=found[limit_at].start, kept=max(0, cut - start),
+                      gap=max(0, start - memorized))
 
 
 def first_kept(costs: list[int], room: int) -> int:

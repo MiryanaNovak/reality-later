@@ -93,21 +93,21 @@ async def test_deleting_from_the_first_message_drawn(tmp_path, fake_model):
         assert [m.id for m in conversations.load(conversation.id).messages] == ids[:-FIRST_MESSAGES]
 
 
-async def test_show_draws_the_messages_down_to_the_memory_line(tmp_path, fake_model, monkeypatch):
+async def test_show_draws_the_messages_down_to_the_memory_line(tmp_path, fake_model, monkeypatch, memory_reads_everything):
     from rpapp import memory
     monkeypatch.setattr(memory, 'BATCH_MAX', 40)  # (small batches: the first ends early in the chat)
     conversations, conversation = make_chat(tmp_path, context=50_000)
     ids = long_chat(conversations, conversation, 74)
     fake_model.memory_gate = asyncio.Event()
     async with user_simulation(build_root(tmp_path)) as user:
-        await user.open(f'/conversations/{conversation.id}')
-        user.find(marker='menu-update-the-memory-now').click()
+        await user.open(f'/conversations/{conversation.id}')  # (opened: it catches up)
         await user.should_see(marker='memory-writing')
         assert marker_state(user) == ('', '', False, False)  # its message isn't drawn: no line yet
         user.find(marker='memory-show').click()
         saved = conversations.load(conversation.id)
-        [batch, *_] = memory.to_read(saved.messages, memory.Memory(id=saved.id), until=len(saved.messages) - 1,
-                                     left_out=None, cost=lambda m: estimate(m.content))
+        everything = len(saved.messages)
+        [batch, *_] = memory.to_read(saved.messages, memory.Memory(id=saved.id), wanted=everything, limit=everything,
+                                     until=everything - 1, cost=lambda m: estimate(m.content))
         at = ids.index(batch[-1].id)  # (where the first batch ends: early)
         assert 0 < at < len(ids) - FIRST_MESSAGES
         assert message_ids(user)[0] == f'message-{ids[at - 1]}'  # down to it, and the one before

@@ -35,8 +35,9 @@ Stopping cancels the request: providers that support it stop generating (and
 charging) too, since the reply is streamed underneath.
 
 The memory (see memory.py) is written by background jobs of its own, after a
-reply once there's a batch of messages to read (they're read ahead, before they
-leave the prompt), or when you ask. They don't hold the chat up: a reply can be
+reply once the prompt will soon drop messages it hasn't read, and when a chat is
+opened (to catch up). A reply that can't hold the messages the running update is
+reading waits for it ("Finishing the memory…"): never out of both. They don't hold the chat up: a reply can be
 written meanwhile. One memory job at a time per conversation; asked for again
 while one runs, it looks again once done.
 
@@ -48,6 +49,7 @@ waits for them: an exchange without its summary yet is sent in full.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import time
@@ -105,6 +107,7 @@ from .prompts import (
     MARGIN,
     ExtendMethod,
     Prompt,
+    PromptReport,
     build_prompt,
     lore_books_for,
 )
@@ -180,7 +183,6 @@ class Job:
     extend: bool = False                 # that version: the one shown, extended
     continue_scene: bool = False         # no message of yours to reply to: a hidden instruction in your place
     kind: Literal['reply', 'memory'] = 'reply'
-    manual: bool = False                 # the memory: asked for from the chat's menu
     reading: list[str] = field(default_factory=list)  # the memory: ids of the messages to read
     groups: list[list[str]] = field(default_factory=list)  # and in which batches
     at: int = 0                          # the batch being read (counted from 0)
@@ -192,6 +194,7 @@ class Job:
     request: str = ''                    # the memory: the id of its last request (kept: memory.MemoryRequest)
     progress: str = ''                   # the memory: '2 / 3' while reading in batches
     vectorizing: bool = False            # a reply: vector search is vectorizing what isn't yet (vectors.py)
+    finishing_memory: bool = False       # a reply: waiting for the memory to read what the prompt can't hold
     note: str = ''                       # a reply: why vector search couldn't be used, if it was on
     error: str = ''
     stopped: bool = False
@@ -214,6 +217,10 @@ class Job:
 
     def _set_vectorizing(self, on: bool) -> None:
         self.vectorizing = on
+        self._progressed()
+
+    def _set_finishing_memory(self, on: bool) -> None:
+        self.finishing_memory = on
         self._progressed()
 
     def _progressed(self) -> None:
@@ -304,23 +311,20 @@ class Replies:
         job.task.add_done_callback(lambda task: self._finish(job, task))
         return job
 
-    def start_memory(self, conversation_id: str, *, manual: bool) -> Job | None:
-        """Start writing the memory, from the messages it hasn't read yet (None if there's nothing to read now; the
-        job already running, if one is: it looks again once done).
-
-        Automatically (`manual` False): once there's a batch to read (memory.to_read()). When asked: all of them.
-        Never the AI's last reply while it can still be changed.
-        """
+    def start_memory(self, conversation_id: str) -> Job | None:
+        """Start writing the memory, if the prompt will soon drop messages it hasn't read (memory.to_read(); None if
+        there's nothing to read now; the job already running, if one is: it looks again once done). Never the AI's
+        last reply while it can still be changed."""
         if job := self.remembering(conversation_id):
             self._remember_again.add(conversation_id)
             return job
         conversation = self.conversations.get(conversation_id)
         if conversation is None:
             return None
-        groups = self.to_remember(conversation, manual=manual)
+        groups = self.to_remember(conversation)
         if not groups:
             return None
-        job = Job(conversation_id, reply_to=conversation.messages[-1].id, kind='memory', manual=manual,
+        job = Job(conversation_id, reply_to=conversation.messages[-1].id, kind='memory',
                   reading=[m.id for group in groups for m in group], groups=[[m.id for m in g] for g in groups])
         self._remembering[conversation_id] = job
         self._remember_again.discard(conversation_id)
@@ -328,20 +332,23 @@ class Replies:
         job.task.add_done_callback(lambda task: self._finish(job, task))
         return job
 
-    def to_remember(self, conversation: Conversation, *, manual: bool) -> list[list[ChatMessage]]:
-        """The batches of messages the memory should read now (see start_memory)."""
+    def to_remember(self, conversation: Conversation) -> list[list[ChatMessage]]:
+        """The batches of messages the memory should read now (see start_memory): as the prompt says
+        (prompts.py: what it will drop soon, and how far a batch may go)."""
         settings = self.current_settings()
         if not settings.memory.enabled:
             return []
         memory = self.conversations.memories.get(conversation.id)
         messages = conversation.messages
         until = len(messages) - 1 if conversation.can_change_reply else len(messages)
-        left_out = None if manual else self._prompt(conversation, settings).report.messages_left_out
-        return to_read(messages, memory, until=until, left_out=left_out,
-                       cost=lambda m: estimate(without_pictures(m.content)))
+        report = self._prompt(conversation, settings).report
+        ends = {e.end for e in exchanges(messages)} if report.compaction else None
+        return to_read(messages, memory, wanted=report.memory_wanted, limit=report.memory_limit, until=until,
+                       ends=ends, cost=lambda m: estimate(without_pictures(m.content)))
 
     def messages_left_out(self, conversation: Conversation) -> int:
-        """How many of the conversation's messages have left the prompt (for the memory: memory.Memory.in_effect)."""
+        """How many of the conversation's messages have left the prompt, in full and in short (the cut): the memory
+        reads those only (to_remember()), and its steps are in effect once theirs have (memory.Memory.in_effect)."""
         return self._prompt(conversation, self.current_settings()).report.messages_left_out
 
     def stop(self, conversation_id: str) -> None:
@@ -384,14 +391,14 @@ class Replies:
         job.finished = True
         if job.kind == 'reply' and job.message and not job.version_of:
             try:  # there may be a batch to read now (before telling the page)
-                self.start_memory(job.conversation_id, manual=False)
+                self.start_memory(job.conversation_id)
             except Exception:
                 log.exception('Starting the memory failed')
         elif job.kind == 'memory' and not (job.error or job.stopped) and \
                 job.conversation_id in self._remember_again:
             try:  # asked for again meanwhile: more may have come to read
                 self._remember_again.discard(job.conversation_id)
-                self.start_memory(job.conversation_id, manual=job.manual)
+                self.start_memory(job.conversation_id)
             except Exception:
                 log.exception('Starting the memory again failed')
         if job.kind == 'reply' and job.message:
@@ -427,14 +434,45 @@ class Replies:
         books, missing = lore_books_for(character, persona, self.lore_books)
         setup = chat_setup(settings, character, conversation)
         summaries = self.conversations.summaries.get(conversation.id) if settings.compaction.enabled else None
+        memorized = None
+        if settings.memory.enabled:  # (how many of its first messages the memory has read: the cut, prompts.py)
+            ids = [m.id for m in conversation.messages]
+            read_until = self.conversations.memories.get(conversation.id).read_until
+            memorized = ids.index(read_until) + 1 if read_until in ids else 0
         prompt = build_prompt(conversation, character=character, persona=persona, settings=settings,
                               connection=self._connection(setup), books=books, missing_books=missing,
                               preset=chat_preset(setup.preset, self.presets) if self.presets else None,
                               preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning,
-                              summaries=summaries.texts() if summaries is not None else None)
+                              summaries=summaries.texts() if summaries is not None else None, memorized=memorized)
         if summaries is not None:
             prompt.report.summaries_problem = summaries.problem
         return prompt
+
+    async def _memory_first(self, job: Job, conversation: Conversation, report: PromptReport) -> bool:
+        """The prompt can't hold messages the memory hasn't read (report.memory_gap): if the update running now
+        reads them next, wait for it ("Finishing the memory…") rather than send them nowhere. Not for a long
+        catch-up (a chat that had left messages out before): the reply goes on without them. Returns whether it
+        waited."""
+        running = self.remembering(conversation.id)
+        ids = [m.id for m in conversation.messages]
+        if running is None or running.finished or not 0 < report.messages_left_out <= len(ids):
+            return False
+        last = ids[report.messages_left_out - 1]  # (the newest of those left out)
+        if last not in {i for group in running.groups[running.at:running.at + 2] for i in group}:
+            return False
+        done = asyncio.Event()
+        running.on_done(lambda _: done.set())
+        job._set_finishing_memory(True)
+        try:
+            while not done.is_set():
+                read_until = self.conversations.memories.get(conversation.id).read_until
+                if read_until in ids and ids.index(read_until) >= ids.index(last):
+                    break
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(done.wait(), 0.5)
+        finally:
+            job._set_finishing_memory(False)
+        return True
 
     def setup_for(self, conversation: Conversation) -> ChatSetup:
         """Which connection and prompt the conversation uses, and why (chat_setup.py)."""
@@ -473,6 +511,8 @@ class Replies:
         meaning = await self._meaning(job, conversation, settings)
         conversation = self._still_there(job) if not (extend or job.version_of) else conversation  # (meanwhile?)
         prompt = self._prompt(conversation, settings, extend=extend, continue_scene=continuing, meaning=meaning)
+        if prompt.report.memory_gap and await self._memory_first(job, conversation, prompt.report):
+            prompt = self._prompt(conversation, settings, extend=extend, continue_scene=continuing, meaning=meaning)
         if not (extend or continuing):  # (those go with the details, below: they don't follow a message of yours)
             self.conversations.prompts.save(conversation.id, job.reply_to, prompt)
         if connection is None:

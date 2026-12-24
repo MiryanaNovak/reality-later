@@ -188,7 +188,18 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
         if r.compaction and r.summaries_problem:
             ui.label(f'Summaries couldn\'t be written: {r.summaries_problem}').classes('text-sm text-negative') \
                 .mark('summaries-problem')
-        if r.messages_left_out:
+        if r.memory_on:  # (a message is in the prompt or the memory: prompts.py)
+            if read := r.messages_left_out - r.memory_gap:
+                ui.label(f'{plural(read, "older message")} of {r.messages_total} left out: the memory has read '
+                         f'{"it" if read == 1 else "them"}.').classes('text-sm').mark('left-out')
+            if r.memory_kept:
+                ui.label(f'{plural(r.memory_kept, "older message")} kept in past where the chat would start: the '
+                         'memory hasn\'t read them yet.').classes('text-sm').mark('memory-kept')
+            if r.memory_gap:
+                ui.label(f'{plural(r.memory_gap, "older message")} left out before the memory could read '
+                         f'{"it" if r.memory_gap == 1 else "them"}: there wasn\'t room. It\'s catching up.') \
+                    .classes('text-sm text-negative').mark('memory-gap')
+        elif r.messages_left_out:
             kept = f' The room for lore and the memory, {r.reserved:,} tokens, counts in full, used or not, so this ' \
                    'changes only as the chat grows.' if r.reserved else ''
             ui.label(f'{plural(r.messages_left_out, "older message")} of {r.messages_total} left out to fit.{kept}') \

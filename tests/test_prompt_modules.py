@@ -96,7 +96,9 @@ def test_in_memory_requests():
            'Note her feelings.\n\nEXTRACTION PROCEDURE' in system  # (after the fields, before the procedure)
 
 
-async def test_memory_calls_of_a_chat(tmp_path, fake_model):
+async def test_memory_calls_of_a_chat(tmp_path, fake_model, monkeypatch):
+    from rpapp import memory
+    monkeypatch.setattr(memory, 'BATCH_MIN', 10)  # (small batches: read once the first ones leave the prompt)
     conversations, conversation = make_chat(tmp_path, context=TINY)  # (half the room: kept for the memory)
     presets = preset_store(tmp_path)
     preset = noir()

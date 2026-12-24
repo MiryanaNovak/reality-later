@@ -33,7 +33,7 @@ from rpapp.memory import (
     to_read,
 )
 from rpapp.personas import PersonaStore, new_persona
-from rpapp.settings import ConnectionRef, SettingsStore
+from rpapp.settings import ConnectionRef, Settings, SettingsStore
 from rpapp.ui.app import build_root
 
 NOTHING = {'events': [], 'people': [], 'met': [], 'plotlines': {'open': [], 'update': [], 'close': []},
@@ -61,23 +61,83 @@ def ids(batches) -> list[list[str]]:
 def test_what_to_read(monkeypatch):
     monkeypatch.setattr(memory_module, 'BATCH_MIN', 30)
     monkeypatch.setattr(memory_module, 'BATCH_MAX', 40)
-    chat = messages(10, 10, 15, 20, 5, 10)
+    chat = messages(10, 10, 15, 20, 5, 10, 25)
     size = len  # (a message costs its length here)
 
-    def read(memory=None, until=6, left_out=0):
-        return ids(to_read(chat, memory or Memory(id='c'), until=until, left_out=left_out,
+    def read(memory=None, wanted=3, limit=6, until=7, ends=None):
+        return ids(to_read(chat, memory or Memory(id='c'), wanted=wanted, limit=limit, until=until, ends=ends,
                            cost=lambda m: size(m.content)))
 
-    # Read ahead: once the oldest unread messages add up to BATCH_MIN, BATCH_MAX at most a batch
-    assert read() == [['m0', 'm1', 'm2'], ['m3', 'm4', 'm5']]
-    assert read(until=5) == [['m0', 'm1', 'm2']]                   # (the rest: 25, not enough yet)
-    assert read(until=2) == []
-    assert read(until=2, left_out=1) == [['m0', 'm1']]             # one has left the prompt: read now
-    assert read(until=5, left_out=None) == [['m0', 'm1', 'm2'], ['m3', 'm4']]  # asked for: all of them
+    # Nothing until the prompt is about to drop messages it hasn't read (those before `wanted`)
+    assert read(wanted=0) == []
+    # Those, and more after them, which leave early, up to a whole batch (BATCH_MIN)
+    assert read(wanted=1) == [['m0', 'm1', 'm2']]                  # (10, then 35: a batch)
+    assert read(wanted=4) == [['m0', 'm1'], ['m2', 'm3']]           # (55: two batches, about even, 40 at most)
+    assert read(wanted=1, limit=2) == [['m0', 'm1']]               # (not past the limit: the newest half stays)
+    assert read(wanted=1, until=1) == [['m0']]                     # (nor the AI's last reply, while it can change)
+    assert read(wanted=1, ends={2, 4, 7}) == [['m0', 'm1'], ['m2', 'm3']]  # (to where an exchange ends: compaction)
     read_some = Memory(id='c', steps=[MemoryStep(first='m0', last='m2')])
-    assert read(read_some) == [['m3', 'm4', 'm5']] and read(read_some, until=5) == []
-    assert ids(to_read(messages(100, 5), Memory(id='c'), until=2, left_out=None,
+    assert read(read_some, wanted=3) == [] and read(read_some, wanted=4) == [['m3', 'm4', 'm5']]
+    assert ids(to_read(messages(100, 5), Memory(id='c'), wanted=2, limit=2, until=2,
                        cost=lambda m: size(m.content))) == [['m0'], ['m1']]  # (one too long: a batch of its own)
+
+
+def test_the_cut_with_the_memory():
+    """With the memory on, a message is in the prompt or in the memory: those it hasn't read stay in while they fit,
+    those it has leave (never from the newest half of the room); what it should read, a little ahead of the cut."""
+    from test_prompts import cast, chat
+
+    from rpapp.connections import OpenRouterConnection
+    from rpapp.prompts import build_prompt
+    character, persona = cast()
+    conn = OpenRouterConnection(name='Tiny', model='m', context_window=4_000)
+    conn.params.max_tokens = 200
+    c = chat(*[f'Message {i}. ' + 'blah ' * 40 for i in range(40)], greeting=False)  # (about 64 tokens each)
+
+    def report(memorized, context=4_000):
+        conn.context_window = context
+        return build_prompt(c, character=character, persona=persona, settings=Settings(), connection=conn,
+                            memorized=memorized).report
+
+    off = report(None)
+    assert (off.messages_left_out, off.memory_on, off.memory_wanted) == (0, False, 0)  # (as before: it all fits)
+    r = report(0)
+    assert (r.messages_left_out, r.memory_wanted, r.memory_limit, r.memory_kept, r.memory_gap) == (0, 13, 19, 0, 0)
+    assert r.memory_on  # (close to the cut: it should read the first 13; a batch may go up to the 19th)
+    assert report(16).messages_left_out == 16  # (what it has read leaves, early)
+    assert report(30).messages_left_out == report(40).messages_left_out == 19  # (not the newest half)
+
+    # A smaller room: those it hasn't read kept in past the cut, as far as they fit (the room kept for the memory)
+    behind = report(10, context=2_500)
+    assert (behind.messages_left_out, behind.memory_kept, behind.memory_gap) == (11, 5, 1)  # (one doesn't fit)
+    backlog = report(0, context=2_500)  # (a chat that had left messages out before)
+    assert (backlog.messages_left_out, backlog.memory_gap, backlog.memory_wanted) == (11, 11, 23)
+    assert report(23, context=2_500).messages_left_out == 23 and report(23, context=2_500).memory_gap == 0
+
+
+def test_the_cut_with_the_memory_and_compaction():
+    """With compaction, the summaries leave once the memory has read their exchanges (never a message sent in full);
+    an exchange it has read part of stays."""
+    from test_compaction import all_summarized, compaction, long_chat
+    from test_prompts import cast
+
+    from rpapp.connections import OpenRouterConnection
+    from rpapp.prompts import build_prompt
+    character, persona = cast()
+    conn = OpenRouterConnection(name='Tiny', model='m', context_window=1_500)
+    conn.params.max_tokens = 200
+    c = long_chat(20, words=12)  # (the greeting and 20 exchanges)
+    summaries = all_summarized(c, text='Summary {} ' + 'then ' * 10)
+
+    def report(memorized):
+        return build_prompt(c, character=character, persona=persona, settings=compaction(keep_full=4, batch=2),
+                            connection=conn, memorized=memorized, summaries=summaries).report
+
+    r = report(0)
+    assert (r.messages_left_out, r.summaries_sent, r.memory_wanted, r.memory_limit) == (0, 18, 0, 35)
+    assert (report(3).messages_left_out, report(3).summaries_sent) == (3, 16)  # (exchanges 2–3 and 4–5: out)
+    assert report(6).messages_left_out == 5   # (it read part of the exchange of messages 6–7: in)
+    assert (report(41).messages_left_out, report(41).summaries_sent) == (35, 0)  # (the last ones in full: in)
 
 
 # --- the answer ---------------------------------------------------------------------------------
@@ -375,22 +435,26 @@ def small_batches(monkeypatch):
     monkeypatch.setattr(memory_module, 'BATCH_MAX', 200)
 
 
-async def test_the_memory_reads_ahead_in_the_background(tmp_path, fake_model, small_batches):
-    conversations, conversation = make_chat(tmp_path, context=50_000)  # (everything fits: read ahead)
+async def test_the_memory_reads_as_messages_leave_the_prompt(tmp_path, fake_model, small_batches):
+    """In the background, after a reply: the messages the prompt is about to drop, a batch at a time; they stay in
+    the prompt until it has read them, then leave."""
+    conversations, conversation = make_chat(tmp_path, context=TINY)  # (room for a few short messages)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Hello.')  # not enough to read yet
+        await send(user, 'Hello.')  # (all in the prompt, nowhere near full)
         assert fake_model.memory_calls == [] and marker_state(user) == ('', '', False, False)
 
         fake_model.memory_gate = asyncio.Event()
         fake_model.replies = [Reply(text='Day 2 — The ford\n\n*Brann poles the ferry across.*')]
-        await send(user, LONG + 'Brann helped me cross.')
+        await send(user, LONG + 'Brann helped me cross.')  # (now the prompt has to drop the first ones)
         await user.should_see('Updating the memory from 4 messages')
         assert the(user, 'chat-input').enabled  # (the chat isn't held up)
         saved = conversations.load(conversation.id)
-        mine = saved.messages[3]  # (the greeting, Hello, its reply, and this one: not the last reply, which can change)
+        mine = saved.messages[3]  # (the greeting, Hello, its reply and the long one: not the last reply)
         assert marker_state(user) == (mine.id, 'Reading up to here…', True, True)
+        sent = conversations.prompts.get(conversation.id, mine.id).report  # (the reply's, before it had read them)
+        assert (sent.messages_left_out, sent.memory_kept, sent.memory_gap) == (0, 3, 0)  # (kept in: no gap)
         fake_model.memory_gate.set()
         await user.should_see('Memory updated from 4 messages: 1 event, 1 new person, 1 character met, '
                               '1 plotline opened, Clothing changed.')
@@ -409,15 +473,20 @@ async def test_the_memory_reads_ahead_in_the_background(tmp_path, fake_model, sm
         assert (step.first, step.last, step.count) == (saved.messages[0].id, mine.id, 4)
         assert [p.name for p in memory.now().people] == ['Brann']
 
-        # Going on: the next batch sees the memory as this one left it (Brann: named, so shown)
+        # Read: they leave the prompt
         await send(user, 'Where is Brann now?')
+        saved = conversations.load(conversation.id)
+        after = conversations.prompts.get(conversation.id, saved.messages[-2].id).report
+        assert (after.messages_left_out, after.memory_kept, after.memory_gap) == (4, 0, 0)
+        assert 'Hello.' not in [m.content for m in fake_model.calls[-1]]
+
+        # Going on: the next batch sees the memory as this one left it (Brann: named, so shown)
         await send(user, LONG)
         await memory_settled(conversations, conversation.id, 2)
         second = fake_model.memory_calls[1][1].content
         assert '[id 1] Brann (keys: Brann, the ferryman)' in second and '- Brann: The ferryman' in second
         assert '- Clothing: A wet travelling cloak' in second
         assert 'Narrator (day 2): Day 2 — The ford' in second  # (the day each message starts on)
-        assert conversations.memories.get(conversation.id).steps[1].count == 4  # (from the reply it left out)
         await user.should_see('Memory checked from 4 messages: nothing new to keep.')
 
         user.find(marker='memory-review').click()  # See: the Memory page
@@ -427,27 +496,77 @@ async def test_the_memory_reads_ahead_in_the_background(tmp_path, fake_model, sm
         await user.should_see('Also: the ferryman')
         await user.should_see('Brann ferries Mira')
         await user.should_see('Messages 1–4')
+        await user.should_not_see(marker='memory-read-ahead')  # (all of them in effect: they've left)
 
 
-async def test_messages_leaving_the_prompt_are_read_at_once(tmp_path, fake_model):
-    conversations, conversation = make_chat(tmp_path, context=TINY)  # (room for 3 messages)
+async def test_a_reply_waits_for_the_memory_rather_than_lose_messages(tmp_path, fake_model, small_batches):
+    """A reply whose prompt can't hold the messages the running update is reading waits for it, and says so."""
+    conversations, conversation = make_chat(tmp_path, context=TINY)
+    fake_model.memory_gate = asyncio.Event()  # (the update takes its time)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Hello.')
-        assert fake_model.memory_calls == []
-        await send(user, LONG + 'Brann helped me cross.')  # (the first ones leave: read now, few as they are)
-        await memory_settled(conversations, conversation.id, 1)
-        assert len(fake_model.memory_calls) == 1
-        await user.should_see('Memory checked from 4 messages: nothing new to keep.')
+        for text in ('Hello.', LONG + 'Brann helped me cross.', LONG, LONG):  # (still room: kept in, no waiting)
+            await send(user, text)
+        assert len(fake_model.memory_calls) == 1 and conversations.memories.get(conversation.id).steps == []
+        replies = len(fake_model.calls)
+        user.find(marker='chat-input').type(LONG)  # (no room for them now: it waits)
+        user.find(marker='send').click()
+        for _ in range(100):
+            await asyncio.sleep(0.03)
+            label = next((e for e in the(user, 'replying').descendants() if isinstance(e, ui.html)), None)
+            if label is not None and label.content.startswith('Finishing the memory'):
+                break
+        else:
+            raise AssertionError('no "Finishing the memory…"')
+        assert len(fake_model.calls) == replies  # (not sent yet)
+        fake_model.memory_gate.set()
+        await settled(user)
+        saved = conversations.load(conversation.id)
+        sent = conversations.prompts.get(conversation.id, saved.messages[-2].id).report
+        assert sent.messages_left_out >= 4 and sent.memory_gap == 0  # (read meanwhile: in the memory)
+        assert conversations.memories.get(conversation.id).steps[0].count == 4
 
 
-async def test_update_now_and_undo_by_deleting(tmp_path, fake_model):
+def test_with_compaction_it_reads_what_leaves_in_short(tmp_path, fake_model):
+    """With compaction on, the memory reads the exchanges whose summaries the prompt will drop soon, to where an
+    exchange ends."""
+    from rpapp.characters import CharacterStore
+    from rpapp.compaction import Summary, exchanges
+    from rpapp.lorebooks import lore_book_store
+    from rpapp.personas import PersonaStore
+    from rpapp.replies import Replies
+    from rpapp.settings import CompactionSettings
+    conversations, conversation = make_chat(tmp_path, context=2_000)
+    settings = SettingsStore(tmp_path)
+    s = settings.load()
+    s.compaction = CompactionSettings(enabled=True, keep_full=4, batch=2)
+    settings.save(s)
+    c = conversations.load(conversation.id)
+    for i in range(1, 41):
+        c.add('user' if i % 2 else 'assistant', f'{"Mira" if i % 2 else "Seraphina"} says {i}' + ' and so on' * 20)
+    conversations.save(c)
+    summaries = conversations.summaries.get(c.id)
+    for k, e in enumerate(exchanges(c.messages)):  # (all written)
+        summaries.items[e.fingerprint] = Summary(text=f'Summary {k}' + ' then' * 15,
+                                                 messages=[m.id for m in c.messages[e.start:e.end]])
+    conversations.summaries.save(summaries)
+    replies = Replies(conversations, characters=CharacterStore(tmp_path), personas=PersonaStore(tmp_path),
+                      lore_books=lore_book_store(tmp_path), settings=settings, connections=connection_store(tmp_path))
+    report = replies._prompt(c, settings.load()).report
+    assert report.memory_kept and not report.memory_gap  # (none read yet: kept in, in short, as far as they fit)
+    batches = replies.to_remember(c)
+    read = [m for batch in batches for m in batch]
+    ends = {e.end for e in exchanges(c.messages)}
+    assert read[0] == c.messages[0] and len(read) >= report.memory_wanted and len(read) in ends
+    assert all(len(batch) <= 40 for batch in batches)
+
+
+async def test_what_it_reads_and_undo_by_deleting(tmp_path, fake_model, memory_reads_everything):
     conversations, conversation = make_chat(tmp_path, context=50_000, scenario='The guardian of the glade.')
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Brann helped me cross the river.')
-        user.find(marker='menu-update-the-memory-now').click()
         await user.should_see('Memory updated from 2 messages')
         # It read everything but the last reply, which can still change: the line is above that reply.
         [call] = fake_model.memory_calls
@@ -456,9 +575,6 @@ async def test_update_now_and_undo_by_deleting(tmp_path, fake_model):
         assert 'Just for the list' not in call[1].content and 'Nor this' not in call[1].content  # only for you
         mine = conversations.load(conversation.id).messages[1]
         assert marker_state(user)[:2] == (mine.id, 'Remembered up to here')
-        user.find(marker='menu-update-the-memory-now').click()
-        await user.should_see('Nothing new to read: the memory has read every message so far, except the last '
-                              'reply, while you can still change it.')
 
         # Deleting the messages it read undoes it.
         with user.scope(marker=f'message-{mine.id}'):
@@ -472,7 +588,6 @@ async def test_update_now_and_undo_by_deleting(tmp_path, fake_model):
 
         # Editing a message changes nothing.
         await send(user, 'Again.')
-        user.find(marker='menu-update-the-memory-now').click()
         await memory_settled(conversations, conversation.id, 1)
         before = conversations.memories.get(conversation.id).model_dump()
         c = conversations.load(conversation.id)
@@ -481,14 +596,12 @@ async def test_update_now_and_undo_by_deleting(tmp_path, fake_model):
         assert conversations.memories.get(conversation.id).model_dump() == before
 
 
-async def test_when_it_fails(tmp_path, fake_model):
+async def test_when_it_fails(tmp_path, fake_model, memory_reads_everything):
     conversations, conversation = make_chat(tmp_path, context=50_000)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Hello.')
-
         fake_model.memory_answers = [Reply(text='{"events": [{"day": 1, "ti', finish_reason='length')]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Hello.')
         await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length (32,000 tokens, '
                               'thinking included): raise it in Settings › Memory.')
         await user.should_see(marker='memory-retry')
@@ -518,13 +631,12 @@ async def test_when_it_fails(tmp_path, fake_model):
         assert len(fake_model.memory_calls) == calls + 1  # (not asked again: the shape wasn't the problem)
 
 
-async def test_stopping_it(tmp_path, fake_model):
+async def test_stopping_it(tmp_path, fake_model, memory_reads_everything):
     conversations, conversation = make_chat(tmp_path, context=50_000)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Hello.')
         fake_model.memory_gate = asyncio.Event()
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Hello.')
         await user.should_see(marker='memory-writing')
         for _ in range(100):  # (sent: waiting for the answer)
             if fake_model.memory_calls:
@@ -538,7 +650,7 @@ async def test_stopping_it(tmp_path, fake_model):
         await user.should_see(marker='memory-details')
 
 
-async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model):
+async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model, memory_reads_everything):
     """The entries the messages bring in, as a reply would get them: the character's books and the persona's,
     those always in, all the messages scanned whatever the scan depth. Not the others, nor those switched off."""
     from rpapp.lorebooks import lore_book_store
@@ -568,7 +680,6 @@ async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'Brann helped me cross the river.')
-        user.find(marker='menu-update-the-memory-now').click()
         await memory_settled(conversations, conversation.id, 1)
     [call] = fake_model.memory_calls
     known = call[1].content.split('# Already in the lore books (the entries these messages bring in)\n')[1] \
@@ -621,23 +732,22 @@ async def test_the_memory_page(tmp_path, fake_model):
             await user.should_see('1 event')
             await user.should_see('people: there is no entry 9 (Nobody): left out')
             await user.should_see('Read ahead')  # (its messages are all in the prompt still)
-        await user.should_see('The last 2 were read ahead: in effect once their messages leave the prompt.')
+        await user.should_see('The last 2 are still in the prompt: in effect once their messages leave it.')
 
 
-async def test_its_requests_are_kept(tmp_path, fake_model):
+async def test_its_requests_are_kept(tmp_path, fake_model, memory_reads_everything):
     """Each request, answered or not: what was sent, the thinking and the answer as they came, and what came of it.
     To see from the chat when an update fails, and on the Memory page; to download."""
     conversations, conversation = make_chat(tmp_path, context=50_000)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Brann helped me cross the river.')
 
         # Cut off while it thought: the error says how much of it was thinking; Details shows it all
         thinking = 'Brann? A ferryman, met at the river. ' * 40
         fake_model.memory_answers = [Reply(text='', reasoning=thinking, finish_reason='length', model='fake/model-v2',
                                            provider='Fakes Inc', usage=Usage(prompt_tokens=900, completion_tokens=32_000,
                                                                              reasoning_tokens=31_990))]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Brann helped me cross the river.')
         await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length (32,000 tokens, '
                               '31,990 of them thinking): raise it in Settings › Memory.')
         [failed] = conversations.memory_requests_of(conversation.id)
@@ -708,7 +818,7 @@ async def test_its_requests_are_kept(tmp_path, fake_model):
             await user.should_see('What it was sent')
 
 
-async def test_a_prefill(tmp_path, fake_model, monkeypatch):
+async def test_a_prefill(tmp_path, fake_model, monkeypatch, memory_reads_everything):
     """The prefill (Settings › Memory), sent as the prompt's: the start of the model's answer, read from it on (or
     without it: held to its shape, a model may start over); or of its thinking, for a model that thinks first. The
     shape enforced or not as Settings › Memory says, a prefill or not."""
@@ -720,9 +830,8 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
     rest = ADD_BRANN.removeprefix('{')  # (the answer, without its start: the prefill has it)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Brann helped me cross the river.')
         fake_model.memory_answers = [Reply(text=f'Brann ferries Mira.", {rest}')]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Brann helped me cross the river.')
         await user.should_see('Memory updated from 2 messages: 1 event, 1 new person')
         assert fake_model.memory_calls[-1][-1].role == 'assistant'
         assert fake_model.memory_calls[-1][-1].content == '{"notes": "'
@@ -738,18 +847,16 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
 
         # Held to its shape, the model started over: what it wrote, read alone
         await user.open(f'/conversations/{conversation.id}')
-        await send(user, 'Brann waved.')
         fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Brann waved.')
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
 
         # A prefill that opens its thinking: the answer is what follows it; never ended, there's none
         await user.open(f'/conversations/{conversation.id}')
         s.memory.prefill = '<think>\nShort notes:'
         settings.save(s)
-        await send(user, 'Then Oona came.')
         fake_model.memory_answers = [Reply(text=' Oona, the herbalist. {"draft": 1}', finish_reason='length')]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Then Oona came.')
         await user.should_see('The memory wasn\'t updated: The answer was cut off at the max length')
         fake_model.memory_answers = [Reply(text=' Oona, the herbalist. {"draft": 1}', finish_reason='stop')]
         user.find(marker='memory-retry').click()  # (not its draft: braces in its thinking)
@@ -757,16 +864,14 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
         fake_model.memory_answers = [Reply(text=f' Oona. {{"draft": 1}}</think>\n{NOTHING_JSON}')]
         user.find(marker='memory-retry').click()
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
-        await send(user, 'Oona left.')  # (held to its shape, the JSON only: read alone)
         fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'Oona left.')  # (held to its shape, the JSON only: read alone)
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
 
         # A model that thinks first (a local model that's let think): the start of its thinking, the shape held
         monkeypatch.setattr(FakeConnection, 'thinks_first', lambda self: True)
-        await send(user, 'We rested.')
         fake_model.memory_answers = [Reply(text=NOTHING_JSON, reasoning=' Nothing new.')]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'We rested.')
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
         assert fake_model.memory_continued[-1] == 'prefill' and fake_model.memory_params[-1].response_format
         request = conversations.memory_requests_of(conversation.id)[0]
@@ -775,9 +880,8 @@ async def test_a_prefill(tmp_path, fake_model, monkeypatch):
         # Not held to its shape (Settings › Memory): only checked, and said so
         s.memory.enforce_shape = False
         settings.save(s)
-        await send(user, 'We left at dawn.')
         fake_model.memory_answers = [Reply(text=NOTHING_JSON)]
-        user.find(marker='menu-update-the-memory-now').click()
+        await send(user, 'We left at dawn.')
         await user.should_see('Memory checked from 2 messages: nothing new to keep.')
         assert fake_model.memory_params[-1].response_format is None
         request = conversations.memory_requests_of(conversation.id)[0]

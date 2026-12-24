@@ -449,7 +449,10 @@ async def test_catching_up_in_an_existing_chat(tmp_path, fake_model):
     for i in range(1, 41):  # (written before compaction was turned on: too long to go in full)
         conversation.add('user' if i % 2 else 'assistant', f'Message {i}: ' + 'we walk along the river. ' * 8)
     conversations.save(conversation)
-    turn_on(tmp_path, keep_full=4, batch=2)
+    settings = turn_on(tmp_path, keep_full=4, batch=2)
+    s = settings.load()
+    s.memory.enabled = False  # (compaction alone: with the memory, those it reads would leave the prompt)
+    settings.save(s)
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/conversations/{conversation.id}')  # (opened: they're written, in rounds)
         await written(conversations, conversation.id, 19)  # (all those older than the last 4 messages)
@@ -458,8 +461,8 @@ async def test_catching_up_in_an_existing_chat(tmp_path, fake_model):
         await send(user, 'Shall we rest?')
         messages = conversations.load(conversation.id).messages
         r = conversations.prompts.get(conversation.id, messages[-2].id).report
-        # (all of it, in short: those kept in full too but the last 2 exchanges, the day instruction taking room)
-        assert (r.messages_left_out, r.summaries_sent, r.summaries_missing) == (0, 19, 0)
+        # (all of it, in short but the last 3 exchanges: the memory's room is the chat's, with the memory off)
+        assert (r.messages_left_out, r.summaries_sent, r.summaries_missing) == (0, 18, 0)
 
 
 async def test_their_own_connection(tmp_path, fake_model):

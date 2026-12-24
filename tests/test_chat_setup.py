@@ -165,7 +165,7 @@ async def test_a_missing_prompt_is_reported(tmp_path, fake_model):
     assert prompt.report.missing_preset == 'Old noir' and prompt.report.preset == ''
 
 
-async def test_memories_use_the_chats_connection(tmp_path, fake_model):
+async def test_memories_use_the_chats_connection(tmp_path, fake_model, memory_reads_everything):
     """Settings › Memory's "Same as the chat's connection": this chat's (here, its character's: Settings has
     none, which would stop them)."""
     s = Setup(tmp_path)
@@ -176,7 +176,7 @@ async def test_memories_use_the_chats_connection(tmp_path, fake_model):
     s.characters.save(s.character)
     conversation = s.new_chat()
     await s.reply(conversation)
-    job = s.replies.start_memory(conversation.id, manual=True)
+    job = s.replies.start_memory(conversation.id)
     done = asyncio.Event()
     job.on_done(lambda _: done.set())
     await asyncio.wait_for(done.wait(), 2)

@@ -144,7 +144,9 @@ def test_openrouter_gets_the_chats_session():
     assert len({session, session_for('c-1', 'memory'), session_for('c-2')}) == 3
 
 
-async def test_each_chat_its_session_replies_and_the_memory_apart(tmp_path, fake_model):
+async def test_each_chat_its_session_replies_and_the_memory_apart(tmp_path, fake_model, monkeypatch):
+    from rpapp import memory
+    monkeypatch.setattr(memory, 'BATCH_MIN', 10)  # (small batches: read once the first ones leave the prompt)
     conversations, conversation = make_chat(tmp_path, context=TINY)  # (as in test_memory: one memory request)
     fake_model.memory_answers = [ADD_BRANN]
     async with user_simulation(build_root(tmp_path)) as user:

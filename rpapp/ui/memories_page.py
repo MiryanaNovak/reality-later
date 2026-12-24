@@ -4,9 +4,9 @@
 
 Your persona's state, the characters met, the open plotlines, the people and the events, as the memory's last update
 left them; then the updates, the newest first: which messages each read, what it changed, and what in its answer
-couldn't be used. The last ones may have been read ahead, before their messages left the prompt: said so. Then the
-requests to the model, the last ones kept, answered or not, each to see in full (ui/memory_request_view.py): what it
-was sent, its thinking and its answer. Nothing to edit here yet.
+couldn't be used. The last ones may not be in effect yet (read ahead, or their messages back in the prompt): said
+so. Then the requests to the model, the last ones kept, answered or not, each to see in full
+(ui/memory_request_view.py): what it was sent, its thinking and its answer. Nothing to edit here yet.
 """
 from __future__ import annotations
 
@@ -54,15 +54,15 @@ class MemoriesPage:
         requests = self.store.memory_requests_of(c.id)
         self.positions = {m.id: i for i, m in enumerate(c.messages, start=1)}
         if not memory.steps:
-            ui.label('Nothing kept yet. The memory reads the messages a batch at a time, before they leave the '
-                     'prompt; a chat\'s menu (Update the memory now) has it read every message so far.') \
+            ui.label('Nothing kept yet. The memory reads the messages as they leave the prompt, about 15 at a time, '
+                     'just before the prompt has to drop them: nothing has to leave yet.') \
                 .classes('muted').mark('memory-empty')
             self._requests(requests)
             return
         ids = [m.id for m in c.messages]
         ahead = len(memory.steps) - memory.in_effect(ids, self.replies.messages_left_out(c))
         read = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
-        ui.label(f'Written from the messages before they leave the prompt: {plural(read, "message")} read so far, '
+        ui.label(f'Written from the messages as they leave the prompt: {plural(read, "message")} read so far, '
                  f'up to day {current_day(c.messages[:read])}. It isn\'t sent with replies yet.') \
             .classes('muted -mt-2').mark('memory-intro')
         state = memory.now()
@@ -136,8 +136,8 @@ class MemoriesPage:
     def _updates(self, memory: Memory, ids: list[str], ahead: int, requests: dict[str, MemoryRequest]) -> None:
         ui.label('Updates').classes('section-title mt-4')
         ahead_text = '' if not ahead else \
-            ' The last one was read ahead: in effect once its messages leave the prompt.' if ahead == 1 else \
-            f' The last {ahead} were read ahead: in effect once their messages leave the prompt.'
+            ' The last one is still in the prompt: in effect once its messages leave it.' if ahead == 1 else \
+            f' The last {ahead} are still in the prompt: in effect once their messages leave it.'
         ui.label('The newest first. Deleting messages undoes the updates that read them.' + ahead_text) \
             .classes('text-sm muted -mt-2').mark('memory-ahead')
         before = [MemoryState()]  # (the memory before each: what its summary compares with)
