@@ -456,9 +456,10 @@ def _lore(r: PromptReport, share: Share, *, among: int = 0) -> None:
 def _memory(r: PromptReport, share: Share) -> None:
     """The memory's section (memory.py): as of which update, and what it brought back."""
     waiting = r.memory_updates - r.memory_steps
+    edits = '' if not r.memory_edits else ', your edit' if r.memory_edits == 1 else f', your {r.memory_edits} edits'
     ui.label('Where things stood before the chat below: '
-             + (f'the memory\'s first {plural(r.memory_steps, "update")}, and your persona\'s state at the start'
-                if r.memory_steps else 'your persona\'s state at the start (no update in effect yet)')
+             + (f'the memory\'s first {plural(r.memory_steps, "update")}{edits}, and your persona\'s state at the '
+                f'start' if r.memory_steps else f'your persona\'s state at the start{edits} (no update in effect yet)')
              + (f'. {plural(waiting, "later update")} read messages still in the prompt, and come in once they leave.'
                 if waiting else '.')).classes('text-sm muted').mark('memory-steps')
     brought = 'found by meaning (vector search)' if r.memory_by_meaning else \

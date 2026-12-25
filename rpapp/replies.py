@@ -667,6 +667,7 @@ class Replies:
             before_id = messages[where[group[0]] - 1].id if where[group[0]] > 0 else ''
             if saved.read_until != before_id:
                 raise MemoryConflict('The memory changed while it was written: try again.')
+            edits_seen = saved.edits_seen  # (yours: one made meanwhile, and what it read is read again)
             days = days_of(messages)
             batch = [messages[where[i]] for i in group]
             lines = [f'{user if m.role == "user" else "Narrator"} (day {days[where[m.id]].start}): '
@@ -714,6 +715,9 @@ class Replies:
                 saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
                 if saved.read_until != before_id:
                     raise MemoryConflict('The memory changed while it was written: try again.')
+                if saved.edits_seen != edits_seen:
+                    raise MemoryConflict('You edited the memory while it was written: it reads those messages again '
+                                         'after the next reply.')
                 saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
                                                         changes=changes, notes=notes, request=record.id)]
                 self.conversations.memories.save(saved)

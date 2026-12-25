@@ -47,7 +47,8 @@ in a section of its own (prompt_section(): the prompt's Memory text, or MEMORY_S
 stood before the messages below: the state about you, the characters met and the open plotlines, every heading
 there even empty (an empty list says something too); then the people the last messages name or come close to in
 meaning, and the past events close in meaning to them (vector search: vectors.py; without it, the last few events),
-as many as the memory's room holds (recall()). Your state at the chat's start: the card's starting values (fields.py),
+as many as the memory's room holds (recall()). Your edits (the Memory page: MemoryEdit) are kept in its history,
+among the updates, to undo, and count right away (replay()). Your state at the chat's start: the card's starting values (fields.py),
 and the chat's own, which win (Memory.start, set on the Memory page); the memory goes on from it. Fields in the status
 line take the values of the last status line a batch reads, whatever the answer says (fields.last_status()).
 
@@ -311,11 +312,108 @@ def apply_changes(before: MemoryState, changes: MemoryChanges) -> MemoryState:
     return after
 
 
-def replay(steps: Sequence[MemoryStep], start: dict[str, Any] | None = None) -> MemoryState:
-    """The memory after these steps, from nothing but your state at the start (`start`: Memory.start)."""
+EditKind = Literal['state', 'met', 'plotline', 'ending', 'person', 'event']
+
+
+class MemoryEdit(BaseModel):
+    """One of your edits (the Memory page): kept in the memory's history, replayed in its place among the updates
+    (after the first `after` of them), to undo.
+
+    kind      target                                item: what it is now (None: deleted)
+    state     the field's key                       {"value": ...} (None: not known)
+    met       their name in the list (new: theirs)  {"name", "who"}
+    plotline  its id                                {"title", "status", "involves"}
+    ending    the plotline's id                     {"ending", "day", "when"}: it ends, an event (its id: `new_id`)
+    person    their id                              {"name", "keys", "text"}
+    event     its id                                {"day", "when", "title", "text"}
+
+    A new plotline, person or event (`new`) has an id of its own from the start (`target`), kept even once undone:
+    the ids after it don't move (vectors, and your other edits, know them by it)."""
+    after: int = 0                   # the updates before it
+    kind: EditKind
+    target: str = ''
+    item: dict[str, Any] | None = None
+    new: bool = False                # it adds (a plotline, person, event or character met)
+    new_id: int = 0                  # an ending's event's id
+    title: str = ''                  # what it did, in words: 'Event "The ambush" changed'
+    undone: bool = False
+    created_at: datetime = Field(default_factory=_now)
+
+
+def _edit_id(edit: MemoryEdit) -> int:
+    return int(edit.target) if edit.target.isdigit() else -1
+
+
+def edit_applies(state: MemoryState, edit: MemoryEdit) -> bool:
+    """Whether what it changes is there (where it's replayed): not once the update that made it is undone, say."""
+    if edit.new or edit.kind == 'state':
+        return True
+    if edit.kind == 'met':
+        return any(m.name.casefold() == edit.target.casefold() for m in state.met)
+    found = {'plotline': state.plotlines, 'ending': state.plotlines, 'person': state.people,
+             'event': state.events}[edit.kind]
+    return any(x.id == _edit_id(edit) for x in found)
+
+
+def apply_edit(before: MemoryState, edit: MemoryEdit) -> MemoryState:
+    """The memory after one of your edits (`before` stays as it was). One undone changes nothing, but its new ids
+    stay taken; one that doesn't apply (edit_applies()) changes nothing either."""
+    after = before.model_copy(deep=True)
+    number, item = _edit_id(edit), edit.item
+    taken = edit.new_id if edit.kind == 'ending' else number if edit.new else 0
+    if attr := {'plotline': 'last_plotline_id', 'person': 'last_person_id', 'event': 'last_event_id',
+                'ending': 'last_event_id'}.get(edit.kind) if taken > 0 else None:
+        setattr(after, attr, max(getattr(after, attr), taken))  # (taken, undone or not)
+    if edit.undone or not edit_applies(before, edit):
+        return after
+    if edit.kind == 'state':
+        if item is None:
+            after.state.pop(edit.target, None)
+        else:
+            after.state[edit.target] = item.get('value')
+    elif edit.kind == 'met':
+        found = next((m for m in after.met if m.name.casefold() == edit.target.casefold()), None)
+        if item is None:
+            after.met = [m for m in after.met if m is not found]
+        elif found is None:
+            after.met.append(Acquaintance(name=item['name'], who=item.get('who', '')))
+        else:
+            found.name, found.who = item['name'], item.get('who', '')
+    elif edit.kind == 'ending':  # (as when the memory ends one: it becomes an event)
+        plotline = next(p for p in after.plotlines if p.id == number)
+        after.plotlines.remove(plotline)
+        if item is not None:
+            after.events.append(Event(id=edit.new_id, day=item.get('day', 0), when=item.get('when', ''),
+                                      title=f'{plotline.title}: how it ended', text=item.get('ending', '')))
+    else:
+        kind = {'plotline': Plotline, 'person': Person, 'event': Event}[edit.kind]
+        found_in: list = {'plotline': after.plotlines, 'person': after.people, 'event': after.events}[edit.kind]
+        index = next((i for i, x in enumerate(found_in) if x.id == number), None)
+        if item is None:
+            if index is not None:
+                del found_in[index]
+        elif index is None:
+            found_in.append(kind(**{**item, 'id': number}))
+        else:
+            found_in[index] = kind(**{**item, 'id': number})
+    return after
+
+
+def replay(steps: Sequence[MemoryStep], start: dict[str, Any] | None = None, edits: Sequence[MemoryEdit] = (),
+           count: int | None = None) -> MemoryState:
+    """The memory after these steps and your edits, each in its place, from nothing but your state at the start
+    (`start`: Memory.start). `count`: only the first so many steps (those in effect: in_effect()); your edits all
+    count, even those after a step that doesn't yet (what one changes may not be there yet: then it doesn't apply)."""
+    count = len(steps) if count is None else count
     state = MemoryState(state=dict(start or {}))
-    for step in steps:
-        state = apply_changes(state, step.changes)
+    waiting = sorted(edits, key=lambda e: e.after)  # (stable: in the order made)
+    for number, step in enumerate(steps):
+        while waiting and waiting[0].after <= number:
+            state = apply_edit(state, waiting.pop(0))
+        if number < count:
+            state = apply_changes(state, step.changes)
+    for edit in waiting:
+        state = apply_edit(state, edit)
     return state
 
 
@@ -334,6 +432,7 @@ class Memory(StoredModel):
     start: dict[str, Any] = Field(default_factory=dict)  # your state when the chat starts, by field key (yours to
     #                                                      set, on the Memory page: not known, if not there)
     paused: Pause | None = None  # the last update failed, or you stopped it: none starts by itself until you retry
+    edits: list[MemoryEdit] = Field(default_factory=list)  # yours (the Memory page), in the order made
 
     @property
     def read_until(self) -> str:
@@ -345,12 +444,24 @@ class Memory(StoredModel):
         return {**(defaults or {}), **self.start}
 
     def now(self, defaults: dict[str, Any] | None = None) -> MemoryState:
-        """The memory after every step (those read ahead too). `defaults`: the starting values (started())."""
-        return replay(self.steps, self.started(defaults))
+        """The memory after every step (those read ahead too) and your edits. `defaults`: the starting values
+        (started())."""
+        return replay(self.steps, self.started(defaults), self.edits)
 
     def after(self, count: int, defaults: dict[str, Any] | None = None) -> MemoryState:
-        """The memory after its first `count` steps (those in effect, say: in_effect())."""
-        return replay(self.steps[:count], self.started(defaults))
+        """The memory after its first `count` steps (those in effect, say: in_effect()), and your edits (they count
+        right away: replay())."""
+        return replay(self.steps, self.started(defaults), self.edits, count)
+
+    def edit(self, edit: MemoryEdit) -> None:
+        """Keep one of your edits, after the updates so far."""
+        edit.after = len(self.steps)
+        self.edits = [*self.edits, edit]
+
+    @property
+    def edits_seen(self) -> list[tuple[datetime, bool]]:
+        """Your edits, as a memory update compares them before and after it asks (replies.py): changed meanwhile?"""
+        return [(e.created_at, e.undone) for e in self.edits]
 
     def in_effect(self, message_ids: Sequence[str], left_out: int) -> int:
         """How many steps are in effect: those whose first message has left the prompt (`left_out`: how many of the
@@ -364,6 +475,8 @@ class Memory(StoredModel):
         if cut is None:
             return False
         self.steps = self.steps[:cut]
+        for edit in self.edits:  # (yours stay, after the updates left: those whose things are gone don't apply)
+            edit.after = min(edit.after, cut)
         return True
 
     def until(self, message_ids: Sequence[str], *, new_id: str) -> Memory:
@@ -375,7 +488,8 @@ class Memory(StoredModel):
             if step.first not in have or step.last not in have:
                 break
             kept.append(step.model_copy(deep=True))
-        return Memory(id=new_id, steps=kept, start=dict(self.start))
+        edits = [e.model_copy(deep=True) for e in self.edits if e.after <= len(kept)]  # (made where the fork is)
+        return Memory(id=new_id, steps=kept, start=dict(self.start), edits=edits)
 
 
 class MemoryStore:
@@ -422,7 +536,6 @@ class MemoryCallError(Exception):
 class MemoryConflict(MemoryCallError):
     """The chat or the memory changed while it was written (messages deleted meanwhile, say): it goes on after the
     next reply, as usual (not a reason to pause it)."""
-
 
 
 def to_read(messages: Sequence[ChatMessage], memory: Memory, *, wanted: int, limit: int, until: int,

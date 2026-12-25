@@ -263,6 +263,7 @@ class PromptReport(BaseModel):
     memory_sent: bool = False     # the memory's section is in (memory.prompt_section())
     memory_steps: int = 0         # its updates in effect, of memory_updates (those of messages in the prompt: not)
     memory_updates: int = 0
+    memory_edits: int = 0         # yours, in effect (not undone: they count right away)
     memory_people: int = 0        # people and past events it brings back (memory.recall())
     memory_events: int = 0
     memory_by_meaning: bool = False  # the events: found by meaning (else the last ones: vector search not used)
@@ -575,6 +576,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         memory_budget=memory_budget,
         memory_tokens=sent_memory.part.tokens if sent_memory else 0, memory_sent=sent_memory is not None,
         memory_steps=sent_memory.steps if sent_memory else 0, memory_updates=len(memory.steps) if memory else 0,
+        memory_edits=sum(not e.undone for e in memory.edits) if sent_memory and memory else 0,
         memory_people=len(sent_memory.recalled.people) if sent_memory else 0,
         memory_events=len(sent_memory.recalled.events) if sent_memory else 0,
         memory_by_meaning=bool(sent_memory and sent_memory.recalled.by_meaning),
