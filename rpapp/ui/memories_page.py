@@ -55,6 +55,15 @@ class MemoriesPage:
             ui.label('The memory is being updated: what it reads shows here once it\'s done.') \
                 .classes('muted').mark('memory-busy')
         memory = self.store.memories.get(c.id)
+        if memory.paused is not None and settings.memory.enabled:
+            paused = memory.paused
+            with ui.column().classes('gap-0').mark('memory-paused'):
+                why = 'you stopped its last update' if paused.stopped else 'its last update failed'
+                ui.label(f'The memory is paused: {why}, and no update starts by itself until you press Retry, at the '
+                         f'bottom of the chat.') \
+                    .classes('muted' if paused.stopped else 'text-negative')
+                if paused.error:
+                    ui.label(paused.error).classes('text-sm muted')
         requests = self.store.memory_requests_of(c.id)
         self.positions = {m.id: i for i, m in enumerate(c.messages, start=1)}
         if not memory.steps:

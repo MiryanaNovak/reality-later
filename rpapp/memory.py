@@ -17,7 +17,10 @@ memory reads the messages the prompt's cut will drop next a little before it doe
 it has read them (prompts.py: the cut is where its reading stopped). To make a whole batch (to_read(): BATCH_MIN to
 BATCH_MAX tokens), it takes more of them out early, never from the newest half of the prompt. After each reply,
 and when a chat is opened (to catch up on one that had left messages out before), in the background; never the
-AI's last reply while you can still change it. An update that fails is retried after the next reply (or Retry).
+AI's last reply while you can still change it. An update that fails, or that you stop, pauses the memory
+(Memory.paused, kept in its file): no update starts by itself until you retry (the chat's Retry), and the chat says
+why meanwhile, even after the app restarts. Replies go on without what it hasn't read. One that failed because the
+chat or the memory changed under it (MemoryConflict: messages deleted meanwhile, say) doesn't pause it.
 
 Each batch is one request to the memory connection (Settings › Memory), in the background: the chat goes on
 meanwhile. The request (memory_request()) holds the instructions (yours, Settings › Memory, or DEFAULT_INSTRUCTIONS:
@@ -316,12 +319,21 @@ def replay(steps: Sequence[MemoryStep], start: dict[str, Any] | None = None) -> 
     return state
 
 
+class Pause(BaseModel):
+    """Why the memory waits for you to retry (Memory.paused): its last update failed, or you stopped it."""
+    stopped: bool = False   # you stopped it (else it failed)
+    error: str = ''         # why it failed
+    request: str = ''       # its request (MemoryRequest), to see
+    at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 class Memory(StoredModel):
     """A conversation's memory: data/conversations/memory/<conversation id>.json"""
     name: str = Field('', exclude=True)  # from StoredModel; unused
     steps: list[MemoryStep] = Field(default_factory=list)
     start: dict[str, Any] = Field(default_factory=dict)  # your state when the chat starts, by field key (yours to
     #                                                      set, on the Memory page: not known, if not there)
+    paused: Pause | None = None  # the last update failed, or you stopped it: none starts by itself until you retry
 
     @property
     def read_until(self) -> str:
@@ -405,6 +417,12 @@ class MemoryStore:
 
 class MemoryCallError(Exception):
     """The memory couldn't be written: the message says why."""
+
+
+class MemoryConflict(MemoryCallError):
+    """The chat or the memory changed while it was written (messages deleted meanwhile, say): it goes on after the
+    next reply, as usual (not a reason to pause it)."""
+
 
 
 def to_read(messages: Sequence[ChatMessage], memory: Memory, *, wanted: int, limit: int, until: int,

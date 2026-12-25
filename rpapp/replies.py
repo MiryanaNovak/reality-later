@@ -94,9 +94,11 @@ from .memory import (
     DEFAULT_TEMPERATURE,
     MemoryCallError,
     MemoryChanges,
+    MemoryConflict,
     MemoryRequest,
     MemoryState,
     MemoryStep,
+    Pause,
     changes_from,
     memory_request,
     read_answer,
@@ -199,6 +201,7 @@ class Job:
     finishing_memory: bool = False       # a reply: waiting for the memory to read what the prompt can't hold
     note: str = ''                       # a reply: why vector search couldn't be used, if it was on
     error: str = ''
+    conflict: bool = False               # the memory: it failed as the chat or the memory changed meanwhile
     stopped: bool = False
     _listeners: list[Callable[[Job], None]] = field(default_factory=list)
     _progress_listeners: list[Callable[[Job], None]] = field(default_factory=list)
@@ -278,6 +281,7 @@ class Replies:
         self._jobs: dict[str, Job] = {}  # the latest reply of each conversation, running or finished
         self._remembering: dict[str, Job] = {}  # the latest memory job of each conversation, running or finished
         self._remember_again: set[str] = set()  # asked for again meanwhile: look again once done
+        self._stopped_by_you: set[str] = set()  # memory jobs you stopped (not the app, shutting down): a pause
         self._compacting: dict[str, asyncio.Task] = {}  # summaries being written, by conversation
         self._compact_again: set[str] = set()  # asked for again meanwhile: look again once done
 
@@ -326,16 +330,23 @@ class Replies:
         job.task.add_done_callback(lambda task: self._finish(job, task))
         return job
 
-    def start_memory(self, conversation_id: str) -> Job | None:
+    def start_memory(self, conversation_id: str, *, retry: bool = False) -> Job | None:
         """Start writing the memory, if the prompt will soon drop messages it hasn't read (memory.to_read(); None if
         there's nothing to read now; the job already running, if one is: it looks again once done). Never the AI's
-        last reply while it can still be changed."""
+        last reply while it can still be changed. Not while the memory is paused (its last update failed, or you
+        stopped it: Memory.paused), unless you `retry` (the chat's Retry), which ends the pause."""
         if job := self.remembering(conversation_id):
             self._remember_again.add(conversation_id)
             return job
         conversation = self.conversations.get(conversation_id)
         if conversation is None:
             return None
+        memory = self.conversations.memories.get(conversation_id)
+        if memory.paused is not None:
+            if not retry:
+                return None
+            memory.paused = None
+            self.conversations.memories.save(memory)
         groups = self.to_remember(conversation)
         if not groups:
             return None
@@ -346,6 +357,13 @@ class Replies:
         job.task = asyncio.create_task(self._run(job), name=f'memory of {conversation_id}')
         job.task.add_done_callback(lambda task: self._finish(job, task))
         return job
+
+    def _pause_memory(self, job: Job, *, stopped: bool) -> None:
+        if self.conversations.get(job.conversation_id) is None:
+            return  # (deleted meanwhile)
+        memory = self.conversations.memories.get(job.conversation_id)
+        memory.paused = Pause(stopped=stopped, error='' if stopped else job.error, request=job.request)
+        self.conversations.memories.save(memory)
 
     def to_remember(self, conversation: Conversation) -> list[list[ChatMessage]]:
         """The batches of messages the memory should read now (see start_memory): as the prompt says
@@ -371,10 +389,15 @@ class Replies:
         if (job := self.running(conversation_id)) and job.task:
             job.task.cancel()
 
+    def paused(self, conversation_id: str) -> Pause | None:
+        """Why the memory waits for you to retry, if it does (see start_memory())."""
+        return self.conversations.memories.get(conversation_id).paused
+
     def stop_memory(self, conversation_id: str) -> None:
-        """Stop the memory job (the batches already read stay)."""
+        """Stop the memory job (the batches already read stay). It's paused then, until you retry."""
         self._remember_again.discard(conversation_id)
         if (job := self.remembering(conversation_id)) and job.task:
+            self._stopped_by_you.add(conversation_id)
             job.task.cancel()
 
     def stop_all(self) -> None:
@@ -395,6 +418,7 @@ class Replies:
             job.stopped = True  # not raised again: this task is ours and ends here
         except (ReplyError, ModelError, MemoryCallError) as e:
             job.error = str(e)
+            job.conflict = isinstance(e, MemoryConflict)
         except Exception as e:  # a bug: say so rather than spin forever
             log.exception('Writing a reply failed')
             job.error = f'Something went wrong: {e}'
@@ -404,6 +428,14 @@ class Replies:
         if task.cancelled():
             job.stopped = True
         job.finished = True
+        if job.kind == 'memory':
+            by_you = job.conversation_id in self._stopped_by_you
+            self._stopped_by_you.discard(job.conversation_id)
+            if (job.error and not job.conflict) or (job.stopped and by_you):
+                try:  # no update starts by itself until you retry (memory.py)
+                    self._pause_memory(job, stopped=job.stopped)
+                except Exception:
+                    log.exception('Pausing the memory failed')
         if job.kind == 'reply' and job.message and not job.version_of:
             try:  # there may be a batch to read now (before telling the page)
                 self.start_memory(job.conversation_id)
@@ -594,7 +626,7 @@ class Replies:
     async def _remember(self, job: Job) -> None:
         conversation = self.conversations.get(job.conversation_id)
         if conversation is None:
-            raise MemoryCallError('The conversation was deleted.')
+            raise MemoryConflict('The conversation was deleted.')
         settings = self.current_settings()
         memory = settings.memory
         character = self.characters.get(conversation.character.id)
@@ -626,15 +658,15 @@ class Replies:
                 job._set_progress(f'{number} / {len(job.groups)}')
             conversation = self.conversations.get(job.conversation_id)
             if conversation is None:
-                raise MemoryCallError('The conversation was deleted.')
+                raise MemoryConflict('The conversation was deleted.')
             messages = conversation.messages
             where = {m.id: i for i, m in enumerate(messages)}
             if any(i not in where for i in group):
-                raise MemoryCallError('The chat changed: some of the messages to read were deleted.')
+                raise MemoryConflict('The chat changed: some of the messages to read were deleted.')
             saved = self.conversations.memories.get(conversation.id)
             before_id = messages[where[group[0]] - 1].id if where[group[0]] > 0 else ''
             if saved.read_until != before_id:
-                raise MemoryCallError('The memory changed while it was written: try again.')
+                raise MemoryConflict('The memory changed while it was written: try again.')
             days = days_of(messages)
             batch = [messages[where[i]] for i in group]
             lines = [f'{user if m.role == "user" else "Narrator"} (day {days[where[m.id]].start}): '
@@ -681,7 +713,7 @@ class Replies:
                                                              if m.role == 'assistant'])
                 saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
                 if saved.read_until != before_id:
-                    raise MemoryCallError('The memory changed while it was written: try again.')
+                    raise MemoryConflict('The memory changed while it was written: try again.')
                 saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
                                                         changes=changes, notes=notes, request=record.id)]
                 self.conversations.memories.save(saved)

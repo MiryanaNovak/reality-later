@@ -34,8 +34,10 @@ stopped, the reason shows instead, with a Retry button.
 The memory (see memory.py) is written in the background, a batch of messages at a
 time as they leave the prompt: the chat goes on meanwhile. A bubble at the bottom
 says it's being updated (Show, Stop), then what's new, with a See button (the
-Memory page), or why it failed, with Details and Retry. Opening a chat starts it if
-it has catching up to do. The ⋮ menu at the top opens the Memory page. A reply that
+Memory page), or why it failed, with Details and Retry. An update that fails, or
+that you stop, pauses the memory: the bubble stays (even as the chat goes on, and
+after a restart), and no update starts by itself until you press Retry (memory.py).
+Opening a chat starts it if it has catching up to do (not while it's paused). The ⋮ menu at the top opens the Memory page. A reply that
 waits for it says "Finishing the memory…".
 
 The ⋮ menu in the top bar can also rename the conversation, or delete it, and open the character's page
@@ -815,8 +817,8 @@ class ChatPage:
             return
         c = self.conversation
         self.input.value = ''
-        if not self.replies.remembering(c.id):  # (its notice: read by now)
-            self.memory_box.clear()
+        if not self.replies.remembering(c.id) and not (self.memory_on and self.replies.paused(c.id)):
+            self.memory_box.clear()  # (its notice: read by now; unless it's paused, waiting for Retry)
             self._link(False)
         message = c.add('user', text)
         self._save()
@@ -988,19 +990,26 @@ class ChatPage:
             last = self.replies.last_memory(c.id)
             if last and last.finished and c.messages and last.reply_to == c.messages[-1].id:
                 job = last
-        if job is None:
+        paused = self.replies.paused(c.id) if self.memory_on else None
+        failed = (paused.stopped, paused.error, paused.request) if paused is not None else \
+            (job.stopped, job.error, job.request) if job is not None and (job.error or job.stopped) else None
+        if failed is None and job is None:
             return
-        if job.error or job.stopped:
-            text = 'You stopped the memory.' if job.stopped else f'The memory wasn\'t updated: {job.error}'
-            request = self.store.memory_requests.get(c.id, job.request) if job.request else None
+        if failed is not None:  # (paused: said until you retry, whatever came since)
+            stopped, error, request_id = failed
+            text = 'You stopped the memory.' if stopped else f'The memory wasn\'t updated: {error}'
+            request = self.store.memory_requests.get(c.id, request_id) if request_id else None
             with self._memory_bubble('memory-status'):
-                ui.label(text).classes('text-sm ' + ('muted' if job.stopped else 'text-negative'))
+                ui.label(text).classes('text-sm ' + ('muted' if stopped else 'text-negative'))
+                if paused is not None:
+                    ui.label('No update starts by itself until you retry: replies go on without the messages it '
+                             'hasn\'t read.').classes('text-xs muted').mark('memory-paused')
                 with ui.row().classes('w-full justify-end gap-2 mt-1'):
                     if request is not None:
                         ui.button('Details', icon='receipt_long', on_click=lambda: show_memory_request(
                             request, positions={m.id: i for i, m in enumerate(c.messages, start=1)})) \
                             .props('flat dense no-caps').mark('memory-details')
-                    if job.error and 'Settings' in job.error:
+                    if 'Settings' in error:
                         ui.button('Settings', on_click=lambda: ui.navigate.to('/settings')).props('flat dense no-caps')
                     ui.button('Retry', icon='refresh', on_click=self._retry_memories) \
                         .props('flat dense no-caps').mark('memory-retry')
@@ -1018,7 +1027,7 @@ class ChatPage:
                     .props('flat dense no-caps').mark('memory-review')
 
     def _retry_memories(self) -> None:
-        job = self.replies.start_memory(self.conversation.id)
+        job = self.replies.start_memory(self.conversation.id, retry=True)  # (the pause ends)
         if job is None:
             self._show_memory_box()
             ui.notify('Nothing to read now: the memory has every message the prompt will drop soon.')

@@ -799,10 +799,115 @@ async def test_stopping_it(tmp_path, fake_model, memory_reads_everything):
             await asyncio.sleep(0.02)
         user.find(marker='memory-stop').click()
         await user.should_see('You stopped the memory.')
+        await user.should_see(marker='memory-paused')  # (until you retry)
         assert conversations.memories.get(conversation.id).steps == []
         [request] = conversations.memory_requests_of(conversation.id)  # (kept: what was sent)
         assert request.problem == 'You stopped it before the answer came.' and not request.answered
         await user.should_see(marker='memory-details')
+        assert conversations.memories.get(conversation.id).paused.stopped
+
+
+async def test_a_failure_pauses_it_until_you_retry(tmp_path, fake_model, memory_reads_everything):
+    """An update that fails pauses the memory: the chat keeps saying why (as it goes on, and when it's opened again),
+    and no update starts by itself (opening the chat, after a reply) until you press Retry."""
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        fake_model.memory_error = 'It thought too long.'
+        await send(user, 'Hello.')
+        await user.should_see('The memory wasn\'t updated: It thought too long.')
+        await user.should_see(marker='memory-paused')
+        paused = conversations.memories.get(conversation.id).paused  # (in its file: it outlives the app)
+        assert (paused.stopped, paused.error) == (False, 'It thought too long.')
+        assert paused.request == conversations.memory_requests_of(conversation.id)[0].id
+        calls = len(fake_model.memory_calls)
+
+        fake_model.memory_error = ''  # (fixed elsewhere: Settings, say)
+        await user.open('/settings')
+        await user.open(f'/conversations/{conversation.id}')  # (opened again: not started)
+        await user.should_see('The memory wasn\'t updated: It thought too long.')
+        await user.should_see(marker='memory-details')
+        await send(user, 'Still there?')  # (nor after a reply: said still)
+        await asyncio.sleep(0.2)
+        assert len(fake_model.memory_calls) == calls and conversations.memories.get(conversation.id).steps == []
+        await user.should_see(marker='memory-paused')
+
+        await user.open(f'/conversations/{conversation.id}/memories')
+        with user.scope(marker='memory-paused'):
+            await user.should_see('The memory is paused: its last update failed, and no update starts by itself until '
+                                  'you press Retry, at the bottom of the chat.')
+            await user.should_see('It thought too long.')
+
+        await user.open(f'/conversations/{conversation.id}')
+        user.find(marker='memory-retry').click()
+        await user.should_see('Memory checked from 4 messages: nothing new to keep.')
+        assert conversations.memories.get(conversation.id).paused is None
+        await user.should_not_see(marker='memory-paused')
+
+
+async def test_what_pauses_it(tmp_path, fake_model, memory_reads_everything, monkeypatch):
+    """A failure, or you stopping it, pauses it; not the app stopping it as it shuts down, nor an update that failed
+    because the chat or the memory changed meanwhile (it goes on after the next reply, as usual)."""
+    from rpapp.connections import connection_store
+    from rpapp.lorebooks import lore_book_store
+    from rpapp.presets import preset_store
+    from rpapp.replies import Replies
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+    replies = Replies(conversations, characters=CharacterStore(tmp_path), personas=PersonaStore(tmp_path),
+                      lore_books=lore_book_store(tmp_path), settings=SettingsStore(tmp_path),
+                      connections=connection_store(tmp_path), presets=preset_store(tmp_path))
+    cid = conversation.id
+
+    def more() -> None:  # (an exchange: something new to read)
+        c = conversations.load(cid)
+        c.add('user', 'Hello.')
+        c.add('assistant', 'Hi.')
+        conversations.save(c)
+
+    async def ended(job):
+        for _ in range(200):
+            if job.finished:
+                return job
+            await asyncio.sleep(0.01)
+        raise AssertionError('still running')
+
+    async def asked(count: int) -> None:
+        for _ in range(200):
+            if len(fake_model.memory_calls) >= count:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError('not asked')
+
+    more()
+    fake_model.memory_error = 'Down.'
+    await ended(replies.start_memory(cid))
+    assert replies.paused(cid).error == 'Down.' and replies.start_memory(cid) is None
+    fake_model.memory_error = ''
+    await ended(replies.start_memory(cid, retry=True))
+    assert replies.paused(cid) is None and len(conversations.memories.get(cid).steps) == 1
+
+    more()  # You stop it: paused
+    fake_model.memory_gate = asyncio.Event()
+    job = replies.start_memory(cid)
+    await asked(len(fake_model.memory_calls) + 1)
+    replies.stop_memory(cid)
+    await ended(job)
+    assert replies.paused(cid).stopped and replies.start_memory(cid) is None
+
+    fake_model.memory_gate = asyncio.Event()  # The app shutting down: not
+    job = replies.start_memory(cid, retry=True)
+    await asked(len(fake_model.memory_calls) + 1)
+    replies.stop_all()
+    await ended(job)
+    assert job.stopped and replies.paused(cid) is None
+    fake_model.memory_gate = None
+
+    async def changed(self, job):
+        raise memory_module.MemoryConflict('The chat changed: some of the messages to read were deleted.')
+    monkeypatch.setattr(Replies, '_remember', changed)  # The chat changed meanwhile: not
+    job = await ended(replies.start_memory(cid))
+    assert job.conflict and job.error and replies.paused(cid) is None
+    assert replies.start_memory(cid) is not None  # (goes on by itself)
 
 
 async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model, memory_reads_everything):
