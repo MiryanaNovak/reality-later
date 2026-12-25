@@ -11,7 +11,8 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
     examples      the character's example dialogues, with the lore      system
                   entries placed before/after the example messages
     lore          lore entries placed before/after the character        system
-    memory        (the chat's memory: not sent yet, its room kept: memory.py)
+    memory        (the chat's memory: where things stood before the chat below, and what the last messages
+                  recall of it: memory.py)
     summaries     with Settings › Compaction on: "The story so far",    system
                   the chat's older exchanges in short (compaction.py)
     history       the chat; the oldest messages are left out when it    user / assistant
@@ -126,6 +127,7 @@ from .descriptions import has_pictures, without_pictures
 from .lore import Activation, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
+from .memory import DEFAULT_FIELDS, Memory, Recalled, prompt_section, recall
 from .personas import GENDERS, Persona
 from .presets import CONTINUE_INSTRUCTION, DAY_INSTRUCTION, EXTEND_INSTRUCTION
 from .reformat import DEFAULT_RULES, rules_of
@@ -243,9 +245,16 @@ class PromptReport(BaseModel):
     lore_notes: list[str] = Field(default_factory=list)     # book features not applied yet
     memory_budget: int = 0       # the room kept for the memory (0: it's off)
     # Prompts saved before the memory was redone (memory.py): the memories they had, and those sent
-    memory_tokens: int = 0
-    memory_count: int = 0
-    memories: list[LoreUse] = Field(default_factory=list)
+    memory_tokens: int = 0        # the memory's section (memory_sent), or the memories before it (memory_count)
+    memory_count: int = 0         # (the memory before this one: how many memories the chat had)
+    memories: list[LoreUse] = Field(default_factory=list)  # (... and how each came in)
+    memory_sent: bool = False     # the memory's section is in (memory.prompt_section())
+    memory_steps: int = 0         # its updates in effect, of memory_updates (those of messages in the prompt: not)
+    memory_updates: int = 0
+    memory_people: int = 0        # people and past events it brings back (memory.recall())
+    memory_events: int = 0
+    memory_by_meaning: bool = False  # the events: found by meaning (else the last ones: vector search not used)
+    memory_dropped: int = 0       # people and events left out for room
     meaning_note: str = ''       # vector search was on, but couldn't be used: why
     preset: str = ''             # the name of the prompt (presets.py) the instructions come from
     modules: list[str] = Field(default_factory=list)  # the names of its modules on in the chat
@@ -315,7 +324,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
                  books: list[LoreBook] = (), missing_books: list[str] = (), preset: PromptPreset | None = None,
                  preset_ref: PresetRef | None | object = SETTINGS_PRESET,
                  extend: ExtendMethod = '', continue_scene: bool = False, meaning: Meaning | None = None,
-                 summaries: dict[str, str] | None = None, memorized: int | None = None) -> Prompt:
+                 summaries: dict[str, str] | None = None, memorized: int | None = None,
+                 memory: Memory | None = None) -> Prompt:
     """The prompt for the model's next reply in this conversation.
 
     `character` and `persona` can be None if they were deleted: their remembered titles stand in for
@@ -324,7 +334,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     (Settings' when not given).
     `extend`: to extend the last message, a reply of the AI, rather than reply to it (see the notes at the top).
     `memorized`: with the memory on, how many of the chat's first messages it has read (None: it's off): the cut
-    never drops one it hasn't while it fits, and drops those it has (_memory_cut()).
+    never drops one it hasn't while it fits, and drops those it has (_memory_cut()). `memory`: the chat's (with it
+    on): its section, as of where the chat starts in the prompt (_memory_part()).
     `continue_scene`: for the AI's next message without one from you (the chat may end with the AI's, or be empty).
     `meaning`: from vector search (vectors.py), for entries close in meaning to the chat, besides their keywords.
     `summaries`: the chat's (compaction.py: by their exchange's fingerprint), sent instead of its older messages
@@ -482,11 +493,26 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         compacted = _Compacted(left_out=first_kept(costs, room))
         compacted.full_from = compacted.left_out
     guide = _MemoryCut(compacted)
+    recent = [m.content for m in messages[-settings.lore.scan_depth:]] if settings.lore.scan_depth > 0 else []
+    remembering = memory is not None and memorized is not None
+    template = written(preset.memory_section, f'Memory{label}') if remembering and preset else ''
     if memorized is not None:  # what the memory has read leaves, what it hasn't stays (see the notes at the top)
-        guide = _memory_cut(messages, costs, room, room + reserved - lore.tokens, summaries if compact else None,
-                            settings.compaction, memorized, compacted)
+        section = 0  # (the room its section takes, about: what's left of its room is for messages it hasn't read)
+        if memory is not None:
+            now = memory.now()
+            section = min(memory_budget, estimate(prompt_section(
+                template, now, recall(now, recent), fields=DEFAULT_FIELDS, user=user, char=char, pronouns=pronouns,
+                day=day)))
+        guide = _memory_cut(messages, costs, room, room + reserved - lore.tokens - section,
+                            summaries if compact else None, settings.compaction, memorized, compacted)
         compacted = guide.compacted
     start = compacted.left_out
+    sent_memory = None
+    if remembering:
+        sent_memory = _memory_part(memory, [m.id for m in messages], start, recent, meaning, memory_budget,
+                                   template=template, user=user, char=char, pronouns=pronouns, day=day,
+                                   depth=settings.lore.scan_depth)
+        blocks['memory'] = [sent_memory.part]
     blocks['summaries'] = compacted.parts
     kept = messages[compacted.full_from:]
     slots: dict[int, list[PromptPart]] = defaultdict(list)  # lore at a depth, by the message it goes before
@@ -531,6 +557,12 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         lore=[_lore_use(a, examples=bool(examples), late=moves(a)) for a in lore.activations],
         lore_notes=lore.notes, lore_placement=settings.lore.placement,
         memory_budget=memory_budget,
+        memory_tokens=sent_memory.part.tokens if sent_memory else 0, memory_sent=sent_memory is not None,
+        memory_steps=sent_memory.steps if sent_memory else 0, memory_updates=len(memory.steps) if memory else 0,
+        memory_people=len(sent_memory.recalled.people) if sent_memory else 0,
+        memory_events=len(sent_memory.recalled.events) if sent_memory else 0,
+        memory_by_meaning=bool(sent_memory and sent_memory.recalled.by_meaning),
+        memory_dropped=sent_memory.dropped if sent_memory else 0,
         meaning_note=meaning.note if meaning else '',
         examples_total=len(dialogues), examples_sent=sent, examples_tokens=examples.tokens if examples else 0,
         preset=preset.name if preset else '', modules=[m.name for m in modules], text_problems=problems,
@@ -642,6 +674,42 @@ def for_model(conversation: Conversation) -> Conversation:
     messages = [m.model_copy(update={'content': without_pictures(m.content)}) if has_pictures(m.content) else m
                 for m in conversation.messages]
     return conversation.model_copy(update={'messages': messages})
+
+
+@dataclass
+class _SentMemory:
+    part: PromptPart
+    recalled: Recalled
+    steps: int      # its updates in effect
+    dropped: int    # people and events left out for room
+
+
+def _memory_part(memory: Memory, ids: list[str], start: int, recent: list[str], meaning: Meaning | None,
+                 budget: int, *, template: str, user: str, char: str, pronouns, day: int, depth: int) -> _SentMemory:
+    """The memory's section: as of where the chat starts in the prompt (`start`: the updates in effect, those of
+    messages left out, from your state at the start), and what the last messages (`recent`) bring back of it: as
+    many people and events as its room holds (`budget`), the farthest in meaning (or the oldest) leaving first; where
+    things stood is always there."""
+    steps = memory.in_effect(ids, start)
+    state = memory.after(steps)
+    recalled = recall(state, recent, meaning.memory if meaning else None, depth)
+
+    def text() -> str:
+        return prompt_section(template, state, recalled, fields=DEFAULT_FIELDS, user=user, char=char,
+                              pronouns=pronouns, day=day)
+
+    content, dropped = text(), 0
+    while estimate(content) > budget and (recalled.events or recalled.people):
+        if recalled.events:  # (the farthest in meaning, or the oldest, first)
+            farthest = min(recalled.events, key=lambda e: recalled.closeness.get(f'event {e.id}', 0.0)) \
+                if recalled.by_meaning else recalled.events[0]
+            recalled.events.remove(farthest)
+        else:
+            recalled.people.pop()
+        dropped += 1
+        content = text()
+    part = PromptPart(role='system', content=content, kind='memory', source='Memory: where things stood')
+    return _SentMemory(part, recalled, steps, dropped)
 
 
 AHEAD = 4_000  # the memory reads what the cut will drop next once the chat is this close to it (tokens; a quarter

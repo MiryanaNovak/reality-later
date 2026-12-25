@@ -3,10 +3,10 @@
     /conversations/<conversation id>/memories
 
 Your persona's state, the characters met, the open plotlines, the people and the events, as the memory's last update
-left them; then the updates, the newest first: which messages each read, what it changed, and what in its answer
+left them, and your persona's state when the chat starts, yours to set (the only thing to edit here: memory.py); then the updates, the newest first: which messages each read, what it changed, and what in its answer
 couldn't be used. The last ones may not be in effect yet (read ahead, or their messages back in the prompt): said
 so. Then the requests to the model, the last ones kept, answered or not, each to see in full
-(ui/memory_request_view.py): what it was sent, its thinking and its answer. Nothing to edit here yet.
+(ui/memory_request_view.py): what it was sent, its thinking and its answer.
 """
 from __future__ import annotations
 
@@ -57,16 +57,18 @@ class MemoriesPage:
             ui.label('Nothing kept yet. The memory reads the messages as they leave the prompt, about 15 at a time, '
                      'just before the prompt has to drop them: nothing has to leave yet.') \
                 .classes('muted').mark('memory-empty')
+            self._start(memory)
             self._requests(requests)
             return
         ids = [m.id for m in c.messages]
         ahead = len(memory.steps) - memory.in_effect(ids, self.replies.messages_left_out(c))
         read = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
         ui.label(f'Written from the messages as they leave the prompt: {plural(read, "message")} read so far, '
-                 f'up to day {current_day(c.messages[:read])}. It isn\'t sent with replies yet.') \
-            .classes('muted -mt-2').mark('memory-intro')
+                 f'up to day {current_day(c.messages[:read])}. Replies get it as it was where their prompt\'s '
+                 f'chat starts.').classes('muted -mt-2').mark('memory-intro')
+        self._state()
+        self._start(memory)
         state = memory.now()
-        self._state(state)
         self._met(state)
         self._plotlines(state)
         self._people(state)
@@ -74,7 +76,10 @@ class MemoriesPage:
         self._updates(memory, ids, ahead, {r.id: r for r in requests})
         self._requests(requests)
 
-    def _state(self, state: MemoryState) -> None:
+    @ui.refreshable_method
+    def _state(self) -> None:
+        """Your persona's state now (as of every update, from the start: refreshed as you change the start)."""
+        state = self.store.memories.get(self.conversation.id).now()
         with ui.column().classes('panel gap-1').mark('memory-state'):
             ui.label(self.user_name).classes('panel-title')
             for field in DEFAULT_FIELDS:
@@ -82,6 +87,30 @@ class MemoriesPage:
                     ui.label(field.name).classes('text-sm text-weight-medium')
                     ui.label(shown_value(state.state.get(field.key))).classes('text-sm') \
                         .mark(f'memory-field-{field.key}')
+
+    def _start(self, memory: Memory) -> None:
+        """Your persona's state when the chat starts: yours to set (Memory.start). The memory goes on from it, and
+        replies have it from the first one."""
+        with ui.column().classes('panel gap-1').mark('memory-start'):
+            ui.label('When the chat starts').classes('panel-title')
+            ui.label(f'How {self.user_name} starts this chat: the memory goes on from it, and replies have it from '
+                     f'the first one. Empty: not known.').classes('text-sm muted')
+
+            def keep(key: str, value: str | None) -> None:
+                saved = self.store.memories.get(self.conversation.id)  # (again: an update may have come meanwhile)
+                if (value or '').strip():
+                    saved.start[key] = value.strip()
+                else:
+                    saved.start.pop(key, None)
+                self.store.memories.save(saved)
+                if saved.steps:
+                    self._state.refresh()
+
+            for field in DEFAULT_FIELDS:
+                ui.textarea(field.name, value=str(memory.start.get(field.key, '')),
+                            on_change=lambda e, key=field.key: keep(key, e.value)) \
+                    .props('autogrow dense stack-label placeholder="Not known"').classes('w-full') \
+                    .mark(f'memory-start-{field.key}')
 
     def _met(self, state: MemoryState) -> None:
         with ui.column().classes('panel gap-1').mark('memory-met'):

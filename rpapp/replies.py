@@ -434,16 +434,17 @@ class Replies:
         books, missing = lore_books_for(character, persona, self.lore_books)
         setup = chat_setup(settings, character, conversation)
         summaries = self.conversations.summaries.get(conversation.id) if settings.compaction.enabled else None
-        memorized = None
+        memorized, memory = None, None
         if settings.memory.enabled:  # (how many of its first messages the memory has read: the cut, prompts.py)
             ids = [m.id for m in conversation.messages]
-            read_until = self.conversations.memories.get(conversation.id).read_until
-            memorized = ids.index(read_until) + 1 if read_until in ids else 0
+            memory = self.conversations.memories.get(conversation.id)
+            memorized = ids.index(memory.read_until) + 1 if memory.read_until in ids else 0
         prompt = build_prompt(conversation, character=character, persona=persona, settings=settings,
                               connection=self._connection(setup), books=books, missing_books=missing,
                               preset=chat_preset(setup.preset, self.presets) if self.presets else None,
                               preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning,
-                              summaries=summaries.texts() if summaries is not None else None, memorized=memorized)
+                              summaries=summaries.texts() if summaries is not None else None, memorized=memorized,
+                              memory=memory)
         if summaries is not None:
             prompt.report.summaries_problem = summaries.problem
         return prompt
@@ -490,8 +491,9 @@ class Replies:
         for profile in (self.characters.get(conversation.character.id), self.personas.get(conversation.persona.id)):
             if profile is not None:
                 names |= {profile.name, profile.title}
+        memory = self.conversations.memories.get(conversation.id) if settings.memory.enabled else None
         meaning = await self.vectors.prepare(conversation, books=books, settings=settings, names=names,
-                                             busy=job._set_vectorizing)
+                                             busy=job._set_vectorizing, memory=memory)
         job.note = meaning.note if meaning else ''
         return meaning
 
@@ -666,6 +668,8 @@ class Replies:
                 saved.steps = [*saved.steps, MemoryStep(first=group[0], last=group[-1], count=len(group),
                                                         changes=changes, notes=notes, request=record.id)]
                 self.conversations.memories.save(saved)
+                if self.vectors is not None:  # (its new people and events: vectorized for the next replies)
+                    self.vectors.soon('memories', conversation.id)
                 record.outcome, record.notes = changes.summary(state, fields), notes
             except asyncio.CancelledError:
                 record.problem = 'You stopped it before the answer came.'

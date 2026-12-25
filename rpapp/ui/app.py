@@ -114,7 +114,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     presets = PresetsSection(preset_store(data_dir), settings_store, connections.collection.store)
     local_models.setup(models or Path(data_dir) / 'models')  # (Local model connections: local_models.py)
     vectors = Vectorizer(data_dir, models or Path(data_dir) / 'models', settings=settings_store,
-                         lore_books=lore_books)
+                         lore_books=lore_books, memories=conversation_store.memories)
     # Saved (edited, imported, undone): vectorized in the background, a moment later (vectors.py)
     lore_books.on_saved['vectors'] = lambda book: vectors.soon('lorebooks', book.id)
     replies = Replies(conversation_store, characters=characters.store, personas=personas.store,

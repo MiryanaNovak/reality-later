@@ -316,6 +316,10 @@ class SettingsSection:
                  'don\'t all fit (Lore books, above). It runs on this computer, with a model you download once.') \
             .classes('text-sm muted -mt-2')
         form.switch(vs, 'lore', 'For lore books').mark('vectors-lore')
+        form.switch(vs, 'memory', 'For the memory').mark('vectors-memory')
+        ui.label('The past events of a chat\'s memory come back with a reply when they\'re close in meaning to the '
+                 'last messages, and the people too, besides those the messages name (Settings › Memory). '
+                 'Without vector search, the last few events come instead.').classes('text-sm muted -mt-2')
         choice = form.select(vs, 'model', 'Model', {key: m.label for key, m in models.items()},
                              hint='English-only models don\'t understand chats in other languages. Changing the '
                                   'model vectorizes the lore books again, before the next replies.') \
@@ -576,11 +580,13 @@ class SettingsSection:
                 preview: Preview | None = None) -> None:
         form.switch(memory, 'enabled', 'Keep a memory of each chat')
         ui.label('As old messages leave the prompt (with compaction on, their summaries), the AI writes down what '
-                 'must not be lost: your persona\'s clothing and condition, the characters you met, the plotlines '
-                 'still open, the people, and the events, each with its day. It reads them, about 15 at a time, just '
-                 'before the prompt has to drop them, in the background, and they leave once it has: a message is '
-                 'always in the prompt or in the memory. It isn\'t sent with replies yet: each chat\'s Memory page '
-                 '(its ⋮ menu) shows what it keeps.').classes('text-sm muted -mt-2')
+                 'must not be lost: your persona\'s clothing, condition and what they carry, the characters you met, '
+                 'the plotlines still open, the people, and the events, each with its day. It reads them, about 15 at '
+                 'a time, just before the prompt has to drop them, in the background, and they leave once it has: a '
+                 'message is always in the prompt or in the memory. Every reply gets where things stood before the '
+                 'chat in the prompt, and the people and past events the last messages bring back (the prompt\'s '
+                 'Memory text says how). Each chat\'s Memory page (its ⋮ menu) shows what it keeps, and where you '
+                 'set how your persona starts.').classes('text-sm muted -mt-2')
         self._connection_choice(memory, connections, form, label='Memory connection',
                                 none_label='Same as the chat\'s connection', marker='memory-connection-missing',
                                 preview=preview, hint='A capable model does it well, much better with thinking on. '

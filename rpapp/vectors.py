@@ -3,8 +3,11 @@
 With it on (Settings › Vector search), an entry also comes into the prompt when it's close enough in meaning
 to the last messages, keywords or not: an entry about Brann the ferryman comes back when the chat talks about
 "the old man at the river crossing". Keywords still work as before; entries found by meaning come after theirs,
-in the same budget (see lore.py). (The chat's memory will be found by meaning too, once it's sent with replies:
-memory.py. Its vectors from before, of the memories it replaced, are left as they were.)
+in the same budget (see lore.py).
+
+The chat's memory too (Settings › Vector search, "For the memory"; memory.py): the past events close in meaning to
+the last messages come back with a reply, and the people too, besides those they name. Where vector search can't
+run (its model isn't downloaded), its last events come instead: quietly if it's off for lore books.
 
 What's compared
 ---------------
@@ -47,6 +50,7 @@ from typing import TYPE_CHECKING
 from .descriptions import without_pictures
 from .embeddings import Embedder, EmbeddingModel, catalog, is_installed, load, model_folder, runtime_problem
 from .lore import Closeness, Meaning
+from .memory import RECALLED_EVENTS, Memory, MemoryStore, memory_texts
 from .vector_files import fingerprint, vector_file
 
 if TYPE_CHECKING:
@@ -146,9 +150,9 @@ class Vectorizer:
     """Vector search for the app: one per data folder (see the notes at the top)."""
 
     def __init__(self, data_dir: str | Path, models_dir: str | Path, *, settings: SettingsStore,
-                 lore_books: JsonStore[LoreBook]) -> None:
+                 lore_books: JsonStore[LoreBook], memories: MemoryStore | None = None) -> None:
         self.data_dir, self.models_dir = Path(data_dir), Path(models_dir)
-        self.settings, self.lore_books = settings, lore_books
+        self.settings, self.lore_books, self.memories = settings, lore_books, memories
         self._embedder: Embedder | None = None
         self._loading = asyncio.Lock()
         self._working = asyncio.Lock()             # one vectorizing at a time: it takes the processor
@@ -238,20 +242,25 @@ class Vectorizer:
 
     async def prepare(self, conversation: Conversation, *, books: list[LoreBook],
                       settings: Settings, names: Iterable[str] = (),
-                      busy: Callable[[bool], None] | None = None) -> Meaning | None:
-        """Vector search's part in the next prompt (None if it's off, or there's nothing to compare).
+                      busy: Callable[[bool], None] | None = None, memory: Memory | None = None) -> Meaning | None:
+        """Vector search's part in the next prompt (None if it's off, or there's nothing to compare): for the lore
+        books, and for the chat's `memory` (its people and events).
 
         `names`: the character's and your persona's, left out of the messages compared (see topic_text()).
         Vectorizes what isn't yet first: `busy(True)` before, if there's anything to do (or the model to load),
         and `busy(False)` after.
         """
         vs = settings.vectors
-        if not (vs.lore and any(lore_texts(b) for b in books)):
+        for_lore = vs.lore and any(lore_texts(b) for b in books)
+        remembered = memory_texts(memory.now()) if memory is not None and vs.memory and settings.memory.enabled \
+            else {}
+        if not (for_lore or remembered):
             return None
-        if problem := self.problem(settings):
-            return Meaning(note=f'Vector search is on, but {problem}. Lore was picked by its keywords only.')
+        if problem := self.problem(settings):  # (the memory: its last events instead, quietly)
+            return Meaning(note=f'Vector search is on, but {problem}. Lore was picked by its keywords only.') \
+                if for_lore else None
         model = self.model(settings)
-        entries = [e for b in books for e in b.entries.values()]
+        entries = [e for b in books for e in b.entries.values()] if for_lore else []
         depth = max([settings.lore.scan_depth] + [e.scanDepth for e in entries if e.scanDepth is not None])
         names = list(names)
         messages = [topic_text(without_pictures(m.content), names) for m in conversation.messages[-depth:]] \
@@ -259,19 +268,34 @@ class Vectorizer:
         if not messages:
             return None
         work = not self.loaded(model) \
-            or any(self.missing('lorebooks', b.id, model, lore_texts(b).values()) for b in books)
+            or (for_lore and any(self.missing('lorebooks', b.id, model, lore_texts(b).values()) for b in books)) \
+            or bool(remembered and self.missing('memories', conversation.id, model, remembered.values()))
         if work and busy:
             busy(True)
         try:
             asked = await self.queries(model, messages)
-            return Meaning(lore=await self._lore_closeness(model, books, asked, settings))
+            return Meaning(
+                lore=await self._lore_closeness(model, books, asked, settings) if for_lore else None,
+                memory=await self._memory_closeness(model, conversation.id, remembered, asked, settings)
+                if remembered else None)
         except Exception as e:
             log.exception('Vector search failed')
-            return Meaning(note=f'Vector search failed ({e or type(e).__name__}). Lore was picked by its keywords '
-                                f'only.')
+            done = ['Lore was picked by its keywords only'] if for_lore else []
+            done += ['the memory brought back its last events'] if remembered else []
+            return Meaning(note=f'Vector search failed ({e or type(e).__name__}). {"; ".join(done)}.')
         finally:
             if work and busy:
                 busy(False)
+
+    async def _memory_closeness(self, model: EmbeddingModel, conversation_id: str,
+                                texts: dict[tuple[str, int], str], asked: list[np.ndarray],
+                                settings: Settings) -> Closeness:
+        """How close the memory's people and events (`texts`, by ('person', id), ('event', id)) are to the messages:
+        for memory.recall()."""
+        made = await self.ensure('memories', conversation_id, model, texts.values())
+        vectors = {key: made[fingerprint(t)] for key, t in texts.items() if fingerprint(t) in made}
+        return Closeness(closeness(vectors, asked), settings.vectors.threshold(model.key, model.threshold),
+                         RECALLED_EVENTS)
 
     async def lore_closeness(self, books: list[LoreBook], messages: list[str], *, settings: Settings,
                              names: Iterable[str] = ()) -> Closeness | None:
@@ -304,16 +328,23 @@ class Vectorizer:
     # -- in the background
 
     async def refresh(self, kind: str, owner: str) -> None:
-        """Vectorize what isn't yet of a lore book (if vector search is on for lore books)."""
+        """Vectorize what isn't yet of a lore book (if vector search is on for lore books), or of a chat's memory
+        (kind 'memories', if it's on for the memory)."""
         try:
             settings = self.settings.load()
         except ValueError:
             return
-        if kind != 'lorebooks' or not settings.vectors.lore:
-            return
-        if self.problem(settings):
+        vs = settings.vectors
+        wanted = vs.lore if kind == 'lorebooks' else \
+            vs.memory and settings.memory.enabled and self.memories is not None if kind == 'memories' else False
+        if not wanted or self.problem(settings):
             return
         model = self.model(settings)
+        if kind == 'memories':
+            texts = memory_texts(self.memories.get(owner).now())
+            if texts:
+                await self.ensure(kind, owner, model, texts.values())
+            return
         if kind == 'lorebooks':
             try:
                 book = self.lore_books.get(owner)
@@ -345,6 +376,7 @@ class Vectorizer:
     def chat_opened(self, conversation_id: str, book_ids: list[str]) -> None:
         for book_id in book_ids:
             self.soon('lorebooks', book_id, delay=0.5)
+        self.soon('memories', conversation_id, delay=0.5)
 
     def stop(self) -> None:
         for task in list(self._soon.values()):

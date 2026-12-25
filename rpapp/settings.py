@@ -131,6 +131,8 @@ class VectorSettings(BaseModel):
 
     memories: bool = False                              # (for the memory before it was redone: kept for its own)
     lore: bool = False
+    memory: bool = True                                 # for the memory: its people and past events (used only
+    #                                                     where vector search can run: its model downloaded)
     model: str = 'all-minilm-l6-v2'                      # a key of embedding_models.json
     source: str = 'huggingface'                         # where it's downloaded from (embeddings.SOURCES)
     thresholds: dict[str, float] = Field(default_factory=dict)  # closeness needed, per model (else its default)

@@ -1,7 +1,7 @@
 """Where vector search keeps its vectors (see vectors.py), and deleting them with what they belong to.
 
     <data>/vectors/<model key>/lorebooks/<lore book id>.json
-    <data>/vectors/<model key>/memories/<conversation id>.json
+    <data>/vectors/<model key>/memories/<conversation id>.json   (a chat's memory: its people and events)
 
 Each file: {"model": key, "dims": 384, "vectors": {"<fingerprint of a text>": "<its vectors>"}}, the
 vectors of a text as base64 float32, a row per piece of it. A text's fingerprint is its SHA-256: a

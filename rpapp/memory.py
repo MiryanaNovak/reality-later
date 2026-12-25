@@ -38,6 +38,14 @@ A step is in effect once the first message it read has left the prompt (in_effec
 (memory written before it only read messages that had left), or its messages came back (a bigger prompt, say).
 The memory isn't sent with replies yet: the chat's Memory page shows it (ui/memories_page.py).
 
+In the prompt (prompts.py), from the first reply: the memory as of where the chat starts in it (the steps in effect),
+in a section of its own (prompt_section(): the prompt's Memory text, or MEMORY_SECTION), framed as where things
+stood before the messages below: the state about you, the characters met and the open plotlines, every heading
+there even empty (an empty list says something too); then the people the last messages name or come close to in
+meaning, and the past events close in meaning to them (vector search: vectors.py; without it, the last few events),
+as many as the memory's room holds (recall()). Your state at the chat's start is yours to set (Memory.start, on the
+Memory page): the memory goes on from it.
+
 Each request is kept too, answered or not (MemoryRequest): what was sent, the model's thinking and its answer as they
 came, and what came of it; the last KEEP_REQUESTS of a chat, to see on its Memory page, or from the chat when an update
 fails. Deleting messages deletes the requests that read them.
@@ -75,6 +83,9 @@ BATCH_MIN = 3_000              # tokens of chat: read once the oldest unread mes
 BATCH_MAX = 4_000              # and so much at most in one request
 MAX_PLOTLINES = 8              # open at once, asked for (the model may go past)
 RECENT_EVENTS = 12             # the last events, shown with a batch (until they're chosen by meaning)
+RECALLED_EVENTS = 6            # past events in a prompt, at most: those closest in meaning to the last messages
+RECALLED_LAST = 4              # ... or, without vector search, the last ones
+RECALLED_PEOPLE = 3            # people in a prompt by meaning alone, at most (those the messages name: all)
 
 FOLDER = 'memory'              # under data/conversations
 REQUESTS_FOLDER = 'memory-requests'
@@ -106,6 +117,10 @@ DEFAULT_FIELDS: tuple[StateField, ...] = (
                                              'and individual treatments such as taking a pill or receiving an '
                                              'injection. Use an empty string when the last previously recorded '
                                              'condition has ended.'),
+    StateField(name='Carrying', instruction='the items {user} currently has on them or carries, as last established, '
+                                            'such as weapons, tools, money, documents and keepsakes. Ignore items '
+                                            'only handled in passing, such as a cup at a meal. Use an empty string '
+                                            'when {user} has nothing on them.'),
 )
 
 
@@ -326,9 +341,9 @@ def apply_changes(before: MemoryState, changes: MemoryChanges) -> MemoryState:
     return after
 
 
-def replay(steps: Sequence[MemoryStep]) -> MemoryState:
-    """The memory after these steps, from nothing."""
-    state = MemoryState()
+def replay(steps: Sequence[MemoryStep], start: dict[str, Any] | None = None) -> MemoryState:
+    """The memory after these steps, from nothing but your state at the start (`start`: Memory.start)."""
+    state = MemoryState(state=dict(start or {}))
     for step in steps:
         state = apply_changes(state, step.changes)
     return state
@@ -338,6 +353,8 @@ class Memory(StoredModel):
     """A conversation's memory: data/conversations/memory/<conversation id>.json"""
     name: str = Field('', exclude=True)  # from StoredModel; unused
     steps: list[MemoryStep] = Field(default_factory=list)
+    start: dict[str, Any] = Field(default_factory=dict)  # your state when the chat starts, by field key (yours to
+    #                                                      set, on the Memory page: not known, if not there)
 
     @property
     def read_until(self) -> str:
@@ -346,7 +363,11 @@ class Memory(StoredModel):
 
     def now(self) -> MemoryState:
         """The memory after every step (those read ahead too)."""
-        return replay(self.steps)
+        return replay(self.steps, self.start)
+
+    def after(self, count: int) -> MemoryState:
+        """The memory after its first `count` steps (those in effect, say: in_effect())."""
+        return replay(self.steps[:count], self.start)
 
     def in_effect(self, message_ids: Sequence[str], left_out: int) -> int:
         """How many steps are in effect: those whose first message has left the prompt (`left_out`: how many of the
@@ -371,7 +392,7 @@ class Memory(StoredModel):
             if step.first not in have or step.last not in have:
                 break
             kept.append(step.model_copy(deep=True))
-        return Memory(id=new_id, steps=kept)
+        return Memory(id=new_id, steps=kept, start=dict(self.start))
 
 
 class MemoryStore:
@@ -673,11 +694,109 @@ def mentioned(people: Sequence[Person], texts: Sequence[str]) -> list[Person]:
 
 
 def shown_value(value: Any) -> str:
-    if value is None or value == '':
+    """A field's value, as said: not there, not known; empty, none (a condition that has ended)."""
+    if value is None:
         return '(not known yet)'
+    if value == '':
+        return 'none'
     if isinstance(value, bool):
         return 'yes' if value else 'no'
     return str(value)
+
+
+# --- in the prompt (prompts.py) -----------------------------------------------------------------------------------
+
+MEMORY_SECTION = """\
+Where things stood before the messages below, as the story's memory keeps it. The messages below came after: \
+where they differ, they're right. Someone not among the characters met and not met in the messages below, \
+{{user}} hasn't met yet.
+
+{{user}}:
+{{state}}
+
+Characters {{user}} has met:
+{{met}}
+
+Open plotlines:
+{{plotlines}}
+
+What's known of people in the scene:
+{{people}}
+
+Past events that may matter now:
+{{events}}"""
+_SECTION_PART = re.compile(r'\{\{\s*(state|met|plotlines|people|events)\s*\}\}', re.IGNORECASE)
+
+
+def event_text(event: Event) -> str:
+    """What's vectorized of an event (vectors.py): its title, then what happened."""
+    return f'{event.title}\n{event.text}'.strip()
+
+
+def person_text(person: Person) -> str:
+    """What's vectorized of a person: their names, then what's known of them."""
+    return '\n'.join([', '.join(dict.fromkeys([person.name, *person.keys])), person.text]).strip()
+
+
+def memory_texts(state: MemoryState) -> dict[tuple[str, int], str]:
+    """What vector search compares, by ('event', id) and ('person', id) (vectors.py)."""
+    return {**{('event', e.id): event_text(e) for e in state.events},
+            **{('person', p.id): person_text(p) for p in state.people}}
+
+
+class Recalled(BaseModel):
+    """What a prompt brings back of the memory besides where things stood (recall())."""
+    people: list[Person] = Field(default_factory=list)   # in the order the memory has them
+    events: list[Event] = Field(default_factory=list)    # by day, then as recorded
+    by_meaning: bool = False                             # events found by meaning (else: the last ones)
+    closeness: dict[str, float] = Field(default_factory=dict)  # of those found by meaning: 'event 3', 'person 1'
+
+
+def recall(state: MemoryState, texts: Sequence[str], closeness: Any = None, depth: int = 0) -> Recalled:
+    """The people the last messages (`texts`) name, and those and the past events close in meaning to them
+    (`closeness`: lore.Closeness, by ('person', id) and ('event', id), its last `depth` messages; None: vector search
+    isn't used, and the last RECALLED_LAST events come instead)."""
+    recalled = Recalled(people=mentioned(state.people, texts))
+    named = {p.id for p in recalled.people}
+    if closeness is None:
+        recalled.events = sorted(state.events[-RECALLED_LAST:], key=lambda e: (e.day, e.id))
+        return recalled
+    recalled.by_meaning = True
+
+    def close(kind: str, items: Sequence[Any], limit: int) -> list[tuple[float, Any]]:
+        found = [(score, item) for item in items
+                 if (score := closeness.score(kind, item.id, depth)) is not None and score >= closeness.threshold]
+        return sorted(found, key=lambda x: -x[0])[:limit]
+
+    people = close('person', [p for p in state.people if p.id not in named], RECALLED_PEOPLE)
+    events = close('event', state.events, RECALLED_EVENTS)
+    recalled.closeness = {**{f'person {p.id}': s for s, p in people}, **{f'event {e.id}': s for s, e in events}}
+    chosen = named | {p.id for _, p in people}
+    recalled.people = [p for p in state.people if p.id in chosen]
+    recalled.events = sorted((e for _, e in events), key=lambda e: (e.day, e.id))
+    return recalled
+
+
+def prompt_section(template: str, state: MemoryState, recalled: Recalled, *, fields: Sequence[StateField],
+                   user: str, char: str = '', pronouns: Sequence[str] | None = None, day: int = 1) -> str:
+    """The prompt's memory section: `template` (the prompt's Memory text, as sent: MEMORY_SECTION if empty), its
+    {{state}}, {{met}}, {{plotlines}}, {{people}} and {{events}} filled (each a list, or a line saying there's
+    none), and its other placeholders ({{user}}, {{char}}, {{day}}...)."""
+    def joined(lines: list[str], none: str) -> str:
+        return '\n'.join(lines) or none
+
+    parts = {
+        'state': joined([f'- {f.name}: {shown_value(state.state.get(f.key))}' for f in fields], '(nothing tracked)'),
+        'met': joined([f'- {m.name}: {m.who}' if m.who else f'- {m.name}' for m in state.met], 'No one yet.'),
+        'plotlines': joined([f'- {p.title}: {p.status}' + (f' (involves {", ".join(p.involves)})' if p.involves
+                                                            else '') for p in state.plotlines], 'None.'),
+        'people': joined([f'- {p.name}' + (f' (also: {", ".join(k for k in p.keys if k != p.name)})'
+                                            if any(k != p.name for k in p.keys) else '') + f': {p.text}'
+                          for p in recalled.people], 'No one the memory knows of.'),
+        'events': joined([f'- {e.said_when}, {e.title}: {e.text}' for e in recalled.events], 'None.'),
+    }
+    text = fill(template.strip() or MEMORY_SECTION, char=char, user=user, pronouns=pronouns, day=day)
+    return _SECTION_PART.sub(lambda m: parts[m[1].lower()], text)
 
 
 def memory_instructions(*, user: str, char: str = '', fields: Sequence[StateField] = DEFAULT_FIELDS,

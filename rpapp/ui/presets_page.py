@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from nicegui import ui
 
 from ..connections import Connection
+from ..memory import MEMORY_SECTION
 from ..presets import (
     CONTINUE_INSTRUCTION,
     DAY_INSTRUCTION,
@@ -54,7 +55,7 @@ class PresetsSection:
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
             search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions,
-                                       p.day_instruction, p.prefill,
+                                       p.day_instruction, p.memory_section, p.prefill,
                                        p.extend_instruction, p.continue_instruction,
                                        *(f'{m.name} {m.instructions} {m.final_instructions}' for m in p.modules)]),
             delete_warning=self._delete_warning,
@@ -181,6 +182,14 @@ class PresetsSection:
                      'the day the story is on ({{day}}), and how the AI marks it. The chat counts the days from the '
                      'lines starting with "Day" and a number in the AI\'s messages, and shows them. Leave it empty '
                      'for the one shown greyed.').classes('text-sm muted -mt-2')
+            form.long_text(preset, 'memory_section', 'Memory', min_height='6rem', comments=True,
+                           placeholder=MEMORY_SECTION).props('stack-label').mark('preset-memory')
+            ui.label('Just before the chat, with the memory on (Settings › Memory): where things stood before the '
+                     'messages in the prompt. The app fills {{state}} (your persona\'s clothing, condition and what '
+                     'they carry), {{met}} (the characters met), {{plotlines}} (those still open), {{people}} (what\'s '
+                     'known of the people the last messages name or are about) and {{events}} (the past events '
+                     'closest to them in meaning), each with a line saying when there\'s none. Leave it empty for '
+                     'the one shown greyed.').classes('text-sm muted -mt-2')
 
         with self._part('hidden', 'Hidden instructions', 'To extend the last reply, and to continue the scene',
                         audience='ai', about='Sent only when you ask for them, at the very end of the prompt. '

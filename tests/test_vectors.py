@@ -288,6 +288,49 @@ async def test_vectorizing_then_replying_and_the_prompt_says_why(tmp_path, fake_
         assert ('The harbor fire', 'close in meaning to the chat (0.99)') in [(u.entry, u.reason) for u in report.lore]
 
 
+async def test_the_memory_brings_back_past_events_by_meaning(tmp_path, fake_model, topic_search):
+    """The memory's past events close in meaning to the last messages come back with a reply (For the memory: on by
+    default), and the people too, besides those named; without vector search, the last events."""
+    from rpapp.memory import Memory, MemoryChanges, MemoryStep, NewEvent, Person
+    character, persona = save_cast(tmp_path, 'Welcome, {{user}}.')
+    conversations = ConversationStore(tmp_path)
+    conversation = conversations.start(character, persona)
+    for i in range(1, 80):  # (a long chat: the memory has read its first 10, which have left the prompt)
+        conversation.add('user' if i % 2 else 'assistant', f'Message {i}. ' + 'blah ' * 30)
+    conversations.save(conversation)
+    ids = [m.id for m in conversation.messages]
+    conversations.memories.save(Memory(id=conversation.id, steps=[MemoryStep(
+        first=ids[0], last=ids[9], count=10, changes=MemoryChanges(
+            events=[NewEvent(day=1, title='The crossing', text='Brann ferried Mira across the river in his boat.'),
+                    NewEvent(day=1, title='The harbor fire', text='The warehouses burned, the smoke rose.'),
+                    NewEvent(day=1, title='The locket', text='Mira found a silver necklace in the chapel.')],
+            people=[Person(id=1, name='Oona', text='She keeps the chapel and its silver locket.',
+                           keys=['Oona'])]))]))
+    turn_on(tmp_path, lore=False)  # (vector search on, for the memory only)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Is the fire still burning? The smoke!')
+        mine = conversations.load(conversation.id).messages[-2]
+        report = conversations.prompts.get(conversation.id, mine.id).report
+        assert report.memory_by_meaning and (report.memory_events, report.memory_people) == (1, 0)
+        memory = next(m.content for m in fake_model.calls[-1] if 'Past events that may matter now' in m.content)
+        assert 'Day 1, The harbor fire: The warehouses burned' in memory
+        assert 'The crossing' not in memory and 'The locket' not in memory
+
+        await send(user, 'I polished the silver locket from the chapel.')  # (Oona: close in meaning, unnamed)
+        memory = next(m.content for m in fake_model.calls[-1] if 'Past events that may matter now' in m.content)
+        assert '- Oona: She keeps the chapel' in memory and 'Day 1, The locket' in memory
+
+    s = SettingsStore(tmp_path).load()
+    s.vectors.memory = False  # (off for the memory: the last events instead)
+    SettingsStore(tmp_path).save(s)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'And then?')
+        report = conversations.prompts.get(conversation.id, conversations.load(conversation.id).messages[-2].id).report
+        assert not report.memory_by_meaning and report.memory_events == 3
+
+
 async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, topic_search, memory_reads_everything):
     """What the lore books already say, for a memory request: entries close in meaning to its messages too."""
     conversations, conversation = make_chat(tmp_path, context=50_000)

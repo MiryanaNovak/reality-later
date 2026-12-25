@@ -150,3 +150,23 @@ async def test_lore_and_memories_say_why_there_are_none():
             await user.should_see('No lore books in this chat')
         with user.scope(marker='section-memories'):
             await user.should_see('Not sent yet')
+
+
+async def test_the_memory_section():
+    """With the memory on: its section, as of which update, and what it brought back."""
+    from rpapp.memory import Memory
+    character, persona = cast()
+    c = chat('Welcome.', 'Hello.')
+    memory = Memory(id=c.id, start={'clothing': 'A grey coat'})
+    prompt = build_prompt(c, character=character, persona=persona, settings=Settings(), memorized=0, memory=memory)
+    assert 'memories' in [s.key for s in shares_of(prompt)]
+    async with user_simulation(dialog(prompt)) as user:
+        await user.open('/')
+        user.find(marker='show').click()
+        await user.should_see(marker='legend-memories')
+        user.find(marker='legend-memories').click()
+        with user.scope(marker='section-memories'):
+            await user.should_see('your persona\'s state at the start (no update in effect yet)')
+            await user.should_see('Past events: the last ones (vector search isn\'t used for the memory')
+            await user.should_see('- Clothing: A grey coat')
+

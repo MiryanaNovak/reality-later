@@ -39,7 +39,7 @@ SHARES: dict[str, str] = {
     'persona': 'Persona',
     'examples': 'Example dialogues',
     'lore': 'Lore',
-    'memories': 'Memories',
+    'memories': 'Memory',
     'summaries': 'Summaries',  # (the older messages in short: Settings › Compaction)
     'messages': 'Messages',
     'lore-chat': 'Lore among the messages',  # (at a depth, or just before the last message: Settings › Lore books)
@@ -350,6 +350,12 @@ def _sections(prompt: Prompt, shares: list[Share], sections: dict[str, _Section]
         elif share.key == 'lore-chat' and r is not None:
             caption = f'{plural(len(share.parts), "entry")}, {amount(share)}'
             draw = lambda s=share: _placed_late(r, r.lore, s, 'lore')  # noqa: E731
+        elif share.key == 'memories' and r is not None and r.memory_sent:  # (the memory: memory.py)
+            brought = [f'{r.memory_people} {"person" if r.memory_people == 1 else "people"}'] if r.memory_people \
+                else []
+            brought += [plural(r.memory_events, 'event')] if r.memory_events else []
+            caption = amount(share).capitalize() + (f' · {", ".join(brought)}' if brought else '')
+            draw = lambda s=share: _memory(r, s)  # noqa: E731
         elif share.key == 'memories' and r is not None:
             used = sum(u.status == 'used' for u in r.memories)
             among = used - len(share.parts)
@@ -445,6 +451,24 @@ def _lore(r: PromptReport, share: Share, *, among: int = 0) -> None:
     for note in r.lore_notes:
         ui.label(note).classes('text-sm muted mt-1')
     _meaning_note(r)
+
+
+def _memory(r: PromptReport, share: Share) -> None:
+    """The memory's section (memory.py): as of which update, and what it brought back."""
+    waiting = r.memory_updates - r.memory_steps
+    ui.label('Where things stood before the chat below: '
+             + (f'the memory\'s first {plural(r.memory_steps, "update")}, and your persona\'s state at the start'
+                if r.memory_steps else 'your persona\'s state at the start (no update in effect yet)')
+             + (f'. {plural(waiting, "later update")} read messages still in the prompt, and come in once they leave.'
+                if waiting else '.')).classes('text-sm muted').mark('memory-steps')
+    brought = 'found by meaning (vector search)' if r.memory_by_meaning else \
+        'the last ones (vector search isn\'t used for the memory: Settings › Vector search)'
+    ui.label(f'People: those the last messages name{", or close in meaning" if r.memory_by_meaning else ""} '
+             f'({r.memory_people}). Past events: {brought} ({r.memory_events}). Its room: {r.memory_budget:,} tokens'
+             + (f'; {r.memory_dropped} {"person or event" if r.memory_dropped == 1 else "people or events"} left '
+                f'out to fit.' if r.memory_dropped else '.')).classes('text-sm muted').mark('memory-brought')
+    _meaning_note(r)
+    _blocks(share)
 
 
 def _memories(r: PromptReport, share: Share, *, among: int = 0) -> None:

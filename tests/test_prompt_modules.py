@@ -92,7 +92,7 @@ def test_in_memory_requests():
                              lines=['Mira (day 1): Hi.'], days=[1], pronouns=('she', 'her', 'her', 'hers', 'herself'),
                              modules=[('Combat', 'Note who is hurt.'), ('Blank', '  '), ('Romance', 'Note {{poss}} feelings.')])
     system = call[0].content
-    assert 'Use an empty string when the last previously recorded condition has ended.\n\nNote who is hurt.\n\n' \
+    assert 'Use an empty string when Mira has nothing on them.\n\nNote who is hurt.\n\n' \
            'Note her feelings.\n\nEXTRACTION PROCEDURE' in system  # (after the fields, before the procedure)
 
 
