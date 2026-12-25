@@ -30,6 +30,7 @@ from nicegui import ui
 
 from ..characters import Character
 from ..conversations import TITLE_MAX, Conversation, ConversationStore
+from ..fields import fields_of
 from ..personas import Persona
 from ..replies import Replies
 from .chat_page import ChatPage
@@ -225,7 +226,8 @@ class ConversationsSection:
             name = (character.name or character.title) if character else conversation.character.title
             persona = self.personas.store.get(conversation.persona.id) if self.personas else None
             user = (persona.name or persona.title) if persona else conversation.persona.title
-            MemoriesPage(conversation, store=self.store, replies=self.replies, char_name=name, user_name=user).build()
+            MemoriesPage(conversation, store=self.store, replies=self.replies, char_name=name, user_name=user,
+                         fields=fields_of(character)).build()
 
     def story_page(self, conversation_id: str) -> None:
         if conversation := self._conversation(conversation_id):

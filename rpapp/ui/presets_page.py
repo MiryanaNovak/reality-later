@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from nicegui import ui
 
 from ..connections import Connection
+from ..fields import STATUS_INSTRUCTION
 from ..memory import MEMORY_SECTION
 from ..presets import (
     CONTINUE_INSTRUCTION,
@@ -55,7 +56,7 @@ class PresetsSection:
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
             search=lambda p: ' '.join([p.name, p.description, p.instructions, p.final_instructions,
-                                       p.day_instruction, p.memory_section, p.prefill,
+                                       p.day_instruction, p.status_instruction, p.memory_section, p.prefill,
                                        p.extend_instruction, p.continue_instruction,
                                        *(f'{m.name} {m.instructions} {m.final_instructions}' for m in p.modules)]),
             delete_warning=self._delete_warning,
@@ -182,11 +183,18 @@ class PresetsSection:
                      'the day the story is on ({{day}}), and how the AI marks it. The chat counts the days from the '
                      'lines starting with "Day" and a number in the AI\'s messages, and shows them. Leave it empty '
                      'for the one shown greyed.').classes('text-sm muted -mt-2')
+            form.long_text(preset, 'status_instruction', 'Status line', min_height='4rem', comments=True,
+                           placeholder=STATUS_INSTRUCTION).props('stack-label').mark('preset-status')
+            ui.label('Right after the day count, when the character has fields "in the status line" (its editor › '
+                     'Tracked about {{user}}): how the AI ends its replies with their values. The app fills '
+                     '{{status}} with those fields, as the line gives them ("HP: … · Gold: …"); the memory takes the '
+                     'values from the last line it reads. Leave it empty for the one shown greyed.') \
+                .classes('text-sm muted -mt-2')
             form.long_text(preset, 'memory_section', 'Memory', min_height='6rem', comments=True,
                            placeholder=MEMORY_SECTION).props('stack-label').mark('preset-memory')
             ui.label('Just before the chat, with the memory on (Settings › Memory): where things stood before the '
-                     'messages in the prompt. The app fills {{state}} (your persona\'s clothing, condition and what '
-                     'they carry), {{met}} (the characters met), {{plotlines}} (those still open), {{people}} (what\'s '
+                     'messages in the prompt. The app fills {{state}} (what\'s tracked about your persona: by '
+                     'default, their clothing, condition and what they carry), {{met}} (the characters met), {{plotlines}} (those still open), {{people}} (what\'s '
                      'known of the people the last messages name or are about) and {{events}} (the past events '
                      'closest to them in meaning), each with a line saying when there\'s none. Leave it empty for '
                      'the one shown greyed.').classes('text-sm muted -mt-2')

@@ -160,6 +160,7 @@ HEAD = f'''
   .choice-name {{ white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }}
   .choice-where {{ font-size: .8rem; line-height: 1.3; color: var(--muted); }}
   .module-box {{ border: 1px solid var(--line); border-radius: 12px; padding: 14px; }}  /* a prompt's module */
+  .tracked-field {{ border: 1px solid var(--line); border-radius: 12px; padding: 12px; }}  /* a field tracked about you */
   .section-title {{ font-family: 'Literata', Georgia, serif; font-weight: 600; font-size: 1.35rem; }}
   .panel.fold {{ padding: 0; }}
   .panel.fold > .q-expansion-item__container > .q-item {{ padding: 14px 18px; border-radius: 14px; }}

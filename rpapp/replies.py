@@ -53,7 +53,7 @@ import contextlib
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
@@ -88,12 +88,14 @@ from .descriptions import without_pictures
 from .lore import Meaning, activate
 from .lorebooks import LoreBook
 from .days import days_of
+from .fields import StateField, fields_of, last_status, starts
 from .memory import (
-    DEFAULT_FIELDS,
     DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
     MemoryCallError,
+    MemoryChanges,
     MemoryRequest,
+    MemoryState,
     MemoryStep,
     changes_from,
     memory_request,
@@ -245,6 +247,19 @@ def _read_after_prefill(prefill: str, text: str) -> dict:
             return read_answer(text)
         except MemoryCallError:
             raise first from None
+
+
+def _take_status(changes: MemoryChanges, notes: list[str], before: MemoryState, fields: Sequence[StateField],
+                 replies: list[str]) -> None:
+    """The fields in the status line take the values of the last status line in these replies (the AI's, in the
+    batch read: fields.last_status()), whatever the answer said; noted where it said otherwise."""
+    names = {f.key: f.name for f in fields}
+    for key, value in last_status(replies, fields).items():
+        said = changes.state.get(key)
+        if said is not None and said != value:
+            notes.append(f'state: {names[key]} is {value!r} in the last status line (the answer said {said!r})')
+        if value != before.state.get(key) or key in changes.state:
+            changes.state[key] = value
 
 
 class Replies:
@@ -603,7 +618,7 @@ class Replies:
         preset = chat_preset(setup.preset, self.presets) if self.presets else None  # (its modules on: presets.py)
         modules = [(m.name, m.memory_instructions) for m in (preset.modules_on(conversation.modules) if preset else [])]
         books, _ = lore_books_for(character, persona, self.lore_books)
-        fields = DEFAULT_FIELDS
+        fields = fields_of(character)  # (the card's, or the defaults: fields.py)
         summaries = []
         for number, group in enumerate(job.groups, start=1):
             if len(job.groups) > 1:
@@ -626,7 +641,7 @@ class Replies:
                      f'{without_pictures(m.content).strip()}' for m in batch]
             covered = sorted({d for m in batch for d in (days[where[m.id]].start, days[where[m.id]].end,
                                                          *(day for _, day in days[where[m.id]].inside))})
-            state = saved.now()
+            state = saved.now(starts(fields))
             params = GenerationParams(temperature=temperature, max_tokens=max_tokens)
             known = await self._known_lore(books, batch, settings=settings, names={'user': user, 'assistant': char},
                                            character=character, persona=persona, connection=connection, params=params)
@@ -662,6 +677,8 @@ class Replies:
                                               f'{spent}): raise it in Settings › Memory.') from None
                     raise
                 changes, notes = changes_from(answer, state, days=covered, fields=fields)
+                _take_status(changes, notes, state, fields, [without_pictures(m.content) for m in batch
+                                                             if m.role == 'assistant'])
                 saved = self.conversations.memories.get(conversation.id)  # again: it may have changed meanwhile
                 if saved.read_until != before_id:
                     raise MemoryCallError('The memory changed while it was written: try again.')

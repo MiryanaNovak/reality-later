@@ -2,8 +2,10 @@
 
     /conversations/<conversation id>/memories
 
-Your persona's state, the characters met, the open plotlines, the people and the events, as the memory's last update
-left them, and your persona's state when the chat starts, yours to set (the only thing to edit here: memory.py); then the updates, the newest first: which messages each read, what it changed, and what in its answer
+Your persona's state (the fields the character's card names, or the defaults: fields.py), the characters met, the
+open plotlines, the people and the events, as the memory's last update left them, and your persona's state when the
+chat starts, yours to set over the card's (the only thing to edit here: memory.py); then the updates, the newest
+first: which messages each read, what it changed, and what in its answer
 couldn't be used. The last ones may not be in effect yet (read ahead, or their messages back in the prompt): said
 so. Then the requests to the model, the last ones kept, answered or not, each to see in full
 (ui/memory_request_view.py): what it was sent, its thinking and its answer.
@@ -16,8 +18,8 @@ from nicegui import ui
 
 from ..conversations import Conversation, ConversationStore
 from ..days import current_day
+from ..fields import DEFAULT_FIELDS, StateField, starts
 from ..memory import (
-    DEFAULT_FIELDS,
     KEEP_REQUESTS,
     Memory,
     MemoryRequest,
@@ -33,8 +35,10 @@ from .widgets import page_header
 
 class MemoriesPage:
     def __init__(self, conversation: Conversation, *, store: ConversationStore, replies: Replies,
-                 char_name: str, user_name: str = 'You') -> None:
+                 char_name: str, user_name: str = 'You', fields: tuple[StateField, ...] = DEFAULT_FIELDS) -> None:
         self.conversation = conversation
+        self.fields = fields                # (the character's: fields.fields_of())
+        self.defaults = starts(fields)      # (their values when a chat starts, as the card says)
         self.store = store
         self.replies = replies
         self.char_name = char_name
@@ -68,7 +72,7 @@ class MemoriesPage:
                  f'chat starts.').classes('muted -mt-2').mark('memory-intro')
         self._state()
         self._start(memory)
-        state = memory.now()
+        state = memory.now(self.defaults)
         self._met(state)
         self._plotlines(state)
         self._people(state)
@@ -79,38 +83,60 @@ class MemoriesPage:
     @ui.refreshable_method
     def _state(self) -> None:
         """Your persona's state now (as of every update, from the start: refreshed as you change the start)."""
-        state = self.store.memories.get(self.conversation.id).now()
+        state = self.store.memories.get(self.conversation.id).now(self.defaults)
         with ui.column().classes('panel gap-1').mark('memory-state'):
             ui.label(self.user_name).classes('panel-title')
-            for field in DEFAULT_FIELDS:
+            for field in self.fields:
                 with ui.row().classes('gap-2 no-wrap items-baseline'):
                     ui.label(field.name).classes('text-sm text-weight-medium')
                     ui.label(shown_value(state.state.get(field.key))).classes('text-sm') \
                         .mark(f'memory-field-{field.key}')
 
     def _start(self, memory: Memory) -> None:
-        """Your persona's state when the chat starts: yours to set (Memory.start). The memory goes on from it, and
-        replies have it from the first one."""
+        """Your persona's state when the chat starts: yours to set (Memory.start), over the card's (fields.py). The
+        memory goes on from it, and replies have it from the first one."""
+        from_card = any(f.typed_start is not None for f in self.fields)
         with ui.column().classes('panel gap-1').mark('memory-start'):
             ui.label('When the chat starts').classes('panel-title')
             ui.label(f'How {self.user_name} starts this chat: the memory goes on from it, and replies have it from '
-                     f'the first one. Empty: not known.').classes('text-sm muted')
+                     f'the first one. Empty: ' + ('as the character\'s card says, if it does; else not known.'
+                                                 if from_card else 'not known.')).classes('text-sm muted')
 
-            def keep(key: str, value: str | None) -> None:
+            def keep(field: StateField, value: object) -> None:
                 saved = self.store.memories.get(self.conversation.id)  # (again: an update may have come meanwhile)
-                if (value or '').strip():
-                    saved.start[key] = value.strip()
+                typed = field.typed(value) if value not in (None, '') else None
+                if typed is None or typed == '':
+                    saved.start.pop(field.key, None)
                 else:
-                    saved.start.pop(key, None)
+                    saved.start[field.key] = typed
                 self.store.memories.save(saved)
                 if saved.steps:
                     self._state.refresh()
 
-            for field in DEFAULT_FIELDS:
-                ui.textarea(field.name, value=str(memory.start.get(field.key, '')),
-                            on_change=lambda e, key=field.key: keep(key, e.value)) \
-                    .props('autogrow dense stack-label placeholder="Not known"').classes('w-full') \
-                    .mark(f'memory-start-{field.key}')
+            for field in self.fields:
+                self._start_input(field, memory.start.get(field.key), keep)
+
+    def _start_input(self, field: StateField, value: object, keep) -> None:
+        """One field's starting value, as its type has it: a text, a number within its limits, yes or no, one of its
+        choices. Empty: the card's (shown in the placeholder), or not known."""
+        card = field.typed_start
+        unset = 'Not known' if card is None else f'As the card says: {shown_card(card)}'
+        marker = f'memory-start-{field.key}'
+        if field.type == 'number':
+            ui.number(field.name, value=value if isinstance(value, int) else None, step=1, precision=0,
+                      min=field.minimum, max=field.maximum, placeholder=unset,
+                      on_change=lambda e: keep(field, None if e.value is None else int(e.value))) \
+                .props('dense stack-label clearable').classes('w-full').mark(marker)
+        elif field.type in ('yes/no', 'choice'):
+            options = {'': unset, **({True: 'Yes', False: 'No'} if field.type == 'yes/no'
+                                     else {c: c for c in field.choices})}
+            ui.select(options, label=field.name, value=value if value in options else '',
+                      on_change=lambda e: keep(field, e.value)) \
+                .props('dense stack-label').classes('w-full').mark(marker)
+        else:
+            text = ui.textarea(field.name, value=str(value or ''), on_change=lambda e: keep(field, e.value)) \
+                .props('autogrow dense stack-label').classes('w-full').mark(marker)
+            text.props['placeholder'] = unset
 
     def _met(self, state: MemoryState) -> None:
         with ui.column().classes('panel gap-1').mark('memory-met'):
@@ -184,7 +210,8 @@ class MemoriesPage:
                         ui.badge('Read ahead').props('color=primary rounded outline').mark('memory-read-ahead')
                     ui.space()
                     ui.label(step.created_at.astimezone().strftime('%d %b, %H:%M')).classes('text-xs muted')
-                ui.label(step.changes.summary(before[number]) or 'Nothing new to keep.').classes('text-sm')
+                ui.label(step.changes.summary(before[number], self.fields) or 'Nothing new to keep.') \
+                    .classes('text-sm')
                 for note in step.notes:
                     ui.label(note).classes('text-xs text-negative').mark('memory-note')
                 if (request := requests.get(step.request)) is not None:
@@ -216,3 +243,8 @@ class MemoriesPage:
                     ui.button('Details', icon='receipt_long',
                               on_click=lambda r=request: show_memory_request(r, positions=self.positions)) \
                         .props('flat dense no-caps').classes('shrink-0').mark(f'memory-request-details-{number}')
+
+
+def shown_card(value: object) -> str:
+    """A card's starting value, as said: yes or no; the rest as it is."""
+    return 'yes' if value is True else 'no' if value is False else str(value)

@@ -580,7 +580,8 @@ class SettingsSection:
                 preview: Preview | None = None) -> None:
         form.switch(memory, 'enabled', 'Keep a memory of each chat')
         ui.label('As old messages leave the prompt (with compaction on, their summaries), the AI writes down what '
-                 'must not be lost: your persona\'s clothing, condition and what they carry, the characters you met, '
+                 'must not be lost: what\'s tracked about your persona (by default, their clothing, condition and '
+                 'what they carry; a character can have its own, in its editor), the characters you met, '
                  'the plotlines still open, the people, and the events, each with its day. It reads them, about 15 at '
                  'a time, just before the prompt has to drop them, in the background, and they leave once it has: a '
                  'message is always in the prompt or in the memory. Every reply gets where things stood before the '
@@ -605,8 +606,8 @@ class SettingsSection:
         self._instructions_editor(memory, form, label='Memory instructions', default=MEMORY_INSTRUCTIONS,
                                   marker='memory', height=14, preview=preview, whose='memory',
                                   field='update_instructions')
-        ui.label('The app writes three parts of them: {{fields}}, your persona\'s fields (Clothing, Condition), each '
-                 'with what to keep in it; {{modules}}, the memory instructions of the prompt\'s modules on in the '
+        ui.label('The app writes three parts of them: {{fields}}, your persona\'s fields (the character\'s, or '
+                 'Clothing, Condition and Carrying), each with what to keep in it; {{modules}}, the memory instructions of the prompt\'s modules on in the '
                  'chat; {{shape}}, the answer\'s shape. Without {{modules}} or {{shape}}, they go at the end. {{char}}, '
                  '{{user}}, {{day}} (the last day of the messages read) and the pronoun placeholders work too. The '
                  'app reads the answer only in that shape: change what it asks for, not its shape.') \

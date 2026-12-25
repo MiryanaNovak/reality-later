@@ -9,6 +9,7 @@
       "final_instructions": "Write {{char}}'s next reply ...", <- at the very end, after the chat
       "day_instruction": "",                           <- right after them: the day count ('' = the default)
       "memory_section": "",                            <- the memory, before the chat ('' = the default)
+      "status_instruction": "",                        <- after the day count: the status line ('' = the default)
       "extend_instruction": "",                        <- hidden, to extend the last reply ('' = the default)
       "continue_instruction": "",                      <- hidden, to continue the scene ('' = the default)
       "prefill": "",                                   <- the start of every reply, written for the AI ('' = none)
@@ -28,6 +29,10 @@ The day count (days.py): every chat counts the days of its story, and the AI mov
 instruction, right after the final instructions (and those of the modules), tells the AI the day and asks it to
 start its reply with it: the prompt's, or DAY_INSTRUCTION when it has none (or only comments). With every reply and
 continued scene; not to extend a reply (it goes on from its middle).
+
+The status line (fields.py): when the character's card has fields in the status line, the status instruction, right
+after the day count, asks the AI to end its reply with their values ({{status}}: those fields, filled by the app):
+the prompt's, or fields.STATUS_INSTRUCTION when it has none (or only comments). Not to extend a reply either.
 
 The memory (memory.py), with it on: before the chat, where things stood before it, and what the last messages
 recall of it. Its Memory text says how ({{state}}, {{met}}, {{plotlines}}, {{people}}, {{events}}: filled by the app):
@@ -109,6 +114,7 @@ class PromptPreset(StoredModel):
     final_instructions: str = ''  # at the very end, right after the chat: what to write now
     day_instruction: str = ''     # right after them: the day, and how to mark it ('' = DAY_INSTRUCTION)
     memory_section: str = ''      # the memory, before the chat: how it's put ('' = memory.MEMORY_SECTION)
+    status_instruction: str = ''  # after the day count, with fields in the status line ('' = STATUS_INSTRUCTION)
     extend_instruction: str = ''  # hidden, to extend the last reply ('' = EXTEND_INSTRUCTION)
     continue_instruction: str = ''  # hidden, to continue the scene ('' = CONTINUE_INSTRUCTION)
     prefill: str = ''             # the start of every reply, for the AI to go on with ('' or spaces: none)

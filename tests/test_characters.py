@@ -99,9 +99,9 @@ async def test_create_and_edit(setup):
     await user.should_see('52 characters · 0.1 of 16 KB')  # the summary: no tokens, it's never sent
     # Each part says who gets it.
     await user.should_see(marker='audience-legend')
-    await user.should_see('Name, Scenario, First messages, Example dialogues, Lore books')
+    await user.should_see('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lore books')
     await user.should_see('Title, Picture, Tags, Summary, Description')
-    assert len(user.find(marker='audience-ai').elements) == 5   # intro, Scenario, First and example, Lore
+    assert len(user.find(marker='audience-ai').elements) == 6   # intro, Scenario, First and example, Tracked, Lore
     assert len(user.find(marker='audience-you').elements) == 3  # intro, Summary, Description
     await user.should_see('The AI never sees it.')
     message_box(user, 0).set_value('*She smiles.* "You\'re awake."')

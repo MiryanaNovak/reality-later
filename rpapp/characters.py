@@ -13,8 +13,9 @@
       "image": "3f9a2c81d0b4e5a7.webp",        <- a file in data/characters/images/
       "lorebooks": [{"id": "Eldoria", "name": "Eldoria"}],
       "connection": {"id": "claude-1a2b3c", "name": "Claude"},   <- its chats' own, instead of Settings' (null:
-      "prompt": {"preset": {"id": "noir-4d5e6f", "name": "Noir"}}    Settings'); "prompt": {"preset": null}: none
-    }
+      "prompt": {"preset": {"id": "noir-4d5e6f", "name": "Noir"}},   Settings'); "prompt": {"preset": null}: none
+      "tracked": [{"name": "HP", "type": "number", ...}]   <- what its chats' memory keeps about you (fields.py;
+    }                                                         none: the defaults)
 
 Title, name, picture, description and lore books come from profiles.py,
 shared with personas. The summary and the description are only for people,
@@ -33,6 +34,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .descriptions import pictures_in
+from .fields import StateField
 from .profiles import Profile, ProfileStore
 from .publishing.announcements import normalize_tags
 from .settings import ConnectionRef, PromptChoice
@@ -71,6 +73,9 @@ class Character(Profile):
     # (until it's done or declined). Not in the cards exported either.
     reformatted: list[Reformatted] = Field(default_factory=list)
     reformat_offer: bool = False
+    # What the memory of its chats keeps about you ("Tracked about {{user}}": fields.py), in its cards exported
+    # too. None: the default fields (Clothing, Condition, Carrying).
+    tracked: list[StateField] = Field(default_factory=list)
 
     @model_validator(mode='before')
     @classmethod

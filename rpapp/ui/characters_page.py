@@ -14,8 +14,9 @@
                                 its editor. A card opens it
     /characters/<id>/edit       its editor (the cards' ⋮ › Edit, New, Duplicate): picture, title, name and
                                 tags; then, each folding away (open or not as last left on this device), its
-                                summary, description, scenario, first messages, example dialogues, lore books,
-                                and the connection and prompt its chats use (chat_settings.py); each part says
+                                summary, description, scenario, first messages, example dialogues, what the
+                                memory keeps about you (tracked_editor.py), lore books, and the connection
+                                and prompt its chats use (chat_settings.py); each part says
                                 whether the AI gets it. Its ⋮ menu: Publish to shared cards (sharing_page.py),
                                 when sharing cards can run here
 
@@ -60,6 +61,9 @@ from .chat_settings import ChatChoices, character_panel, new_chat_settings
 from .folders_page import choose_persona
 from .profile_page import ProfileSection
 from .reformat_view import review, undo
+from .tracked_editor import ABOUT as TRACKED_ABOUT
+from .tracked_editor import SHORT as TRACKED_SHORT
+from .tracked_editor import tracked_editor
 from .widgets import (MarkdownView, MenuItems, audience_legend, browser_languages, confirm, file_picker,
                       not_found, page_bar, panel)
 
@@ -331,7 +335,7 @@ class CharactersSection(ProfileSection[Character]):
     # -- its editor --------------------------------------------------------------------------------------
 
     def intro(self, character: Character) -> None:
-        audience_legend('Name, Scenario, First messages, Example dialogues, Lore books',
+        audience_legend('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lore books',
                         'Title, Picture, Tags, Summary, Description')
         self._size_warning(character)
         self._shared_note(character)
@@ -463,6 +467,9 @@ class CharactersSection(ProfileSection[Character]):
                                                  'keeps this forest safe. And you are bleeding on my moss."',
                                      add_label='Add an example dialogue', min_height='5rem')
             self._reformat_row(character, 'example_dialogues', redraw)
+
+        with self.part('tracked', 'Tracked about {{user}}', short=TRACKED_SHORT, audience='ai', about=TRACKED_ABOUT):
+            tracked_editor(character, form)
 
     def last_panels(self, character: Character, form: Form) -> None:
         if self.chat_choices is None:

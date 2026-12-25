@@ -2,7 +2,8 @@
 
 What it holds (MemoryState)
 ---------------------------
-- the state of {{user}} (your persona), a few fields: Clothing and Condition for now (DEFAULT_FIELDS);
+- the state of {{user}} (your persona): the fields the character's card names (fields.py), else Clothing, Condition and
+  Carrying (DEFAULT_FIELDS); their values when a chat starts, the card's or the chat's own (Memory.start);
 - the characters met: one line each, under the name you know them by;
 - the open plotlines: what drives the story, each with an id, where it stands and who's in it (MAX_PLOTLINES at most,
   softly); a plotline that ends becomes an event;
@@ -36,15 +37,16 @@ at any point is its steps replayed from the start (replay()). So:
 - editing a message changes nothing.
 A step is in effect once the first message it read has left the prompt (in_effect()); one that hasn't was read ahead
 (memory written before it only read messages that had left), or its messages came back (a bigger prompt, say).
-The memory isn't sent with replies yet: the chat's Memory page shows it (ui/memories_page.py).
+The chat's Memory page shows it all (ui/memories_page.py).
 
 In the prompt (prompts.py), from the first reply: the memory as of where the chat starts in it (the steps in effect),
 in a section of its own (prompt_section(): the prompt's Memory text, or MEMORY_SECTION), framed as where things
 stood before the messages below: the state about you, the characters met and the open plotlines, every heading
 there even empty (an empty list says something too); then the people the last messages name or come close to in
 meaning, and the past events close in meaning to them (vector search: vectors.py; without it, the last few events),
-as many as the memory's room holds (recall()). Your state at the chat's start is yours to set (Memory.start, on the
-Memory page): the memory goes on from it.
+as many as the memory's room holds (recall()). Your state at the chat's start: the card's starting values (fields.py),
+and the chat's own, which win (Memory.start, set on the Memory page); the memory goes on from it. Fields in the status
+line take the values of the last status line a batch reads, whatever the answer says (fields.last_status()).
 
 Each request is kept too, answered or not (MemoryRequest): what was sent, the model's thinking and its answer as they
 came, and what came of it; the last KEEP_REQUESTS of a chat, to see on its Memory page, or from the chat when an update
@@ -69,6 +71,7 @@ from pydantic import BaseModel, Field
 
 from .conditions import Facts, prepare
 from .connections import Message, Usage
+from .fields import DEFAULT_FIELDS, StateField, instruction_of
 from .lore import key_matches
 from .macros import fill
 from .storage import JsonStore, StoredModel
@@ -91,42 +94,6 @@ FOLDER = 'memory'              # under data/conversations
 REQUESTS_FOLDER = 'memory-requests'
 KEEP_REQUESTS = 30             # a chat's last requests kept (MemoryRequest)
 OLD_FOLDER = 'memories'        # the memory before this one's (left as it was)
-
-FieldType = Literal['text', 'number', 'yes/no', 'choice']
-
-
-class StateField(BaseModel):
-    """A value kept about {{user}}: its name, its type, and what goes in it (`instruction`, {user} for your
-    persona's name)."""
-    name: str
-    type: FieldType = 'text'
-    instruction: str = ''
-    choices: list[str] = Field(default_factory=list)  # for a choice
-
-    @property
-    def key(self) -> str:
-        """The field in the answer: its name, in lower case, words joined by _."""
-        return slug(self.name)
-
-
-DEFAULT_FIELDS: tuple[StateField, ...] = (
-    StateField(name='Clothing', instruction='the clothes {user} currently wears, as last established. Ignore '
-                                            'temporary adjustments, such as loosening clothing for an examination.'),
-    StateField(name='Condition', instruction='{user}\'s current injuries, illnesses, curses, exhaustion and other '
-                                             'lasting physical or magical effects. Exclude passing restraints, moods '
-                                             'and individual treatments such as taking a pill or receiving an '
-                                             'injection. Use an empty string when the last previously recorded '
-                                             'condition has ended.'),
-    StateField(name='Carrying', instruction='the items {user} currently has on them or carries, as last established, '
-                                            'such as weapons, tools, money, documents and keepsakes. Ignore items '
-                                            'only handled in passing, such as a cup at a meal. Use an empty string '
-                                            'when {user} has nothing on them.'),
-)
-
-
-def slug(name: str) -> str:
-    return re.sub(r'\W+', '_', name.strip().lower()).strip('_') or 'field'
-
 
 # --- what's kept -----------------------------------------------------------------------------
 
@@ -361,13 +328,17 @@ class Memory(StoredModel):
         """Id of the last message read ('' for none yet)."""
         return self.steps[-1].last if self.steps else ''
 
-    def now(self) -> MemoryState:
-        """The memory after every step (those read ahead too)."""
-        return replay(self.steps, self.start)
+    def started(self, defaults: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Your state when the chat starts: `defaults` (the card's: fields.starts()), the chat's own over them."""
+        return {**(defaults or {}), **self.start}
 
-    def after(self, count: int) -> MemoryState:
+    def now(self, defaults: dict[str, Any] | None = None) -> MemoryState:
+        """The memory after every step (those read ahead too). `defaults`: the starting values (started())."""
+        return replay(self.steps, self.started(defaults))
+
+    def after(self, count: int, defaults: dict[str, Any] | None = None) -> MemoryState:
         """The memory after its first `count` steps (those in effect, say: in_effect())."""
-        return replay(self.steps[:count], self.start)
+        return replay(self.steps[:count], self.started(defaults))
 
     def in_effect(self, message_ids: Sequence[str], left_out: int) -> int:
         """How many steps are in effect: those whose first message has left the prompt (`left_out`: how many of the
@@ -603,6 +574,8 @@ Answer with JSON only, in this shape:
 # Where the parts the app writes go in the instructions, and what goes at the end without them
 _PART = re.compile(r'\{\{\s*(fields|modules|shape)\s*\}\}', re.IGNORECASE)
 SHAPE_AT_END = 'Answer with JSON only, in this shape:'
+# After a field in the status line: replies end with its exact value (fields.py), which the app takes in any case.
+STATUS_HINT = 'Its exact value is in the status line at the end of the narrator\'s replies: take it from the last one.'
 
 MATERIAL = """\
 # {char} and the story
@@ -683,8 +656,18 @@ def schema(state: MemoryState, *, days: Sequence[int], fields: Sequence[StateFie
                                    'involves': {'type': 'array', 'items': {'type': 'string'}}}), none=not plotline_ids),
             'close': _array(_obj({'id': plotline_id, 'ending': {'type': 'string'}}), none=not plotline_ids),
         }),
-        'state': _obj({f.key: _nullable(TYPES[f.type], f.choices if f.type == 'choice' else None) for f in fields}),
+        'state': _obj({f.key: _field_schema(f) for f in fields}),
     })
+
+
+def _field_schema(field: StateField) -> dict:
+    """A field's value: of its type, or null (unchanged); a number within its limits, a choice among its choices."""
+    found = _nullable(TYPES[field.type], field.choices if field.type == 'choice' else None)
+    if field.type == 'number':
+        limits = {k: v for k, v in (('minimum', field.minimum), ('maximum', field.maximum)) if v is not None}
+        if limits:  # (on the integer alone: null stays allowed)
+            found = {'anyOf': [{'type': 'integer', **limits}, {'type': 'null'}]}
+    return found
 
 
 def mentioned(people: Sequence[Person], texts: Sequence[str]) -> list[Person]:
@@ -810,10 +793,13 @@ def memory_instructions(*, user: str, char: str = '', fields: Sequence[StateFiel
     on `day`). Instructions without {{modules}} or {{shape}} get them at the end; without {{fields}}, no fields.
     Empty lines in a row become one (where a part is empty: no modules, say)."""
     def field_line(field: StateField) -> str:
-        what = {'text': '', 'number': 'a whole number', 'yes/no': 'true or false',
+        what = {'text': '', 'number': f'a whole number {field.limits()}'.strip(), 'yes/no': 'true or false',
                 'choice': 'one of ' + ', '.join(f'"{c}"' for c in field.choices)}[field.type]
-        rule = f': {field.instruction.format(user=user)}' if field.instruction else ''
-        return f'- {field.key}' + (f' ({what})' if what else '') + rule
+        rule = f': {instruction_of(field, user, char, pronouns)}' if field.instruction.strip() else ''
+        line = f'- {field.key}' + (f' ({what})' if what else '') + rule
+        if not field.status:
+            return line
+        return f'{line}{"" if line.endswith((".", "!", "?")) else "."} {STATUS_HINT}' if rule else f'{line}: {STATUS_HINT}'
 
     def one(value: object) -> str:
         return json.dumps(value, ensure_ascii=False)
@@ -1039,10 +1025,14 @@ def changes_from(answer: dict, before: MemoryState, *, days: Sequence[int],
             notes.append(f'state: there is no field "{key}": left out')
             continue
         ok = {'text': isinstance(value, str), 'yes/no': isinstance(value, bool),
-              'number': isinstance(value, int) and not isinstance(value, bool),
+              'number': isinstance(value, int | float) and not isinstance(value, bool) and value == int(value),
               'choice': isinstance(value, str) and value in field.choices}[field.type]
         if not ok:
             notes.append(f'state: {field.name} can\'t be {value!r}: left as it was')
             continue
-        changes.state[key] = value.strip() if isinstance(value, str) else value
+        if field.type == 'number' and field.clamp(int(value)) != value:
+            notes.append(f'state: {field.name} can\'t be {value!r} ({field.limits()}): {field.clamp(int(value))}')
+            value = field.clamp(int(value))
+        changes.state[key] = value.strip() if isinstance(value, str) else int(value) \
+            if field.type == 'number' else value
     return changes, notes

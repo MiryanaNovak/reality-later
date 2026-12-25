@@ -26,6 +26,8 @@ What goes where in this app:
                         pictures (data: URIs) stored as the character's (descriptions.py)
     summary             extensions.reality_later.summary, this app's own (see Exporting); else the first
                         sentence of the creator notes, as plain text
+    tracked             extensions.reality_later.tracked, this app's own too: what the memory keeps about
+                        {{user}} (fields.py: those that read)
     tags                tags, normalized as shared cards' are (lowercase, 20 at most)
     scenario            description, personality and scenario, as SillyTavern puts them in a prompt:
                         the description, then "{{char}}'s personality: ...", then "Scenario: ..."
@@ -54,7 +56,8 @@ group greetings) this app doesn't have. The other way round:
     creator_notes       the description, for people, its pictures written into it (data: URIs);
                         without one, the summary (other apps show creator notes)
     tags                the tags
-    extensions.reality_later   {"summary": the summary, "card_uuid": its UUID as a shared card, if it has one}
+    extensions.reality_later   {"summary": the summary, "card_uuid": its UUID as a shared card, if it has one,
+                               "tracked": what the memory keeps about {{user}}, if it names any (fields.to_card)}
     first_mes, alternate_greetings, mes_example (<START> before each dialogue)
     character_book      the character's lore books (several are merged into one: a card holds one)
     the picture         the character's picture as a PNG, or their initials when they have none
@@ -82,6 +85,7 @@ from pydantic import ValidationError
 
 from .characters import Character, CharacterStore, new_character
 from .descriptions import MAX_SUMMARY_BYTES, clip, first_sentence, inlined_pictures, with_stored_pictures
+from .fields import from_card, to_card
 from .lorebooks import AT_DEPTH, LoreBook, LoreEntry, new_lore_book
 from .publishing.announcements import normalize_tags
 from .storage import JsonStore
@@ -91,7 +95,7 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # The most a card may unpack to. Compressed data can be made to unpack to gigabytes (a "zip
 # bomb"): it's read up to these sizes only, and refused beyond.
 SHARED_EXTENSION = 'reality_later'  # data.extensions.reality_later: {"card_uuid": its UUID as a shared card,
-                                    # "summary": its summary}
+                                    # "summary": its summary, "tracked": the fields its memory keeps}
 SHARED_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')  # (any version)
 # What a card file may unpack to: as much as a shared card's file may be (publishing/announcements.py's
 # MAX_FILE_BYTES, 100 MiB), so that any card within the format is one this app reads.
@@ -445,6 +449,7 @@ def _to_app(fields: dict, version: str, picture: bytes | None, fallback_name: st
             character.description = ''  # (exported without a description: its summary stood for it)
     else:
         character.summary = first_sentence(notes)
+    character.tracked = from_card(shared.get('tracked')) if isinstance(shared, dict) else []
 
     book = None
     raw_book = fields.get('character_book')
@@ -609,6 +614,8 @@ def card_data(character: Character, books: list[LoreBook] = (), *,
     shared = {'summary': character.summary.strip()}
     if character.shared_uuid:
         shared['card_uuid'] = character.shared_uuid
+    if tracked := to_card(character.tracked):
+        shared['tracked'] = tracked
     data = {
         'name': character.name.strip() or character.title,
         'description': character.scenario.strip(),

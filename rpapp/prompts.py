@@ -24,7 +24,10 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
                   a depth) leave the lore and memory blocks for there.
     final         the prompt's final instructions, then its modules',   system
                   then the day count: the day, and how to mark it
-                  (presets.DAY_INSTRUCTION, days.py; not to extend a reply)
+                  (presets.DAY_INSTRUCTION, days.py; not to extend a reply),
+                  then, when the character has fields in the status
+                  line, how to end the reply with it (the prompt's Status
+                  line, or fields.STATUS_INSTRUCTION; not to extend either)
     hidden        a hidden instruction, sent as you, never in the chat:  user
                   to extend the last reply, or to continue the scene
                   (the prompt's, or presets.EXTEND/CONTINUE_INSTRUCTION)
@@ -111,6 +114,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
@@ -124,10 +128,18 @@ from .conditions import ConditionError, Facts, prepare
 from .connections import Message
 from .days import current_day
 from .descriptions import has_pictures, without_pictures
+from .fields import (
+    STATUS_INSTRUCTION,
+    StateField,
+    fields_of,
+    starts,
+    status_fields,
+    status_instruction,
+)
 from .lore import Activation, Meaning, activate, most_tokens
 from .lorebooks import AT_DEPTH, LoreBook
 from .macros import fill
-from .memory import DEFAULT_FIELDS, Memory, Recalled, prompt_section, recall
+from .memory import Memory, Recalled, prompt_section, recall
 from .personas import GENDERS, Persona
 from .presets import CONTINUE_INSTRUCTION, DAY_INSTRUCTION, EXTEND_INSTRUCTION
 from .reformat import DEFAULT_RULES, rules_of
@@ -404,6 +416,10 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     if not extend:  # the day, and how to mark it (days.py): the prompt's, or the default
         text = written(preset.day_instruction, f'Day count{label}') if preset else ''
         add('final', text or filled(DAY_INSTRUCTION), f'Day count{label}' if text else 'Day count')
+    fields = fields_of(character)  # (what the memory keeps about you: the card's, or the defaults)
+    if not extend and (in_status := status_fields(fields)):  # (the card's fields in the status line: fields.py)
+        text = written(preset.status_instruction, f'Status line{label}') if preset else ''
+        add('final', status_instruction(text or filled(STATUS_INSTRUCTION), in_status), f'Status line{label}' if text else 'Status line')
     if extend == 'instruction':  # (yours, or the default if there's nothing left of them: only comments...)
         text = written(preset.extend_instruction, f'Extend the last reply{label}') if preset else ''
         blocks['hidden'] = [PromptPart(role='user', content=text or filled(EXTEND_INSTRUCTION), kind='extend',
@@ -499,9 +515,9 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     if memorized is not None:  # what the memory has read leaves, what it hasn't stays (see the notes at the top)
         section = 0  # (the room its section takes, about: what's left of its room is for messages it hasn't read)
         if memory is not None:
-            now = memory.now()
+            now = memory.now(starts(fields))
             section = min(memory_budget, estimate(prompt_section(
-                template, now, recall(now, recent), fields=DEFAULT_FIELDS, user=user, char=char, pronouns=pronouns,
+                template, now, recall(now, recent), fields=fields, user=user, char=char, pronouns=pronouns,
                 day=day)))
         guide = _memory_cut(messages, costs, room, room + reserved - lore.tokens - section,
                             summaries if compact else None, settings.compaction, memorized, compacted)
@@ -510,8 +526,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     sent_memory = None
     if remembering:
         sent_memory = _memory_part(memory, [m.id for m in messages], start, recent, meaning, memory_budget,
-                                   template=template, user=user, char=char, pronouns=pronouns, day=day,
-                                   depth=settings.lore.scan_depth)
+                                   template=template, fields=fields, user=user, char=char, pronouns=pronouns,
+                                   day=day, depth=settings.lore.scan_depth)
         blocks['memory'] = [sent_memory.part]
     blocks['summaries'] = compacted.parts
     kept = messages[compacted.full_from:]
@@ -685,17 +701,18 @@ class _SentMemory:
 
 
 def _memory_part(memory: Memory, ids: list[str], start: int, recent: list[str], meaning: Meaning | None,
-                 budget: int, *, template: str, user: str, char: str, pronouns, day: int, depth: int) -> _SentMemory:
+                 budget: int, *, template: str, fields: Sequence[StateField], user: str, char: str, pronouns,
+                 day: int, depth: int) -> _SentMemory:
     """The memory's section: as of where the chat starts in the prompt (`start`: the updates in effect, those of
     messages left out, from your state at the start), and what the last messages (`recent`) bring back of it: as
     many people and events as its room holds (`budget`), the farthest in meaning (or the oldest) leaving first; where
     things stood is always there."""
     steps = memory.in_effect(ids, start)
-    state = memory.after(steps)
+    state = memory.after(steps, starts(fields))
     recalled = recall(state, recent, meaning.memory if meaning else None, depth)
 
     def text() -> str:
-        return prompt_section(template, state, recalled, fields=DEFAULT_FIELDS, user=user, char=char,
+        return prompt_section(template, state, recalled, fields=fields, user=user, char=char,
                               pronouns=pronouns, day=day)
 
     content, dropped = text(), 0
