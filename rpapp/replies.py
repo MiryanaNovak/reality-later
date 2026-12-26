@@ -87,7 +87,7 @@ from .conversations import ChatMessage, Conversation, ConversationStore
 from .descriptions import without_pictures
 from .lore import Meaning, activate
 from .lorebooks import LoreBook
-from .days import days_of
+from .days import MessageDays, days_of
 from .fields import StateField, fields_of, last_status, starts
 from .memory import (
     DEFAULT_MAX_TOKENS,
@@ -250,6 +250,18 @@ def _read_after_prefill(prefill: str, text: str) -> dict:
             return read_answer(text)
         except MemoryCallError:
             raise first from None
+
+
+def read_as(messages: Sequence[ChatMessage], numbers: Sequence[int], user: str,
+            days: Sequence[MessageDays] | None = None) -> list[str]:
+    """These messages of the chat (by their place in it) as the memory and the summaries read them: "Mira (day 2):
+    text", each with its sender (your persona's name, or Narrator for the AI's: it voices several characters,
+    compaction.py) and the day it starts on (days.py; one that moves to another day partway is sent whole, its day
+    line where it was). `days`: the chat's (days_of()), if known."""
+    days = days if days is not None else days_of(messages[:max(numbers, default=-1) + 1])
+    names = {'user': user, 'assistant': NARRATOR}
+    return [f'{names.get(messages[n].role, "System")} (day {days[n].start}): '
+            f'{without_pictures(messages[n].content).strip()}' for n in numbers]
 
 
 def _take_status(changes: MemoryChanges, notes: list[str], before: MemoryState, fields: Sequence[StateField],
@@ -670,8 +682,7 @@ class Replies:
             edits_seen = saved.edits_seen  # (yours: one made meanwhile, and what it read is read again)
             days = days_of(messages)
             batch = [messages[where[i]] for i in group]
-            lines = [f'{user if m.role == "user" else "Narrator"} (day {days[where[m.id]].start}): '
-                     f'{without_pictures(m.content).strip()}' for m in batch]
+            lines = read_as(messages, [where[i] for i in group], user, days)
             covered = sorted({d for m in batch for d in (days[where[m.id]].start, days[where[m.id]].end,
                                                          *(day for _, day in days[where[m.id]].inside))})
             state = saved.now(starts(fields))
@@ -874,7 +885,6 @@ class Replies:
         persona = self.personas.get(conversation.persona.id)
         char = (character.name or character.title) if character else conversation.character.title
         user = (persona.name or persona.title) if persona else conversation.persona.title
-        names = {'user': user, 'assistant': NARRATOR}  # (the AI voices several characters: compaction.py)
         connection = self._summary_connection(settings, character, conversation)
         found = exchanges(conversation.messages)
 
@@ -883,8 +893,7 @@ class Replies:
             place = found.index(exchange)
             before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
                       if e.fingerprint in summaries.items]
-            lines = [f'{names.get(m.role, "System")}: {without_pictures(m.content)}'
-                     for m in conversation.messages[exchange.start:exchange.end]]
+            lines = read_as(conversation.messages, range(exchange.start, exchange.end), user)
             def keep(request: SummaryRequest) -> None:  # (how it was asked for: Story so far shows it)
                 if self.conversations.get(conversation.id) is not None:
                     self.conversations.summary_requests.save(conversation.id, exchange.fingerprint, request)

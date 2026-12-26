@@ -174,7 +174,7 @@ async def test_memories_and_summaries_get_none(tmp_path, fake_model, monkeypatch
         await send(user, 'Hello.')
         await written(conversations, conversation.id, 1)
         [summary_call] = fake_model.summary_calls[:1]
-        assert summary_call[1].content.endswith('Narrator: *Seraphina kneels beside Mira.*')  # (the greeting's)
+        assert summary_call[1].content.endswith('Narrator (day 1): *Seraphina kneels beside Mira.*')  # (the greeting's)
         user.find(marker='chat-input').type(LONG + 'Brann helped me cross.')
         user.find(marker='send').click()
         await settled(user)

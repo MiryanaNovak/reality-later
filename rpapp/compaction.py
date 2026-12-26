@@ -11,7 +11,8 @@ of their own. Once an exchange is older than the last messages kept in full (Com
 cheap model summarizes it, in the background (replies.py: after each reply, and when a chat is opened): one short
 paragraph, with the two summaries before it to know who "she" is and what "the plan" was. Memories still read the
 messages themselves. In the request, your messages are your persona's (its name), the AI's are Narrator's: the AI
-voices several characters and the world, and the summary names those who act, not the character card.
+voices several characters and the world, and the summary names those who act, not the character card. Each with the
+day it starts on, as the memory has them: "Mira (day 2): text" (replies.read_as()).
 
 Each summary is kept with the fingerprint of the exchange's text (summaries file, below): an exchange edited, or
 with another version of its reply chosen, is summarized again; one whose summary isn't written yet is sent in full.
@@ -266,7 +267,8 @@ def instructions_of(instructions: str, facts: Facts | None = None) -> str:
 
 def summary_messages(lines: Sequence[str], before: Sequence[str], *, instructions: str, char: str, user: str,
                      pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> list[Message]:
-    """The call: the instructions, then the summaries before (for context) and the exchange, as "Name: text".
+    """The call: the instructions, then the summaries before (for context) and the exchange, as "Name (day N): text"
+    (replies.read_as()).
     `facts`: the summary connection's (conditions.py)."""
     system = fill(instructions_of(instructions, facts), char=char, user=user, pronouns=pronouns)
     context = ('What happened just before, already summarized (for context: don\'t repeat it):\n'

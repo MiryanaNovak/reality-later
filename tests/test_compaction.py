@@ -371,7 +371,7 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         [call] = fake_model.summary_calls
         assert call[0].content.startswith('You summarize roleplay chats.\n\nEach message starts with its sender: '
                                           'Mira or Narrator.')
-        assert call[1].content == 'The exchange to summarize:\n\nNarrator: *Seraphina kneels beside Mira.*'
+        assert call[1].content == 'The exchange to summarize:\n\nNarrator (day 1): *Seraphina kneels beside Mira.*'
         assert session_for(conversation.id, 'summary') in fake_model.sessions  # (its calls: their own session)
         [(key, summary)] = summaries.items.items()
         assert summary.text == 'Seraphina tends to Mira.'
@@ -384,7 +384,7 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         second = fake_model.summary_calls[1]
         assert second[1].content.startswith('What happened just before, already summarized (for context: don\'t '
                                             'repeat it):\n- Seraphina tends to Mira.\n\n')  # (the one before)
-        assert second[1].content.endswith('Mira: Hello.\n\nNarrator: *Seraphina smiles.* Rest now.')
+        assert second[1].content.endswith('Mira (day 1): Hello.\n\nNarrator (day 1): *Seraphina smiles.* Rest now.')
         messages = conversations.load(conversation.id).messages
         prompt = conversations.prompts.get(conversation.id, messages[-2].id)  # (that reply's)
         assert [p.content for p in prompt.parts if p.kind == 'summary'] == [HEADER, 'Seraphina tends to Mira.']
@@ -556,3 +556,20 @@ async def test_settings(tmp_path):
         user.find(marker='compaction-reset').click()
         settings.flush()
         assert settings.load().compaction.instructions == ''
+
+
+def test_messages_as_summaries_and_the_memory_read_them():
+    """With their sender (your persona's name, or Narrator) and the day each starts on: one that moves to another
+    day partway, whole, its day line where it was; one that starts with a day line, on that day."""
+    from rpapp.conversations import ChatMessage
+    from rpapp.replies import read_as
+    messages = [ChatMessage(role='assistant', content='*Seraphina kneels beside Mira.* ![a](pictures/a.png)'),
+                ChatMessage(role='user', content='  I keep watch.  '),
+                ChatMessage(role='assistant', content='*The fire burns low.*\n\nDay 2 — Dawn\n*Wren wakes you.*'),
+                ChatMessage(role='user', content='I get up.'),
+                ChatMessage(role='assistant', content='Day 3 — Noon\n*The road.*')]
+    assert read_as(messages, range(5), 'Mira') == [
+        'Narrator (day 1): *Seraphina kneels beside Mira.*', 'Mira (day 1): I keep watch.',
+        'Narrator (day 1): *The fire burns low.*\n\nDay 2 — Dawn\n*Wren wakes you.*', 'Mira (day 2): I get up.',
+        'Narrator (day 3): Day 3 — Noon\n*The road.*']
+    assert read_as(messages, [3, 4], 'Mira') == read_as(messages, range(5), 'Mira')[3:]
