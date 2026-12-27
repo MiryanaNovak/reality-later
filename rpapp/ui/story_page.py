@@ -5,8 +5,11 @@ was given, what it thought and what it answered (Prompt and thinking: compaction
 
     /conversations/<conversation id>/story
 
-A summary covers an exchange: one of your messages and what the AI wrote after it (the greeting: one of its own).
-The page redraws itself when summaries are written in the background, unless you're editing one.
+A summary covers an exchange: one of your messages and what the AI wrote after it (the greeting: one of its own),
+in parts: one for each piece between the AI's headers (compaction.pieces()), each under its label (the day, the time
+and the place its header gave: the app's, not the model's), each to edit, with its own request. One written before
+parts: one text, under the label of its first piece. The page redraws itself when summaries are written in the
+background, unless you're editing one.
 """
 from __future__ import annotations
 
@@ -15,7 +18,15 @@ from dataclasses import dataclass, field
 
 from nicegui import ui
 
-from ..compaction import Exchange, StoryItem, SummaryRequest, exchange_of, messages_text
+from ..compaction import (
+    Exchange,
+    StoryItem,
+    Summary,
+    SummaryRequest,
+    exchange_of,
+    messages_text,
+    pieces,
+)
 from ..connections import ModelError
 from ..conversations import Conversation, ConversationStore
 from ..replies import Replies, ReplyError
@@ -41,8 +52,8 @@ class _Story:
     replies: Replies
     names: dict[str, str]          # by role
     refresh: Callable[[], None]
-    editing: set[str]              # exchanges being edited (by fingerprint): the page waits before redrawing
-    requests: set[str] = field(default_factory=set)  # exchanges whose last summary request is kept (by fingerprint)
+    editing: set[str]              # summaries being edited (by fingerprint; a part: "<fp>-<n>"): the page waits
+    requests: set[str] = field(default_factory=set)  # those whose last request is kept (by the same keys)
 
 
 def _status(item: StoryItem, story: _Story) -> tuple[str, bool]:
@@ -66,50 +77,42 @@ def _card(item: StoryItem, story: _Story, *, whole: bool = False) -> None:
     exchange, summary = item.exchange, item.summary
     key = exchange.fingerprint
     enabled = item.status != 'off'
+
+    def edit(which: str) -> None:
+        story.editing.add(which)
+        story.refresh()
+
+    def done(which: str) -> None:
+        story.editing.discard(which)
+        story.refresh()
+
+    def save(which: str, text: str, part: int | None) -> None:
+        story.replies.edit_summary(story.conversation_id, exchange, text, part)
+        done(which)
+
     with ui.column().classes('panel gap-2 w-full').mark('summary-card', f'summary-{exchange.start + 1}'):
         with ui.row().classes('w-full items-center no-wrap gap-2'):
             ui.label(messages_text(exchange).capitalize()).classes('panel-title whitespace-nowrap')
             if summary is not None and summary.edited:
                 ui.badge('Edited by you').props('color=primary rounded').mark('summary-edited')
             ui.space()
-            if summary is not None and key not in story.editing:
-                ui.button(icon='edit', on_click=lambda: edit()) \
-                    .props('flat round dense aria-label="Edit"').tooltip('Edit').mark('summary-edit')
-            if key in story.requests and key not in story.editing:
-                ui.button(icon='receipt_long', on_click=lambda: show_request(story, exchange)) \
-                    .props('flat round dense aria-label="Prompt and thinking"').tooltip('Prompt and thinking') \
-                    .mark('summary-request')
-            if enabled and key not in story.editing:
+            if summary is not None and not summary.parts and key not in story.editing:  # (from before parts)
+                _edit_button(lambda: edit(key))
+            if (summary is None or not summary.parts) and key not in story.editing \
+                    and (last := _last_request(story, key)) is not None:  # (parts: each its own)
+                _request_button(lambda: show_request(story, exchange, last))
+            if enabled and not any(k == key or k.startswith(f'{key}-') for k in story.editing):
                 write_button = ui.button(icon='refresh' if summary else 'edit_note', on_click=lambda: write()) \
                     .props(f'flat round dense aria-label="{"Write again" if summary else "Write now"}"') \
                     .tooltip('Write again' if summary else 'Write now').mark('summary-write')
         said, bad = _status(item, story)
         ui.label(said).classes('text-sm ' + ('text-negative' if bad else 'muted')).mark('summary-status')
-        if key in story.editing:
-            editor = ui.textarea(value=summary.text if summary else '') \
-                .props('autogrow outlined autofocus').classes('w-full').mark('summary-editor')
-            with ui.row().classes('w-full justify-end gap-2'):
-                ui.button('Cancel', on_click=lambda: done()).props('flat no-caps').mark('summary-cancel')
-                ui.button('Save', icon='check', on_click=lambda: save()).props('unelevated no-caps') \
-                    .mark('summary-save')
-        elif summary is not None:
-            ui.label(summary.text).classes('summary-text').mark('summary-text')
+        if summary is not None:
+            _parts(item, summary, story, edit, done, save)
         elif item.outdated is not None:
             ui.label('Written before its messages changed (it\'s written again):').classes('text-sm muted')
             ui.label(item.outdated.text).classes('summary-text muted').mark('summary-outdated')
         _messages(item, story, whole)
-
-    def edit() -> None:
-        story.editing.add(key)
-        story.refresh()
-
-    def done() -> None:
-        story.editing.discard(key)
-        story.refresh()
-
-    def save() -> None:
-        story.replies.edit_summary(story.conversation_id, exchange, editor.value or '')
-        done()
 
     async def write() -> None:
         if summary is not None and summary.edited and not await confirm(
@@ -121,6 +124,62 @@ def _card(item: StoryItem, story: _Story, *, whole: bool = False) -> None:
         except (ReplyError, ModelError, ValueError) as e:
             ui.notify(f'Not written: {e}', type='negative')
         story.refresh()
+
+
+def _edit_button(on_click) -> None:
+    ui.button(icon='edit', on_click=on_click).props('flat round dense aria-label="Edit"').tooltip('Edit') \
+        .mark('summary-edit')
+
+
+def _request_button(on_click) -> None:
+    ui.button(icon='receipt_long', on_click=on_click) \
+        .props('flat round dense aria-label="Prompt and thinking"').tooltip('Prompt and thinking') \
+        .mark('summary-request')
+
+
+def _parts(item: StoryItem, summary: Summary, story: _Story, edit, done, save) -> None:
+    """Its parts, each under its label (the app's: when, as the header said), to edit; one written before parts,
+    its text, under its first piece's label."""
+    exchange, key = item.exchange, item.exchange.fingerprint
+    if not summary.parts:
+        conversation = story.store.get(story.conversation_id)
+        first = pieces(conversation.messages, exchange)[0] if conversation is not None else None
+        if first is not None:
+            ui.label(first.label).classes('text-xs text-weight-medium muted').mark('summary-label')
+        _text_or_editor(key, summary.text, story, done, lambda text: save(key, text, None))
+        return
+    for number, part in enumerate(summary.parts):
+        which = f'{key}-{number}'
+        with ui.column().classes('w-full gap-0').mark('summary-part', f'summary-part-{number}'):
+            with ui.row().classes('w-full items-center no-wrap gap-1'):
+                ui.label(part.label).classes('text-xs text-weight-medium muted').mark('summary-label')
+                ui.space()
+                if which not in story.editing:
+                    _edit_button(lambda w=which: edit(w))
+                    if which in story.requests:
+                        _request_button(lambda w=which: show_request(story, exchange, w))
+            _text_or_editor(which, part.text, story, done, lambda text, w=which, n=number: save(w, text, n))
+
+
+def _last_request(story: _Story, key: str) -> str | None:
+    """The key of the exchange's last summary request kept (one from before parts, or one of a piece's: the last
+    try, failed, say), if any."""
+    keys = [k for k in story.requests if k == key or k.startswith(f'{key}-')]
+    if len(keys) <= 1:
+        return keys[0] if keys else None
+    made = {k: r.made_at for k in keys if (r := story.store.summary_requests.get(story.conversation_id, k))}
+    return max(made, key=made.get) if made else None
+
+
+def _text_or_editor(which: str, text: str, story: _Story, done, save) -> None:
+    if which not in story.editing:
+        ui.label(text).classes('summary-text').mark('summary-text')
+        return
+    editor = ui.textarea(value=text).props('autogrow outlined autofocus').classes('w-full').mark('summary-editor')
+    with ui.row().classes('w-full justify-end gap-2'):
+        ui.button('Cancel', on_click=lambda: done(which)).props('flat no-caps').mark('summary-cancel')
+        ui.button('Save', icon='check', on_click=lambda: save(editor.value or '')).props('unelevated no-caps') \
+            .mark('summary-save')
 
 
 def _messages(item: StoryItem, story: _Story, whole: bool) -> None:
@@ -158,7 +217,9 @@ class StoryPage:
         c = self.conversation
         page_header('Story so far', subtitle=f'The summaries of "{c.title}"', back=self.chat_path)
         ui.label('The older messages are sent to the AI as these summaries, one per exchange (a message of yours and '
-                 'what the AI wrote after it). Correct one with Edit: yours is kept.').classes('muted -mt-2')
+                 'what the AI wrote after it), in parts where the AI\'s headers are. Each part is said with the day, '
+                 'the time and the place its header gave. Correct one with Edit: yours is kept.') \
+            .classes('muted -mt-2')
 
         @ui.refreshable
         def body() -> None:
@@ -263,10 +324,11 @@ ROLES = {'system': 'Instructions', 'user': 'The exchange, with the summaries bef
 PREFILL_IN = {'answer': 'Prefill: the start of its answer', 'thinking': 'Prefill: the start of its thinking'}
 
 
-def show_request(story: _Story, exchange: Exchange) -> None:
-    """How the exchange's summary was last asked for: the messages sent, the model's thinking (if it showed it), and
-    its answer as it came; each part to copy (to try it elsewhere: tools/ask_llama.py, say)."""
-    request = story.store.summary_requests.get(story.conversation_id, exchange.fingerprint)
+def show_request(story: _Story, exchange: Exchange, key: str) -> None:
+    """How the exchange's summary (one of its parts: by `key`, "<fingerprint>-<n>") was last asked for: the messages
+    sent, the model's thinking (if it showed it), and its answer as it came; each part to copy (to try it elsewhere:
+    tools/ask_llama.py, say)."""
+    request = story.store.summary_requests.get(story.conversation_id, key)
     with ui.context.client.layout, Dialog() as dialog, \
             ui.card().classes('dialog-card summary-dialog').mark('request-dialog'):
         with ui.row().classes('w-full items-center no-wrap'):

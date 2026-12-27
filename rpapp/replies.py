@@ -63,13 +63,15 @@ from pydantic import BaseModel, Field, model_validator
 from .chat_setup import ChatSetup, chat_setup, missing_connection
 from .compaction import CONTEXT as SUMMARY_CONTEXT
 from .compaction import (
-    NARRATOR,
     Exchange,
     StoryItem,
     Summaries,
     Summary,
+    SummaryPart,
     SummaryRequest,
     exchanges,
+    pieces,
+    read_as,
     story,
     summarize,
 )
@@ -87,7 +89,7 @@ from .conversations import ChatMessage, Conversation, ConversationStore
 from .descriptions import without_pictures
 from .lore import Meaning, activate
 from .lorebooks import LoreBook
-from .days import MessageDays, days_of
+from .days import days_of
 from .fields import StateField, fields_of, last_status, starts
 from .memory import (
     DEFAULT_MAX_TOKENS,
@@ -250,18 +252,6 @@ def _read_after_prefill(prefill: str, text: str) -> dict:
             return read_answer(text)
         except MemoryCallError:
             raise first from None
-
-
-def read_as(messages: Sequence[ChatMessage], numbers: Sequence[int], user: str,
-            days: Sequence[MessageDays] | None = None) -> list[str]:
-    """These messages of the chat (by their place in it) as the memory and the summaries read them: "Mira (day 2):
-    text", each with its sender (your persona's name, or Narrator for the AI's: it voices several characters,
-    compaction.py) and the day it starts on (days.py; one that moves to another day partway is sent whole, its day
-    line where it was). `days`: the chat's (days_of()), if known."""
-    days = days if days is not None else days_of(messages[:max(numbers, default=-1) + 1])
-    names = {'user': user, 'assistant': NARRATOR}
-    return [f'{names.get(messages[n].role, "System")} (day {days[n].start}): '
-            f'{without_pictures(messages[n].content).strip()}' for n in numbers]
 
 
 def _take_status(changes: MemoryChanges, notes: list[str], before: MemoryState, fields: Sequence[StateField],
@@ -502,7 +492,8 @@ class Replies:
                               connection=self._connection(setup), books=books, missing_books=missing,
                               preset=chat_preset(setup.preset, self.presets) if self.presets else None,
                               preset_ref=setup.preset, extend=extend, continue_scene=continue_scene, meaning=meaning,
-                              summaries=summaries.texts() if summaries is not None else None, memorized=memorized,
+                              summaries=summaries.texts(conversation.messages) if summaries is not None else None,
+                              memorized=memorized,
                               memory=memory)
         if summaries is not None:
             prompt.report.summaries_problem = summaries.problem
@@ -860,11 +851,11 @@ class Replies:
                 return 0
             for exchange in todo:
                 try:
-                    text = await writer(exchange)
+                    parts = await writer(exchange)
                 except (ModelError, ValueError) as e:
                     self._summary_problem(conversation_id, str(e))
                     return 0
-                if not self._keep_summary(conversation_id, exchange, text):
+                if not self._keep_summary(conversation_id, exchange, parts):
                     return 0
                 done += 1
         # those of exchanges the chat doesn't have any more (edited, deleted, another version chosen): gone
@@ -874,13 +865,15 @@ class Replies:
             if any(key not in current for key in summaries.items):
                 summaries.items = {k: v for k, v in summaries.items.items() if k in current}
                 store.save(summaries)
-            requests = self.conversations.summary_requests
-            requests.delete(conversation_id, [k for k in requests.ids(conversation_id) if k not in current])
+            requests = self.conversations.summary_requests  # (by fingerprint, then "-" and the piece: <fp>-0)
+            requests.delete(conversation_id, [k for k in requests.ids(conversation_id)
+                                              if k.split('-')[0] not in current])
         return done
 
     def _summary_writer(self, conversation: Conversation, settings: Settings):
-        """What writes the summary of one of the conversation's exchanges, with the two before it as context
-        (ReplyError: no connection for it)."""
+        """What writes the summary of one of the conversation's exchanges: a request for each of its pieces (split
+        at the AI's headers: compaction.pieces()), each with the two summaries before it as context (under their
+        labels: day, time and place). ReplyError: no connection for it."""
         character = self.characters.get(conversation.character.id)
         persona = self.personas.get(conversation.persona.id)
         char = (character.name or character.title) if character else conversation.character.title
@@ -888,31 +881,48 @@ class Replies:
         connection = self._summary_connection(settings, character, conversation)
         found = exchanges(conversation.messages)
 
-        async def write(exchange: Exchange) -> str:
+        days = days_of(conversation.messages)
+
+        async def write(exchange: Exchange) -> list[SummaryPart]:
             summaries = self.conversations.summaries.get(conversation.id)
             place = found.index(exchange)
-            before = [summaries.items[e.fingerprint].text for e in found[max(0, place - SUMMARY_CONTEXT):place]
-                      if e.fingerprint in summaries.items]
-            lines = read_as(conversation.messages, range(exchange.start, exchange.end), user)
-            def keep(request: SummaryRequest) -> None:  # (how it was asked for: Story so far shows it)
-                if self.conversations.get(conversation.id) is not None:
-                    self.conversations.summary_requests.save(conversation.id, exchange.fingerprint, request)
+            earlier: list[tuple[str, str]] = []  # (the summaries before, under their labels)
+            for e in found[max(0, place - SUMMARY_CONTEXT):place]:
+                if (summary := summaries.items.get(e.fingerprint)) is not None:
+                    first = None if summary.parts else pieces(conversation.messages, e, days=days)[0]
+                    earlier.extend(summary.labelled(first))
+            parts: list[SummaryPart] = []
+            for number, piece in enumerate(pieces(conversation.messages, exchange, user, days)):
+                said = [*earlier, *((p.label, p.text) for p in parts)][-SUMMARY_CONTEXT:]
+                key = f'{exchange.fingerprint}-{number}'
 
-            return await summarize(lines, before, connection=connection, instructions=settings.compaction.instructions,
-                                   char=char, user=user, pronouns=persona.pronoun_forms if persona else None,
-                                   prefill=settings.compaction.prefill,
-                                   keep_prefill=settings.compaction.keep_prefill, on_request=keep)
+                def keep(request: SummaryRequest, key: str = key) -> None:  # (how it was asked for: Story so far)
+                    if self.conversations.get(conversation.id) is not None:
+                        self.conversations.summary_requests.save(conversation.id, key, request)
+
+                text = await summarize(piece.lines, [f'{label} {text}'.strip() for label, text in said],
+                                       connection=connection, instructions=settings.compaction.instructions,
+                                       char=char, user=user, pronouns=persona.pronoun_forms if persona else None,
+                                       prefill=settings.compaction.prefill,
+                                       keep_prefill=settings.compaction.keep_prefill, on_request=keep)
+                parts.append(SummaryPart(day=piece.day, time=piece.time, place=piece.place, text=text))
+            return parts
 
         return write
 
-    def _keep_summary(self, conversation_id: str, exchange: Exchange, text: str, *, edited: bool = False) -> bool:
-        """Saved (False: the conversation was deleted meanwhile)."""
+    def _keep_summary(self, conversation_id: str, exchange: Exchange, parts: list[SummaryPart] | str, *,
+                      edited: bool = False) -> bool:
+        """Saved: its parts (or, for one from before parts, edited, its text). False: the conversation was deleted
+        meanwhile."""
         if self.conversations.get(conversation_id) is None:
             return False
         summaries = self.conversations.summaries.get(conversation_id)
-        summaries.items[exchange.fingerprint] = Summary(text=text, messages=list(exchange.ids), edited=edited)
+        summaries.items[exchange.fingerprint] = Summary(text=parts, messages=list(exchange.ids), edited=edited) \
+            if isinstance(parts, str) else Summary.of(parts, messages=list(exchange.ids), edited=edited)
         if not edited:
             summaries.problem = ''
+            if self.conversations.summary_requests.get(conversation_id, exchange.fingerprint) is not None:
+                self.conversations.summary_requests.delete(conversation_id, [exchange.fingerprint])  # (before parts)
         self.conversations.summaries.save(summaries)
         return True
 
@@ -929,10 +939,18 @@ class Replies:
                               full_from=report.messages_left_out + report.summarized_messages) if report else {}))
         return items, settings, summaries
 
-    def edit_summary(self, conversation_id: str, exchange: Exchange, text: str) -> None:
-        """Your summary of the exchange: kept, never written again over (unless its messages change)."""
-        if text.strip():
+    def edit_summary(self, conversation_id: str, exchange: Exchange, text: str, part: int | None = None) -> None:
+        """Your summary of the exchange (of one of its parts: `part`, its place): kept, never written again over
+        (unless its messages change). Its label stays the app's."""
+        if not text.strip():
+            return
+        summary = self.conversations.summaries.get(conversation_id).items.get(exchange.fingerprint)
+        if part is None or summary is None or not 0 <= part < len(summary.parts):
             self._keep_summary(conversation_id, exchange, text.strip(), edited=True)
+            return
+        parts = [p.model_copy() for p in summary.parts]
+        parts[part].text = text.strip()
+        self._keep_summary(conversation_id, exchange, parts, edited=True)
 
     async def rewrite_summary(self, conversation_id: str, exchange: Exchange) -> str:
         """The exchange summarized again now (or for the first time), replacing what there was, yours too.
@@ -943,9 +961,9 @@ class Replies:
         if exchange not in exchanges(conversation.messages):
             raise ReplyError('Its messages changed meanwhile: look again.')
         SESSION.set(session_for(conversation_id, 'summary'))
-        text = await self._summary_writer(conversation, self.current_settings())(exchange)
-        self._keep_summary(conversation_id, exchange, text)
-        return text
+        parts = await self._summary_writer(conversation, self.current_settings())(exchange)
+        self._keep_summary(conversation_id, exchange, parts)
+        return '\n\n'.join(p.text for p in parts)
 
     def _summary_connection(self, settings: Settings, character: Character | None,
                             conversation: Conversation) -> Connection:

@@ -89,7 +89,7 @@ async def test_see_summary_edit_and_write_again(tmp_path, fake_model):
         assert (again.text, again.edited) == ('Mira asks; Seraphina answers, again.', False)
         [call] = fake_model.summary_calls
         assert call[1].content.endswith('Mira (day 1): Mira asks question 1.\n\nNarrator (day 1): Seraphina answers 1.')
-        assert '- Summary of 1.' in call[1].content  # (with the one before, for context)
+        assert '- On day 1: Summary of 1.' in call[1].content  # (with the one before, for context: its label too)
 
         # The last messages always go in full.
         last = conversation.messages[-1]
@@ -213,7 +213,7 @@ async def test_prompt_and_thinking(tmp_path, fake_model):
             await user.should_see(marker='request-no-answer')
 
     requests = conversations.summary_requests
-    assert requests.ids(conversation.id) == sorted([found[0].fingerprint, found[1].fingerprint])
+    assert requests.ids(conversation.id) == sorted([found[0].fingerprint + '-0', found[1].fingerprint + '-0'])
     fork = conversations.fork(conversation.id, conversation.messages[-1].id)
     assert requests.ids(fork.id) == requests.ids(conversation.id)
     conversations.delete(fork.id)

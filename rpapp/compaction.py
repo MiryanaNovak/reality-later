@@ -12,7 +12,19 @@ cheap model summarizes it, in the background (replies.py: after each reply, and 
 paragraph, with the two summaries before it to know who "she" is and what "the plan" was. Memories still read the
 messages themselves. In the request, your messages are your persona's (its name), the AI's are Narrator's: the AI
 voices several characters and the world, and the summary names those who act, not the character card. Each with the
-day it starts on, as the memory has them: "Mira (day 2): text" (replies.read_as()).
+day it starts on, as the memory has them: "Mira (day 2): text" (read_as()).
+
+In pieces: an exchange is split at the AI's headers (its day lines, days.py, the same day again too: the prompt's
+Header asks for one at the start of each reply, and another when time passes or the place changes), each piece
+summarized on its own (pieces()). The first header names what's before it too (your message). The app says when each
+happened, from its header, not the model: in the prompt, each part under its label,
+
+    On day 10 at 2:59 PM (Academy Precantatio — Council Chamber Corridor):
+    <its summary>
+
+(the day from the day count; the time and the place as the header gives them, if it does: "2:59 PM", "Location: …").
+A header that gives either is left out of the text summarized. Summaries written before pieces are kept as they are,
+under the label of their exchange's first piece.
 
 Each summary is kept with the fingerprint of the exchange's text (summaries file, below): an exchange edited, or
 with another version of its reply chosen, is summarized again; one whose summary isn't written yet is sent in full.
@@ -34,8 +46,8 @@ than reckoned, they move the cut back: the older ones are written next, right aw
 then the whole chat, as far back as it fits, goes in short.
 
     data/conversations/summaries/<conversation id>.json
-    {"id": "<conversation id>", "items": {"<fingerprint>": {"text": "...", "messages": ["<id>", ...]}, ...},
-     "problem": ""}
+    {"id": "<conversation id>", "items": {"<fingerprint>": {"text": "...", "messages": ["<id>", ...],
+        "parts": [{"day": 10, "time": "2:59 PM", "place": "...", "text": "..."}, ...]}, ...}, "problem": ""}
 """
 from __future__ import annotations
 
@@ -53,6 +65,7 @@ from pydantic import BaseModel, Field
 
 from .conditions import Facts, prepare
 from .connections import GenerationParams, Message, ModelError, Usage, generate_plainly
+from .days import day_lines, days_of
 from .descriptions import without_pictures
 from .macros import fill
 from .storage import JsonStore, StoredModel
@@ -62,6 +75,7 @@ if TYPE_CHECKING:
 
     from .connections import Connection
     from .conversations import ChatMessage
+    from .days import MessageDays
 
 log = logging.getLogger(__name__)
 
@@ -123,17 +137,141 @@ def fingerprint(messages: Sequence[ChatMessage]) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:32]
 
 
+# --- pieces: an exchange split at the AI's headers ------------------------------------------------------------
+
+# In a header: a time of day ("2:59 PM", "14:05", "9.30 am"), and where ("Location: …", "Place: …")
+_TIME = re.compile(r'(?<![\d:.])(\d{1,2})[:.h](\d{2})(?!\d)(?:\s*([AaPp])\.?\s?[Mm]\b\.?)?')
+_PLACE = re.compile(r'\b(?:location|place)\s*:\s*([^\]\n]+)', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """A part of an exchange, summarized on its own: from one of the AI's headers to the next (the first takes in
+    what's before it too: your message, say). When, as its header says: the app's label, not the summary's."""
+    day: int
+    time: str = ''                    # as its header gives it ('2:59 PM'; '': none found)
+    place: str = ''                   # its header's Location ('': none)
+    lines: tuple[str, ...] = ()       # as sent to be summarized: "Mira (day 10): text", the header left out
+
+    @property
+    def label(self) -> str:
+        return label(self.day, self.time, self.place)
+
+
+def label(day: int, time: str = '', place: str = '') -> str:
+    """'On day 10 at 2:59 PM (Academy — Council Chamber Corridor):'"""
+    return f'On day {day}' + (f' at {time}' if time else '') + (f' ({place})' if place else '') + ':'
+
+
+def _header(text: str, start: int) -> tuple[int, str, str]:
+    """The header whose day line starts at `start`: the day line and the lines right after it in brackets
+    ("[Location: …]"). Where it ends, its time, its place (those it gives)."""
+    end = text.find('\n', start)
+    end = len(text) if end < 0 else end
+    while end < len(text):
+        following = text.find('\n', end + 1)
+        following = len(text) if following < 0 else following
+        if not text[end + 1:following].strip().startswith('['):
+            break
+        end = following
+    header = text[start:end]
+    found = _TIME.search(header)
+    time = ''
+    if found:
+        hours, minutes, half = found.groups()
+        time = f'{int(hours)}:{minutes}' + (f' {half.upper()}M' if half else '')
+    place = _PLACE.search(header)
+    return end, time, place.group(1).strip().rstrip('.,;') if place else ''
+
+
+def pieces(messages: Sequence[ChatMessage], exchange: Exchange, user: str = '',
+           days: Sequence[MessageDays] | None = None) -> list[Piece]:
+    """The exchange in pieces, each summarized on its own (and said with its own day, time and place): a new one
+    at each of the AI's headers (its day lines, days.py: the same day again too), but the first, which names the
+    one before it (your message and the start of the reply). A header that gives its time or place is left out of
+    the text sent (the label says it); one that gives neither stays in it. `days`: the chat's (days_of())."""
+    days = days if days is not None else days_of(messages[:exchange.end])
+    names = {'user': user, 'assistant': NARRATOR}
+    done: list[Piece] = []
+    current: dict = {'day': days[exchange.start].start, 'time': '', 'place': '', 'lines': [], 'headed': False}
+
+    def add(sender: str, day: int, text: str) -> None:
+        if text.strip():
+            current['lines'].append(f'{sender} (day {day}): {text.strip()}')
+
+    for number in range(exchange.start, exchange.end):
+        message = messages[number]
+        text = without_pictures(message.content)
+        sender = names.get(message.role, 'System')
+        at, day = 0, days[number].start
+        for where, said in day_lines(text) if message.role == 'assistant' else ():
+            add(sender, day, text[at:where])
+            day = max(day, said)  # (the count only goes forward: days.py)
+            end, time, place = _header(text, where)
+            if current['headed'] and current['lines']:  # (a new piece)
+                done.append(Piece(current['day'], current['time'], current['place'], tuple(current['lines'])))
+                current = {'lines': []}
+            current.update(day=day, time=time, place=place, headed=True)
+            at = end if time or place else where
+        add(sender, day, text[at:])
+    if current['lines'] or not done:
+        done.append(Piece(current['day'], current['time'], current['place'], tuple(current['lines'])))
+    return done
+
+
+def read_as(messages: Sequence[ChatMessage], numbers: Sequence[int], user: str,
+            days: Sequence[MessageDays] | None = None) -> list[str]:
+    """These messages of the chat (by their place in it) as the memory and the summaries read them: "Mira (day 2):
+    text", each with its sender (your persona's name, or Narrator for the AI's: it voices several characters) and the
+    day it starts on (days.py; one that moves to another day partway is sent whole, its day line where it was).
+    `days`: the chat's (days_of()), if known."""
+    days = days if days is not None else days_of(messages[:max(numbers, default=-1) + 1])
+    names = {'user': user, 'assistant': NARRATOR}
+    return [f'{names.get(messages[n].role, "System")} (day {days[n].start}): '
+            f'{without_pictures(messages[n].content).strip()}' for n in numbers]
+
+
 # --- the summaries file ---------------------------------------------------------------------------------
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class Summary(BaseModel):
+class SummaryPart(BaseModel):
+    """A piece of an exchange (pieces()), summarized: when it was, as its header said, and what happened."""
+    day: int = 1
+    time: str = ''
+    place: str = ''
     text: str
+
+    @property
+    def label(self) -> str:
+        return label(self.day, self.time, self.place)
+
+
+class Summary(BaseModel):
+    """An exchange's summary: one per piece (`parts`, each with its day, time and place), or, written before the
+    pieces, one for the whole of it (`text` alone: said with the label of its first piece, labelled())."""
+    text: str = ''        # the parts' texts, one after the other (or the whole exchange's, before parts)
+    parts: list[SummaryPart] = Field(default_factory=list)
     messages: list[str] = Field(default_factory=list)  # the exchange's messages (their ids), when it was summarized
     made_at: datetime = Field(default_factory=_now)
     edited: bool = False  # by you (Story so far): never written again over that, unless the messages change
+
+    @classmethod
+    def of(cls, parts: Sequence[SummaryPart], **more) -> Summary:
+        return cls(text='\n\n'.join(p.text for p in parts), parts=list(parts), **more)
+
+    def labelled(self, first: Piece | None = None) -> list[tuple[str, str]]:
+        """(label, text) for each part; a summary from before parts: its text, with the label of the exchange's
+        first piece (`first`), if known."""
+        if self.parts:
+            return [(p.label, p.text) for p in self.parts]
+        return [(first.label if first is not None else '', self.text)]
+
+    def shown(self, first: Piece | None = None) -> str:
+        """As the prompt has it: each part under its label."""
+        return '\n\n'.join(f'{said}\n{text}' if said else text for said, text in self.labelled(first))
 
 
 class SummaryRequest(StoredModel):
@@ -164,8 +302,20 @@ class Summaries(StoredModel):
     items: dict[str, Summary] = Field(default_factory=dict)
     problem: str = ''  # why the last ones couldn't be written ('' once one is)
 
-    def texts(self) -> dict[str, str]:
-        return {key: summary.text for key, summary in self.items.items()}
+    def texts(self, messages: Sequence[ChatMessage] | None = None) -> dict[str, str]:
+        """Each summary as the prompt has it (Summary.shown()), by its exchange's fingerprint. `messages`: the chat's,
+        for the labels of those written before parts (none without)."""
+        firsts = firsts_of(messages, self) if messages is not None else {}
+        return {key: summary.shown(firsts.get(key)) for key, summary in self.items.items()}
+
+
+def firsts_of(messages: Sequence[ChatMessage], summaries: Summaries) -> dict[str, Piece]:
+    """The first piece of each exchange whose summary is from before parts (for its label), by fingerprint."""
+    old = {key for key, summary in summaries.items.items() if not summary.parts}
+    if not old:
+        return {}
+    days = days_of(messages)
+    return {e.fingerprint: pieces(messages, e, days=days)[0] for e in exchanges(messages) if e.fingerprint in old}
 
 
 class SummaryStore:
@@ -267,8 +417,8 @@ def instructions_of(instructions: str, facts: Facts | None = None) -> str:
 
 def summary_messages(lines: Sequence[str], before: Sequence[str], *, instructions: str, char: str, user: str,
                      pronouns: Sequence[str] | None = None, facts: Facts | None = None) -> list[Message]:
-    """The call: the instructions, then the summaries before (for context) and the exchange, as "Name (day N): text"
-    (replies.read_as()).
+    """The call: the instructions, then the summaries before (for context) and the exchange (a piece of it), as "Name
+    (day N): text" (read_as(), pieces()).
     `facts`: the summary connection's (conditions.py)."""
     system = fill(instructions_of(instructions, facts), char=char, user=user, pronouns=pronouns)
     context = ('What happened just before, already summarized (for context: don\'t repeat it):\n'

@@ -375,7 +375,7 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         assert session_for(conversation.id, 'summary') in fake_model.sessions  # (its calls: their own session)
         [(key, summary)] = summaries.items.items()
         assert summary.text == 'Seraphina tends to Mira.'
-        request = conversations.summary_requests.get(conversation.id, key)  # (how it was asked for: Story so far)
+        request = conversations.summary_requests.get(conversation.id, f'{key}-0')  # (how it was asked: its piece's)
         assert request.messages == call and request.summary == 'Seraphina tends to Mira.'
         assert summary.messages == [conversations.load(conversation.id).messages[0].id]
 
@@ -383,14 +383,16 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
         summaries = await written(conversations, conversation.id, 2)
         second = fake_model.summary_calls[1]
         assert second[1].content.startswith('What happened just before, already summarized (for context: don\'t '
-                                            'repeat it):\n- Seraphina tends to Mira.\n\n')  # (the one before)
+                                            'repeat it):\n- On day 1: Seraphina tends to Mira.\n\n')  # (the one
+        # before, under its label)
         assert second[1].content.endswith('Mira (day 1): Hello.\n\nNarrator (day 1): *Seraphina smiles.* Rest now.')
         messages = conversations.load(conversation.id).messages
         prompt = conversations.prompts.get(conversation.id, messages[-2].id)  # (that reply's)
-        assert [p.content for p in prompt.parts if p.kind == 'summary'] == [HEADER, 'Seraphina tends to Mira.']
+        assert [p.content for p in prompt.parts if p.kind == 'summary'] == [HEADER, 'On day 1:\nSeraphina tends to '
+                                                                                   'Mira.']
         assert prompt.report.summarized_messages == 1
         sent = fake_model.calls[-1]
-        assert sent[0].content.endswith(f'{HEADER}\n\nSeraphina tends to Mira.')
+        assert sent[0].content.endswith(f'{HEADER}\n\nOn day 1:\nSeraphina tends to Mira.')
         assert sent[1].content == 'Hello.'  # (the chat, from the first message not summarized)
 
         # The greeting edited: its summary isn't good any more, another one is written (when the chat opens).
@@ -404,7 +406,8 @@ async def test_summaries_after_each_reply(tmp_path, fake_model):
                 break
         summaries = conversations.summaries.get(conversation.id)
         assert key not in summaries.items and len(summaries.items) == 2  # (the old one: gone)
-        assert conversations.summary_requests.ids(conversation.id) == sorted(summaries.items)  # (its request too)
+        assert conversations.summary_requests.ids(conversation.id) == sorted(f'{k}-0' for k in summaries.items)  # (its
+        # request too: by its piece)
         assert 'worried' in fake_model.summary_calls[2][1].content
 
 
@@ -562,7 +565,7 @@ def test_messages_as_summaries_and_the_memory_read_them():
     """With their sender (your persona's name, or Narrator) and the day each starts on: one that moves to another
     day partway, whole, its day line where it was; one that starts with a day line, on that day."""
     from rpapp.conversations import ChatMessage
-    from rpapp.replies import read_as
+    from rpapp.compaction import read_as
     messages = [ChatMessage(role='assistant', content='*Seraphina kneels beside Mira.* ![a](pictures/a.png)'),
                 ChatMessage(role='user', content='  I keep watch.  '),
                 ChatMessage(role='assistant', content='*The fire burns low.*\n\nDay 2 — Dawn\n*Wren wakes you.*'),
