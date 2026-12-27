@@ -23,7 +23,8 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
                   those (all but the ones always included, and those at
                   a depth) leave the lore and memory blocks for there.
     final         the prompt's final instructions, then its modules',   system
-                  then the day count: the day, and how to mark it
+                  then the header: the day, and how the AI opens its
+                  reply with it, the time and the place
                   (presets.DAY_INSTRUCTION, days.py; not to extend a reply),
                   then, when the character has fields in the status
                   line, how to end the reply with it (the prompt's Status
@@ -358,7 +359,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     char = (character.name or character.title) if character else conversation.character.title
     user = (persona.name or persona.title) if persona else conversation.persona.title
     pronouns = persona.pronoun_forms if persona else None  # (for {{sub}}, {{obj}}...: macros.py)
-    day = current_day(conversation.messages)  # (for {{day}}, the day instruction and lore: days.py)
+    day = current_day(conversation.messages)  # (for {{day}}, the header and lore: days.py)
 
     facts = Facts.of(connection)  # (for the conditions in what you wrote: conditions.py)
     problems: list[str] = []      # their mistakes: the reply isn't sent (replies.py)
@@ -415,8 +416,8 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
         add('final', written(module.final_instructions, MODULE_FINAL.format(module.name)),
             MODULE_FINAL.format(module.name))
     if not extend:  # the day, and how to mark it (days.py): the prompt's, or the default
-        text = written(preset.day_instruction, f'Day count{label}') if preset else ''
-        add('final', text or filled(DAY_INSTRUCTION), f'Day count{label}' if text else 'Day count')
+        text = written(preset.day_instruction, f'Header{label}') if preset else ''
+        add('final', text or filled(DAY_INSTRUCTION), f'Header{label}' if text else 'Header')
     fields = fields_of(character)  # (what the memory keeps about you: the card's, or the defaults)
     if not extend and (in_status := status_fields(fields)):  # (the card's fields in the status line: fields.py)
         text = written(preset.status_instruction, f'Status line{label}') if preset else ''

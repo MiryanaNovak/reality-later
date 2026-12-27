@@ -6,11 +6,12 @@ starts with the day in its message ("day lines"):
     Day 4 — Rooftop, Western Arcadia — Early Evening
     **Day 5**
     [Day 6 | The market]
+    [Day 7, 08:15 AM, March 3rd, 1890][Weather: light rain]
 
 "Day" and a number at the start of a line (markup before it is fine: # > * _ ` ~ [ ( and dashes), then nothing but
 markup to the end of the line, or a separator (— – - | : , . ·) and anything. "Day 7 will be the full moon" isn't
-one: after the number come words. The prompt asks the AI to start every reply with one, and to write another where
-a new day begins (presets.DAY_INSTRUCTION, prompts.py).
+one: after the number come words. The prompt asks the AI to open every reply with a header that starts with one,
+and to write another where the time or the place changes (presets.DAY_INSTRUCTION, the prompt's Header: prompts.py).
 
 The count only goes forward: a day line with an earlier day, or the same one, changes nothing, and a message with
 none stays on the day it starts on. Your messages never move it (a "Day 4" line you write is plain text): they're

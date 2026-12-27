@@ -241,7 +241,7 @@ def test_in_a_reply_prompt():
     glm = OpenRouterConnection(name='GLM', model='z-ai/glm-5.4', reasoning_effort='high')
     prompt = build_prompt(conversation, character=character, persona=persona, settings=settings, preset=preset,
                           connection=glm)
-    sent = {p.kind: p.content for p in prompt.parts if p.source != 'Day count'}  # (the day count: days.py)
+    sent = {p.kind: p.content for p in prompt.parts if p.source != 'Header'}  # (the day count: days.py)
     assert sent['instructions'] == 'Intro.\n\nGLM-specific instructions.\n\nOutro.'
     assert sent['final'] == 'Format:\n- thoughts in ~tildes~'
     assert 'prefill' not in sent and prompt.report.text_problems == []
@@ -250,7 +250,7 @@ def test_in_a_reply_prompt():
     prompt = build_prompt(conversation, character=character, persona=persona, settings=settings, preset=preset,
                           connection=kimi)
     assert prompt.report.prefill == 'Seraphina thinks first:'
-    assert [p.content for p in prompt.parts if p.kind == 'final' and p.source != 'Day count'] == \
+    assert [p.content for p in prompt.parts if p.kind == 'final' and p.source != 'Header'] == \
         ['Format:\n- thoughts in *stars*']
 
     preset.instructions = 'Hi.\n@if model.familly == "glm"\nGLM.\n@endif'

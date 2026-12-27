@@ -125,7 +125,7 @@ def test_prompt():
     assert [(p.kind, p.role) for p in prompt.parts] == [
         ('instructions', 'system'), ('scenario', 'system'), ('persona', 'system'),
         ('start', 'user'), ('message', 'assistant'), ('message', 'user'), ('final', 'system'), ('final', 'system')]
-    assert [p.source for p in prompt.parts[-2:]] == ['Final instructions (Careful)', 'Day count']  # (days.py)
+    assert [p.source for p in prompt.parts[-2:]] == ['Final instructions (Careful)', 'Header']  # (days.py)
     messages = prompt.messages()
     assert [m.role for m in messages] == ['system', 'user', 'assistant', 'user', 'system']
     assert messages[0].content == (
@@ -475,7 +475,7 @@ async def test_prompt_view_shows_lore_and_what_is_sent(tmp_path, fake_model):
         await user.should_see(marker='prompt-message-0')
         prompt = conversations.prompts.get(conversation.id, mine.id)
         assert [m.role for m in prompt.messages()] == ['system', 'user', 'assistant', 'user', 'system']
-        assert prompt.messages()[-1].content.startswith('Beasts of the dark.\n\nIt is day 1 of the story.')
+        assert prompt.messages()[-1].content.startswith('Beasts of the dark.\n\nHEADER\n')
 
 
 def test_clean():

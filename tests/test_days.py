@@ -23,6 +23,7 @@ from rpapp.ui.app import build_root
     ('Day 4 - dusk', 4), ('Day 4 – dusk', 4), ('Day 4 · dusk', 4),
     ('**Day 5**', 5), ('*Day 5*', 5), ('## Day 5', 5), ('> Day 5', 5), ('`Day 5`', 5), ('— Day 5 —', 5),
     ('[Day 6 | The market]', 6), ('(Day 6)', 6), ('- Day 6', 6), ('  Day 6  ', 6), ('Day 06', 6),
+    ('[Day 7, 08:15 AM, March 3rd, 1890][Weather: light rain]', 7),  # (the default header's)
 ])
 def test_day_lines(line, day):
     assert day_lines(line) == ((0, day),)
@@ -105,28 +106,29 @@ def prompt_of(c: Conversation, **kw):
 
 
 def day_part(prompt):
-    return [p for p in prompt.parts if p.source.startswith('Day count')]
+    return [p for p in prompt.parts if p.source.startswith('Header')]
 
 
 def test_the_day_instruction():
     c = chat_of(('assistant', 'Day 2\nMorning.'), ('user', 'Hi.'))
     [part] = day_part(prompt_of(c))  # (no prompt chosen: the default all the same)
-    assert (part.kind, part.role, part.source) == ('final', 'system', 'Day count')
+    assert (part.kind, part.role, part.source) == ('final', 'system', 'Header')
     assert part.content == DAY_INSTRUCTION.replace('{{day}}', '2')
-    assert part.content.startswith('It is day 2 of the story. Start your reply with a line that begins with "Day 2"')
+    assert part.content.startswith('HEADER\nMandatory: every in-character response opens with this exact header')
+    assert '\n[Day 2, HH:MM AM/PM, Month Day(st/nd/rd/th), Year][Weather: <climate>]\n' in part.content
 
     preset = new_preset('Story')
     preset.final_instructions = 'One paragraph.'
     preset.day_instruction = '// mine\nToday: day {{day}}. Begin with "Day {{day}}".'
     prompt = prompt_of(c, preset=preset)
     assert [(p.source, p.content) for p in prompt.parts if p.kind == 'final'] == [
-        ('Final instructions (Story)', 'One paragraph.'), ('Day count (Story)', 'Today: day 2. Begin with "Day 2".')]
+        ('Final instructions (Story)', 'One paragraph.'), ('Header (Story)', 'Today: day 2. Begin with "Day 2".')]
     preset.day_instruction = '/* none for now */'  # (nothing left of it: the default)
     assert day_part(prompt_of(c, preset=preset))[0].content == DAY_INSTRUCTION.replace('{{day}}', '2')
 
     # To continue the scene too; not to extend a reply, which goes on from its middle
     c.add('assistant', 'Day 3\nAnother.')
-    assert day_part(prompt_of(c, continue_scene=True))[0].content.startswith('It is day 3')
+    assert '[Day 3, HH:MM' in day_part(prompt_of(c, continue_scene=True))[0].content
     assert day_part(prompt_of(c, extend='instruction')) == [] and day_part(prompt_of(c, extend='prefill')) == []
 
 
@@ -163,8 +165,8 @@ async def test_the_prompt_view_without_a_prompt_chosen():
     async with user_simulation(dialog(prompt)) as user:
         await user.open('/')
         user.find(marker='show').click()
-        await user.should_see('No prompt is chosen in Settings › Chat: no instructions were sent, but the day '
-                              'count\'s.')
+        await user.should_see('No prompt is chosen in Settings › Chat: no instructions were sent, but the '
+                              'header\'s.')
 
 
 # --- the chat ------------------------------------------------------------------------------------
@@ -202,7 +204,7 @@ async def test_dividers_in_the_chat(chat_page, fake_model):
     fake_model.replies = [Reply(text='Day 2\n\n*She waves.*')]  # (an earlier day: nothing)
     await send(user, 'Hi.')
     assert days_shown(user) == [('Day 1', False), ('Day 2', False), ('Day 3', True)]
-    assert fake_model.calls[-1][-1].content.startswith('It is day 3 of the story.')
+    assert '[Day 3, HH:MM' in fake_model.calls[-1][-1].content
 
     # An edit moves the days, its own and those after it
     first_reply = store.load(conversation.id).messages[2]
@@ -234,7 +236,7 @@ async def test_the_prompts_page_has_it(tmp_path):
         store = preset_store(tmp_path)
         [preset] = store.list()
         await user.open(f'/prompts/{preset.id}')
-        await user.should_see('Day count')
+        await user.should_see('Header')
         field = the(user, 'day-instruction')
         assert field.value == '' and field.props['placeholder'] == DAY_INSTRUCTION
         field.set_value('Day {{day}}: say so first.')

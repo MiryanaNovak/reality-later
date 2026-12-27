@@ -177,15 +177,16 @@ class PresetsSection:
                            placeholder=f'For example: {STARTER_FINAL}').props('stack-label')
             ui.label('At the very end of the prompt, right after the chat. Models follow what comes last '
                      'the most: keep it short, about what to write now.').classes('text-sm muted -mt-2')
-            form.long_text(preset, 'day_instruction', 'Day count', min_height='4rem', comments=True,
+            form.long_text(preset, 'day_instruction', 'Header', min_height='4rem', comments=True,
                            placeholder=DAY_INSTRUCTION).props('stack-label').mark('day-instruction')
             ui.label('Right after the final instructions (and the modules\'), with every reply and continued scene: '
-                     'the day the story is on ({{day}}), and how the AI marks it. The chat counts the days from the '
-                     'lines starting with "Day" and a number in the AI\'s messages, and shows them. Leave it empty '
-                     'for the one shown greyed.').classes('text-sm muted -mt-2')
+                     'the header the AI opens its replies with. It keeps the day count, the day the story is on '
+                     '({{day}}), and also the time and the place. The chat counts the days from the lines starting '
+                     'with "Day" and a number in the AI\'s messages ("[Day 3, ..." too), and shows them. Leave it '
+                     'empty for the one shown greyed.').classes('text-sm muted -mt-2')
             form.long_text(preset, 'status_instruction', 'Status line', min_height='4rem', comments=True,
                            placeholder=STATUS_INSTRUCTION).props('stack-label').mark('preset-status')
-            ui.label('Right after the day count, when the character has fields "in the status line" (its editor › '
+            ui.label('Right after the header, when the character has fields "in the status line" (its editor › '
                      'Tracked about {{user}}): how the AI ends its replies with their values. The app fills '
                      '{{status}} with those fields, as the line gives them ("HP: … · Gold: …"); the memory takes the '
                      'values from the last line it reads. Leave it empty for the one shown greyed.') \

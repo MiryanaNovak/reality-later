@@ -75,15 +75,15 @@ def test_in_the_prompt():
         ('instructions', 'Instructions of the module "Combat"', 'Fights are fast, Mira.'),  # (right after: appended)
         ('final', 'Final instructions (Noir)', 'One paragraph.'),
         ('final', 'Final instructions of the module "Combat"', 'End on a blow.'),
-        ('final', 'Day count', DAY_INSTRUCTION.replace('{{day}}', '1')),  # (after the modules': days.py)
+        ('final', 'Header', DAY_INSTRUCTION.replace('{{day}}', '1')),  # (after the modules': days.py)
     ]  # (Blank, all spaces: left out)
     assert prompt.report.modules == ['Combat', 'Blank']
     sent = prompt.messages()
     assert sent[0].content.startswith('Short sentences, Seraphina.\n\nFights are fast, Mira.\n\n')  # (one message)
-    assert sent[-1].content.startswith('One paragraph.\n\nEnd on a blow.\n\nIt is day 1 of the story.')
+    assert sent[-1].content.startswith('One paragraph.\n\nEnd on a blow.\n\nHEADER\n')
 
     turned = prompt_of({'combat01': False, 'romance1': True})
-    kept = [p.content for p in turned.parts if p.kind in ('instructions', 'final') and p.source != 'Day count']
+    kept = [p.content for p in turned.parts if p.kind in ('instructions', 'final') and p.source != 'Header']
     assert kept == ['Short sentences, Seraphina.', 'Slow burn.', 'One paragraph.']  # (its final: only spaces)
 
 

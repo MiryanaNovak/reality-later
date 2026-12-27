@@ -7,9 +7,9 @@
       "description": "For long chats ...",              <- only for you: what it's for (shown in the list)
       "instructions": "You are {{char}} ...",            <- at the start of the prompt
       "final_instructions": "Write {{char}}'s next reply ...", <- at the very end, after the chat
-      "day_instruction": "",                           <- right after them: the day count ('' = the default)
+      "day_instruction": "",                           <- right after them: the header ('' = the default)
       "memory_section": "",                            <- the memory, before the chat ('' = the default)
-      "status_instruction": "",                        <- after the day count: the status line ('' = the default)
+      "status_instruction": "",                        <- after the header: the status line ('' = the default)
       "extend_instruction": "",                        <- hidden, to extend the last reply ('' = the default)
       "continue_instruction": "",                      <- hidden, to continue the scene ('' = the default)
       "prefill": "",                                   <- the start of every reply, written for the AI ('' = none)
@@ -25,13 +25,15 @@ are as `on_by_default` says) adds its instructions after the prompt's instructio
 the final ones (prompts.py), and its memory instructions to the memory's own, when the memory is written
 (memory.py). Those empty, or only spaces, are left out.
 
-The day count (days.py): every chat counts the days of its story, and the AI moves it with day lines. The day
-instruction, right after the final instructions (and those of the modules), tells the AI the day and asks it to
-start its reply with it: the prompt's, or DAY_INSTRUCTION when it has none (or only comments). With every reply and
-continued scene; not to extend a reply (it goes on from its middle).
+The header (Header, in the prompt's editor; day_instruction, in its file): every chat counts the days of its story
+(days.py), and the AI moves the count with day lines. The header instruction, right after the final instructions (and
+those of the modules), tells the AI the day ({{day}}) and asks it to open its reply with a header that gives it,
+with the time and the place: the prompt's, or DAY_INSTRUCTION when it has none (or only comments). A header line
+starting with "[Day N, ..." is a day line. With every reply and continued scene; not to extend a reply (it goes on
+from its middle).
 
 The status line (fields.py): when the character's card has fields in the status line, the status instruction, right
-after the day count, asks the AI to end its reply with their values ({{status}}: those fields, filled by the app):
+after the header, asks the AI to end its reply with their values ({{status}}: those fields, filled by the app):
 the prompt's, or fields.STATUS_INSTRUCTION when it has none (or only comments). Not to extend a reply either.
 
 The memory (memory.py), with it on: before the chat, where things stood before it, and what the last messages
@@ -72,11 +74,14 @@ STARTER_FINAL = (
     'Write only {{char}}\'s next reply, in 2 to 4 paragraphs. Never write {{user}}\'s words or actions.'
 )
 # Right after the final instructions: the day, and how to mark it (days.py). {{day}}: the day the story is on
-DAY_INSTRUCTION = (
-    'It is day {{day}} of the story. Start your reply with a line that begins with "Day {{day}}", then, if you '
-    'like, a dash and the place and the time of day. When a new day begins in your reply, mark where with a line '
-    'that begins with "Day" and its number. Days only go forward.'
-)
+DAY_INSTRUCTION = '''\
+HEADER
+Mandatory: every in-character response opens with this exact header, as plain text, before anything else:
+
+[Day {{day}}, HH:MM AM/PM, Month Day(st/nd/rd/th), Year][Weather: <climate>]
+[Location: <Current Location>]
+
+~30+ minutes pass or location changes within a response → insert an updated header at that point'''
 # Sent, hidden, after the reply to extend, by connections that extend replies with an instruction
 EXTEND_INSTRUCTION = (
     '[Continue your last message from exactly where it stopped. Don\'t repeat any of it: write only what '
@@ -112,9 +117,9 @@ class PromptPreset(StoredModel):
     description: str = ''         # only for you: what it's for (shown in the list)
     instructions: str = ''        # at the start of the prompt: the tone and the rules of the chat
     final_instructions: str = ''  # at the very end, right after the chat: what to write now
-    day_instruction: str = ''     # right after them: the day, and how to mark it ('' = DAY_INSTRUCTION)
+    day_instruction: str = ''     # right after them: the header, with the day ('' = DAY_INSTRUCTION)
     memory_section: str = ''      # the memory, before the chat: how it's put ('' = memory.MEMORY_SECTION)
-    status_instruction: str = ''  # after the day count, with fields in the status line ('' = STATUS_INSTRUCTION)
+    status_instruction: str = ''  # after the header, with fields in the status line ('' = STATUS_INSTRUCTION)
     extend_instruction: str = ''  # hidden, to extend the last reply ('' = EXTEND_INSTRUCTION)
     continue_instruction: str = ''  # hidden, to continue the scene ('' = CONTINUE_INSTRUCTION)
     prefill: str = ''             # the start of every reply, for the AI to go on with ('' or spaces: none)

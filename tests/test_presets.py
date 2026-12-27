@@ -66,7 +66,7 @@ def test_the_prompt_says_which_one_it_used():
     settings.chat.preset = PresetRef(id=preset.id, name='Terse')
     prompt = build_prompt(c, character=character, persona=persona, settings=settings, preset=preset)
     sources = [p.source for p in prompt.parts if p.kind in ('instructions', 'final')]
-    assert sources == ['Instructions (Terse)', 'Final instructions (Terse)', 'Day count'] and \
+    assert sources == ['Instructions (Terse)', 'Final instructions (Terse)', 'Header'] and \
         prompt.report.preset == 'Terse'  # (its day instruction: the default, days.py)
     assert prompt.parts[0].content == 'You are Seraphina.'
 

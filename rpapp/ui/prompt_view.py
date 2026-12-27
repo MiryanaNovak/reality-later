@@ -65,8 +65,9 @@ def share_of(part: PromptPart, *, in_chat: bool = False) -> str:
 
 
 def _day_count(part: PromptPart) -> bool:
-    """The day count's instruction (prompts.py: with the final instructions, whatever the prompt)."""
-    return part.kind == 'final' and part.source.startswith('Day count')
+    """The header's instruction, with the day count (prompts.py: with the final instructions, whatever the
+    prompt)."""
+    return part.kind == 'final' and part.source.startswith('Header')
 
 
 def chat_start(prompt: Prompt) -> int:
@@ -170,7 +171,7 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
                      'sent. Choose another there.').classes('text-sm text-negative').mark('missing-preset')
         elif not r.preset and not any(part.kind in ('instructions', 'final') and not _day_count(part)
                                       for part in prompt.parts):
-            but = ', but the day count\'s' if any(_day_count(part) for part in prompt.parts) else ''
+            but = ', but the header\'s' if any(_day_count(part) for part in prompt.parts) else ''
             ui.label(f'No prompt is chosen in Settings › Chat: no instructions were sent{but}.').classes('text-sm') \
                 .mark('no-preset')
         if r.modules:

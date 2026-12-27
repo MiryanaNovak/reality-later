@@ -227,7 +227,7 @@ def test_the_cut_with_the_memory():
 
     # A smaller room: those it hasn't read kept in past the cut, as far as they fit (the room kept for the memory)
     behind = report(10, context=2_500)
-    assert (behind.messages_left_out, behind.memory_kept, behind.memory_gap) == (11, 5, 1)  # (one doesn't fit)
+    assert (behind.messages_left_out, behind.memory_kept, behind.memory_gap) == (11, 4, 1)  # (one doesn't fit)
     backlog = report(0, context=2_500)  # (a chat that had left messages out before)
     assert (backlog.messages_left_out, backlog.memory_gap, backlog.memory_wanted) == (11, 11, 23)
     assert report(23, context=2_500).messages_left_out == 23 and report(23, context=2_500).memory_gap == 0
@@ -377,8 +377,9 @@ def test_the_request():
     assert 'has nothing on them.\n\nRecord every wound.\n\nEXTRACTION PROCEDURE' in system and 'for me' not in system  # (a
     # module's: its comments out, after the fields)
     assert 'Maintain at most 8 open plotlines.' in system
-    assert system.endswith('Keep reasoning brief. Do not draft, rewrite or review candidate JSON entries during '
-                           'reasoning. Write the entries directly in the final answer.\n\n'
+    assert system.endswith('EXTRACTION PROCEDURE\n\nApply each category\'s rules independently.\nUse the stated '
+                           'defaults for ambiguous cases.\nMinor omissions are preferable to speculation.\nKeep '
+                           'reasoning brief and write the JSON only once.\n\n'
                            'Answer with JSON only, in this shape:\n\n'
                            '{"events": [{"day": 2, "text": "...", "title": "..."}],\n'
                            ' "people": [{"id": null, "name": "...", "text": "...", "keys": ["..."]}],\n'

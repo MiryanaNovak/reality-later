@@ -66,7 +66,7 @@ def test_what_comes_and_goes_just_before_the_last_message():
         ('lore', 'Lore: World › Mood'),        # (at a depth: where it was)
         ('lore', 'Lore: World › Forest'),      # (comes and goes: just before the last message)
         ('message', 'Mira'),
-        ('final', 'Day count')]                # (the day: days.py)
+        ('final', 'Header')]                # (the day: days.py)
     uses = {u.entry: u.placement for u in p.report.lore}
     assert uses == {'Rule': 'with the background', 'Forest': 'just before the last message',
                     'Mood': 'in the chat, 1 message from the end, as system'}

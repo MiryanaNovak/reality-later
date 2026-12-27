@@ -46,7 +46,7 @@ def test_lore_placement():
         ('lore', 'Lore: Eldoria › Mood'),     # depth 1: before the last message
         ('message', 'Mira'),
         ('lore', 'Lore: Eldoria › Voice'),    # depth 0: after it, as the assistant
-        ('final', 'Day count'),               # (the day: days.py)
+        ('final', 'Header'),               # (the day: days.py)
     ]
     assert prompt.parts[-2].role == 'assistant'
     report = prompt.report

@@ -166,7 +166,7 @@ def test_in_the_prompt():
 
     prompt = build()
     final = [p for p in prompt.parts if p.kind == 'final']
-    assert [p.source for p in final] == ['Day count', 'Status line']
+    assert [p.source for p in final] == ['Header', 'Status line']
     assert final[1].content == STATUS_INSTRUCTION.replace('{{status}}', 'HP: … · Gold: … · Cursed: yes or no')
     assert 'Status line' not in [p.source for p in build(extend='instruction').parts]
     preset = new_preset('Mine')
@@ -199,9 +199,9 @@ async def test_the_memory_takes_the_last_status_line(tmp_path, fake_model, memor
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'I cross the river.')
         sent = fake_model.calls[-1]
-        day, status = sent[-1].content.split('\n\n')  # (the final parts: one message)
-        assert day.startswith('It is day 1') and status.startswith('End your reply with a status line, alone on its '
-                                                                   'last line: [HP: … · Gold: …]')
+        header, status = sent[-1].content.rsplit('\n\n', 1)  # (the final parts: one message)
+        assert header.startswith('HEADER\n') and '[Day 1, HH:MM' in header
+        assert status.startswith('End your reply with a status line, alone on its last line: [HP: … · Gold: …]')
         memory = next(m.content for m in sent if m.content.startswith('Where things stood'))
         assert 'Mira:\n- HP: 20\n- Gold: 5\n- Spells: (not known yet)' in memory
         await memory_settled(conversations, conversation.id, 1)
