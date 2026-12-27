@@ -64,6 +64,26 @@ def test_what_a_header_gives():
     assert label(5) == 'On day 5:' and label(5, place='Here') == 'On day 5 (Here):'
 
 
+def test_a_header_after_the_ais_words():
+    """A header names what's before it only when that's your message alone. A reply that ends with one: nothing
+    after it, nothing of it (and the reply's start keeps its own header). A reply that forgot to open with one: its
+    start keeps the day alone, not the time of a header written after it."""
+    def split(text: str):
+        messages = chat(('assistant', '[Day 10, 2:00 PM][Location: Hall]\nEarlier.'), ('user', 'Go on.'),
+                        ('assistant', text))
+        return [(p.label, p.lines) for p in pieces(messages, exchanges(messages)[1], 'Mira')]
+
+    trailing = '\n\n[Day 10, 3:06 PM][Location: Gardens]\n'
+    assert split('[Day 10, 2:59 PM][Location: Corridor]\nShe nods.' + trailing) == [
+        ('On day 10 at 2:59 PM (Corridor):', ('Mira (day 10): Go on.', 'Narrator (day 10): She nods.'))]
+    assert split('She nods.' + trailing) == [('On day 10:', ('Mira (day 10): Go on.', 'Narrator (day 10): She nods.'))]
+    assert split('She nods.' + trailing + 'They walk.') == [
+        ('On day 10:', ('Mira (day 10): Go on.', 'Narrator (day 10): She nods.')),
+        ('On day 10 at 3:06 PM (Gardens):', ('Narrator (day 10): They walk.',))]
+    messages = chat(('assistant', '[Day 10, 3:06 PM]'), ('user', 'Hi.'), ('assistant', 'Hello.'))  # (the greeting:
+    assert pieces(messages, exchanges(messages)[0])[0].label == 'On day 10 at 3:06 PM:'  # only a header, one piece)
+
+
 def test_in_the_prompt_and_from_before():
     """Each part under its label; one written before parts, under the label of its exchange's first piece."""
     messages = chat(('assistant', '[Day 1, 7:00 AM][Location: Camp]\nDawn.'), ('user', 'Hi.'), ('assistant', REPLY))

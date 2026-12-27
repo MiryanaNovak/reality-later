@@ -187,17 +187,21 @@ def _header(text: str, start: int) -> tuple[int, str, str]:
 def pieces(messages: Sequence[ChatMessage], exchange: Exchange, user: str = '',
            days: Sequence[MessageDays] | None = None) -> list[Piece]:
     """The exchange in pieces, each summarized on its own (and said with its own day, time and place): a new one
-    at each of the AI's headers (its day lines, days.py: the same day again too), but the first, which names the
-    one before it (your message and the start of the reply). A header that gives its time or place is left out of
-    the text sent (the label says it); one that gives neither stays in it. `days`: the chat's (days_of())."""
+    at each of the AI's headers (its day lines, days.py: the same day again too). The first names what's before it
+    when that's only your message (a reply that opens with its header); after the AI's own words (a reply that
+    forgot to open with one), it starts a piece of its own, and those words keep the day alone. A piece with nothing
+    in it (a reply that ends with a header) is left out. A header that gives its time or place is left out of the
+    text sent (the label says it); one that gives neither stays in it. `days`: the chat's (days_of())."""
     days = days if days is not None else days_of(messages[:exchange.end])
     names = {'user': user, 'assistant': NARRATOR}
     done: list[Piece] = []
-    current: dict = {'day': days[exchange.start].start, 'time': '', 'place': '', 'lines': [], 'headed': False}
+    current: dict = {'day': days[exchange.start].start, 'time': '', 'place': '', 'lines': [], 'headed': False,
+                     'theirs': False}
 
     def add(sender: str, day: int, text: str) -> None:
         if text.strip():
             current['lines'].append(f'{sender} (day {day}): {text.strip()}')
+            current['theirs'] = current['theirs'] or sender != names['user']
 
     for number in range(exchange.start, exchange.end):
         message = messages[number]
@@ -208,9 +212,9 @@ def pieces(messages: Sequence[ChatMessage], exchange: Exchange, user: str = '',
             add(sender, day, text[at:where])
             day = max(day, said)  # (the count only goes forward: days.py)
             end, time, place = _header(text, where)
-            if current['headed'] and current['lines']:  # (a new piece)
+            if current['lines'] and (current['headed'] or current['theirs']):  # (a new piece)
                 done.append(Piece(current['day'], current['time'], current['place'], tuple(current['lines'])))
-                current = {'lines': []}
+                current = {'lines': [], 'theirs': False}
             current.update(day=day, time=time, place=place, headed=True)
             at = end if time or place else where
         add(sender, day, text[at:])
