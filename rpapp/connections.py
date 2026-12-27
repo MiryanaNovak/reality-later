@@ -75,11 +75,38 @@ class Message(BaseModel):
     content: str
 
 
+Effort = Literal['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+EFFORTS: tuple[str, ...] = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')  # (the least first)
+
+
+class ModelReasoning(BaseModel):
+    """How a model thinks, as OpenRouter's model list says (its "reasoning": supported_efforts, default_effort,
+    default_enabled, mandatory): which reasoning efforts its connection offers (ui/connection_editors.py)."""
+    model: str = ''                    # the model it's about (the connection's may have changed since)
+    thinks: bool = True                # False: it doesn't think (no effort to set)
+    efforts: list[str] | None = None   # those it takes, the least first ('none' not among them); None: any; []: none
+    default: str | None = None         # its effort unless told (None: not said)
+    default_on: bool | None = None     # whether it thinks unless told (None: not said)
+    mandatory: bool = False            # it always thinks: "none" is refused
+
+    def takes(self, effort: str | None) -> bool:
+        """Whether it takes this effort as it is (None, the model's default: always). Another, OpenRouter changes
+        to the nearest it takes; "none", for a model that must think, fails."""
+        if effort is None:
+            return True
+        if not self.thinks:
+            return False
+        if effort == 'none':
+            return not self.mandatory
+        return self.efforts is None or effort in self.efforts
+
+
 class ModelInfo(BaseModel):
     """One entry of a provider's model list (for a model picker in the UI)."""
     id: str
     name: str = ''
     context_length: int | None = None
+    reasoning: ModelReasoning | None = None  # how it thinks, where the list says (OpenRouter's); None: not known
 
 
 class ModelError(Exception):
@@ -345,11 +372,15 @@ class OpenAIStyleConnection(Connection):
                 except ValueError as e:
                     raise ModelError(f'{response.url} did not return a model list') from e
             for m in page.get('data') or []:
-                context = m.get('context_length') or (m.get('top_provider') or {}).get('context_length')
-                models.append(ModelInfo(id=m['id'], name=m.get('name') or m['id'], context_length=context))
+                models.append(self._model_info(m))
             next_link = (page.get('links') or {}).get('next')
             path = str(response.url.join(next_link)) if next_link else None
         return sorted(models, key=lambda m: m.name.lower())
+
+    def _model_info(self, m: dict[str, Any]) -> ModelInfo:
+        """An entry of the model list, as it comes."""
+        context = m.get('context_length') or (m.get('top_provider') or {}).get('context_length')
+        return ModelInfo(id=m['id'], name=m.get('name') or m['id'], context_length=context)
 
     # -- plumbing ----------------------------------------------------------
 
@@ -451,15 +482,63 @@ class OpenRouterConnection(OpenAIStyleConnection):
     provider: ProviderPreferences = Field(default_factory=ProviderPreferences)
     # For models that think before answering. None = the model's default.
     # The thinking text itself isn't passed on by stream(), only the answer.
-    reasoning_effort: Literal['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None
+    reasoning_effort: Effort | None = None
+    # How its model thinks, from the model list (when picked from it, and checked again as its settings open): the
+    # efforts its settings offer. For another model (typed since): not known (reasoning_info()).
+    model_reasoning: ModelReasoning | None = None
     # How the app appears in your OpenRouter activity and its public rankings ('' = APP_NAME).
     app_name: str = ''
     app_url: str = ''
 
+    @property
+    def reasoning_info(self) -> ModelReasoning | None:
+        """How its model thinks, if known (model_reasoning, if it's about this model)."""
+        info = self.model_reasoning
+        return info if info is not None and info.model == self.model else None
+
     def reasoning_on(self, *, background: bool = False) -> bool:
-        # (its reasoning effort set; left to the model's default, it isn't known: false. Background work asks for
-        # none first: generate_plainly())
-        return not background and self.reasoning_effort not in (None, 'none')
+        # (its reasoning effort set; left to the model's default: on if the model list says so, else not known:
+        # false. Background work asks for none first, which only models that must think refuse: generate_plainly())
+        info = self.reasoning_info
+        if info is not None and not info.thinks:
+            return False
+        if background:
+            return info is not None and info.mandatory
+        if self.reasoning_effort is None:
+            return bool(info is not None and (info.mandatory or info.default_on))
+        return self.reasoning_effort != 'none' or bool(info is not None and info.mandatory)
+
+    def plain_efforts(self) -> list[str | None]:
+        """The efforts background work tries, in turn, until one isn't refused (generate_plainly()): none, else as
+        little as can be, else the model's default. Known: only those it takes."""
+        info = self.reasoning_info
+        if info is None:
+            return ['none', 'minimal', None]
+        if not info.thinks:
+            return [None]
+        if info.mandatory:
+            return [info.efforts[0], None] if info.efforts else [None]
+        return ['none', None]
+
+    def _model_info(self, m: dict[str, Any]) -> ModelInfo:
+        """With how it thinks: its "reasoning" (OpenRouter's docs, Reasoning Tokens); without one, it doesn't think
+        (or, with "reasoning" among its supported parameters, it does, in ways not said)."""
+        info = super()._model_info(m)
+        said = m.get('reasoning')
+        if isinstance(said, dict):
+            listed = said.get('supported_efforts', [])
+            efforts = None if listed is None else [e for e in EFFORTS[1:] if e in listed] \
+                if isinstance(listed, list) else []
+            default = said.get('default_effort')
+            info.reasoning = ModelReasoning(
+                model=info.id, efforts=efforts, default=default if default in EFFORTS else None,
+                default_on=said['default_enabled'] if isinstance(said.get('default_enabled'), bool) else None,
+                mandatory=said.get('mandatory') is True)
+        elif 'reasoning' in (m.get('supported_parameters') or []):
+            info.reasoning = ModelReasoning(model=info.id)
+        elif isinstance(m.get('supported_parameters'), list):
+            info.reasoning = ModelReasoning(model=info.id, thinks=False)
+        return info
 
     def _headers(self) -> dict[str, str]:
         headers = super()._headers()
@@ -491,9 +570,10 @@ async def generate_plainly(connection: Connection, messages: Sequence[Message],
                            params: GenerationParams | None = None, *, continue_last: ContinueLast = False) -> Reply:
     """A reply for background work (reformatting, summaries), with thinking turned off where it can be (OpenRouter):
     it only takes time, and the room of the answer (a reply's maximum length counts both). Models that must think
-    refuse that: they're asked to think as little as they can, then as they like. `connection` is changed: give a
+    refuse that: they're asked to think as little as they can, then as they like (known from the model list:
+    straight away, OpenRouterConnection.plain_efforts()). `connection` is changed: give a
     copy. `continue_last`: the last message is the start of the answer to go on from (Connection.generate())."""
-    efforts: list[str | None] = ['none', 'minimal', None] if isinstance(connection, OpenRouterConnection) else [None]
+    efforts = connection.plain_efforts() if isinstance(connection, OpenRouterConnection) else [None]
     for effort in efforts:
         if isinstance(connection, OpenRouterConnection):
             connection.reasoning_effort = effort

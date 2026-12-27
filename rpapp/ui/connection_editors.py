@@ -11,11 +11,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 
 from .. import APP_NAME
 from ..connections import (
-    Connection, ModelError, ModelInfo, OpenAICompatibleConnection, OpenAIStyleConnection, OpenRouterConnection,
+    Connection, ModelError, ModelInfo, ModelReasoning, OpenAICompatibleConnection, OpenAIStyleConnection,
+    OpenRouterConnection,
 )
 from ..embeddings import SOURCES
 from ..local_models import (
@@ -63,6 +64,49 @@ REASONING_OPTIONS = {
     '': 'Model default', 'none': 'Off', 'minimal': 'Minimal', 'low': 'Low', 'medium': 'Medium',
     'high': 'High', 'xhigh': 'Very high', 'max': 'Maximum',
 }
+CHECK_MODEL_LIST = True  # how the model thinks, looked up in OpenRouter's model list as it's typed or opened (not in
+#                         tests: no network)
+TYPING_PAUSE = 0.8      # seconds: a model id typed is looked up once the typing pauses
+
+
+def find_model(models: list[ModelInfo], model: str) -> ModelInfo | None:
+    """The model in the list: by its id, or, with a suffix the list doesn't have (OpenRouter's ":nitro", ":floor",
+    ":online"...: shortcuts for how it's routed), by the id before it."""
+    found = next((m for m in models if m.id == model), None)
+    if found is None and ':' in model:
+        found = next((m for m in models if m.id == model.rsplit(':', 1)[0]), None)
+    return found
+
+
+def effort_options(info: ModelReasoning | None, current: str | None) -> dict[str, str]:
+    """The reasoning efforts to offer: those the model takes, as its model list says (all, if not known). Its
+    default, named; Off, unless it must think. The one set, if the model doesn't take it, still there, said so."""
+    if info is None:
+        return dict(REASONING_OPTIONS)
+    default = 'Off' if info.default_on is False else REASONING_OPTIONS.get(info.default or '', '')
+    options = {'': f'Model default ({default})' if default and info.thinks else 'Model default'}
+    if info.thinks:
+        options.update({k: v for k, v in REASONING_OPTIONS.items() if k and info.takes(k)})
+    if current and current not in options:
+        options[current] = f'{REASONING_OPTIONS.get(current, current)} (not for this model)'
+    return options
+
+
+def effort_note(info: ModelReasoning | None, current: str | None) -> tuple[str, str]:
+    """What to say of the effort set, for this model (and how: 'muted', 'warning', 'negative'), or ('', '')."""
+    if info is None:
+        return '', ''
+    if not info.thinks:
+        if not current:
+            return 'This model doesn\'t think: there\'s no effort to set.', 'muted'
+        return 'This model doesn\'t think: the effort set does nothing for it. Choose "Model default".', 'warning'
+    if current == 'none' and info.mandatory:
+        return ('This model always thinks: it refuses requests with thinking off, so replies would fail. Choose '
+                'another effort.'), 'negative'
+    if not info.takes(current):
+        return (f'This model doesn\'t have "{REASONING_OPTIONS.get(current or "", current)}": OpenRouter uses the '
+                f'nearest effort it has.'), 'warning'
+    return '', ''
 
 EXTEND_METHODS = {
     'instruction': 'With a hidden instruction (works with every model)',
@@ -84,11 +128,75 @@ def openrouter_editor(conn: OpenRouterConnection, form: Form) -> None:
         form.text(conn, 'name', 'Name')
         form.text(conn, 'api_key', 'API key', password=True, hint='Create one at openrouter.ai/keys')
 
-    def reasoning() -> None:
-        form.select(conn, 'reasoning_effort', 'Reasoning effort', REASONING_OPTIONS,
-                    hint='For thinking models. More effort is slower and costs more')
+    models: list[ModelInfo] = []        # OpenRouter's model list, once loaded (the picker's too)
+    missing = {'model': ''}             # a model id typed that the list doesn't have
+    typing = {'count': 0}
 
-    model_panel(conn, form, extra=reasoning)
+    @ui.refreshable
+    def reasoning() -> None:
+        """The efforts the model takes (as its model list says: all, if not known)."""
+        info = conn.reasoning_info
+        if info is None or info.thinks or conn.reasoning_effort:
+            form.select(conn, 'reasoning_effort', 'Reasoning effort', effort_options(info, conn.reasoning_effort),
+                        hint='For thinking models. More effort is slower and costs more') \
+                .on_value_change(lambda: note.refresh()).mark('reasoning-effort')
+        note()
+
+    @ui.refreshable
+    def note() -> None:
+        text, kind = effort_note(conn.reasoning_info, conn.reasoning_effort)
+        if conn.model and missing['model'] == conn.model:
+            text, kind = (f'OpenRouter\'s model list has no "{conn.model}": check the model id. Every reasoning '
+                          f'effort is offered meanwhile.'), 'warning'
+        if text:
+            ui.label(text).classes(f'text-sm {"muted" if kind == "muted" else f"text-{kind}"} -mt-2') \
+                .mark('reasoning-note')
+
+    def keep(info: ModelReasoning | None) -> None:
+        """How the model thinks, kept with the connection (if it changed)."""
+        if info is not None and info != conn.model_reasoning:
+            conn.model_reasoning = info
+            if form.on_change:
+                form.on_change()
+
+    async def look_up(model: str) -> None:
+        """The model, looked up in OpenRouter's model list (loaded once): how it thinks, kept; not there, said.
+        Can't be loaded (offline, say): nothing changes."""
+        if not model or not CHECK_MODEL_LIST:
+            return
+        if not models:
+            try:
+                models.extend(await conn.list_models())
+            except (ModelError, OSError):
+                return
+        if conn.model != model:  # (typed on meanwhile)
+            return
+        found = find_model(models, model)
+        missing['model'] = '' if found is not None else model
+        if found is not None and found.reasoning is not None:
+            keep(found.reasoning.model_copy(update={'model': model}))
+        reasoning.refresh()
+
+    async def typed() -> None:
+        """A model id typed: looked up once the typing pauses."""
+        typing['count'] += 1
+        count = typing['count']
+        await asyncio.sleep(TYPING_PAUSE)
+        if count == typing['count']:
+            await look_up(conn.model)
+
+    def changed(info: ModelInfo | None) -> None:
+        """A model picked from the list (how it thinks: kept, even if it's the model already set), or typed (looked
+        up when the typing pauses)."""
+        if info is not None:
+            missing['model'] = ''
+            keep(info.reasoning)
+        else:
+            background_tasks.create(typed(), name='model typed')
+        reasoning.refresh()
+
+    model_panel(conn, form, extra=reasoning, on_model=changed, models=models)
+    ui.timer(0.1, lambda: look_up(conn.model), once=True)  # (opened: checked again, OpenRouter may change it)
     generation_panel(conn, form)
 
     p = conn.provider
@@ -356,18 +464,25 @@ def _download_progress(state: Download, refresh: Callable[[], None]) -> None:
 
 # -- shared parts -----------------------------------------------------------------
 
-def model_panel(conn: OpenAIStyleConnection, form: Form, extra: Callable[[], None] | None = None) -> None:
+def model_panel(conn: OpenAIStyleConnection, form: Form, extra: Callable[[], None] | None = None,
+                on_model: Callable[[ModelInfo | None], None] | None = None,
+                models: list[ModelInfo] | None = None) -> None:
+    """The model, its context size, then `extra` (OpenRouter's reasoning effort). `on_model`: told when the
+    model changes, with its list entry when picked from the list (None: typed). `models`: the model list, if the
+    editor loads it too (loaded once, for both)."""
     with panel('Model'):
         model_input = form.text(conn, 'model', 'Model id', hint='Type it, or pick one from the list')
         with model_input.add_slot('append'):
             ui.button(icon='list', on_click=lambda: browse()) \
-                .props('flat round dense aria-label="Browse models"').tooltip('Browse models')
+                .props('flat round dense aria-label="Browse models"').tooltip('Browse models').mark('browse-models')
         context = form.number(conn, 'context_window', 'Context size (tokens)', integer=True, min=1, step=1024,
                               placeholder='Unknown',
                               hint='Filled in when you pick a model from the list. Long chats are trimmed to '
                                    'fit: lower it to spend less on them')
         if extra:
             extra()
+        if on_model is not None:
+            model_input.on_value_change(lambda: on_model(None))
         form.select(conn, 'system_in_chat', 'Instructions inside the chat', SYSTEM_IN_CHAT,
                     hint='Lore placed among the messages, and the final instructions. Choose "user" if the '
                          'model ignores them')
@@ -376,7 +491,7 @@ def model_panel(conn: OpenAIStyleConnection, form: Form, extra: Callable[[], Non
                          'every model or server allows it: llama.cpp and vLLM do, OpenAI\'s models and the latest '
                          'Claude ones don\'t. If extending fails, switch back.').mark('extend-method')
 
-    models: list[ModelInfo] = []
+    models = models if models is not None else []
 
     with Dialog() as dialog, ui.card().classes('dialog-card'):
         ui.label('Choose a model').classes('panel-title')
@@ -394,7 +509,7 @@ def model_panel(conn: OpenAIStyleConnection, form: Form, extra: Callable[[], Non
         results.clear()
         with results:
             for m in hits[:100]:
-                with ui.item(on_click=lambda m=m: pick(m)):
+                with ui.item(on_click=lambda m=m: pick(m)).mark(f'model-{m.id}'):
                     with ui.item_section():
                         ui.item_label(m.name)
                         if m.name != m.id:
@@ -413,13 +528,17 @@ def model_panel(conn: OpenAIStyleConnection, form: Form, extra: Callable[[], Non
         status.text = 'Loading the model list…'
         results.clear()
         try:
-            models.extend(await conn.list_models())
+            listed = await conn.list_models()
         except ModelError as err:
             status.text = f'Couldn\'t load the list. {err}'
             return
+        if not models:  # (the editor may have loaded it meanwhile)
+            models.extend(listed)
         show_results()
 
     def pick(m: ModelInfo) -> None:
+        if on_model is not None:
+            on_model(m)  # (first: then the model's change saves it too)
         model_input.value = m.id
         if m.context_length:
             context.value = m.context_length

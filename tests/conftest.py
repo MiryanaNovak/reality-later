@@ -150,6 +150,14 @@ def never_public(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_model_list_on_open(monkeypatch):
+    """An OpenRouter connection's settings look its model up in OpenRouter's model list (opened, and as it's typed):
+    not in tests (no network). Those that test it turn it back on, with list_models() their own."""
+    from rpapp.ui import connection_editors
+    monkeypatch.setattr(connection_editors, 'CHECK_MODEL_LIST', False)
+
+
+@pytest.fixture(autouse=True)
 def nicegui_stopped():
     """A test failing inside user_simulation leaves NiceGUI started (its shutdown doesn't run): every later test
     building the app would fail too, with "Unable to register another startup handler. NiceGUI has already been
