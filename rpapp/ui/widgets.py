@@ -14,8 +14,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+import markdown2
 from nicegui import Client, events, ui
-from nicegui.elements.markdown import prepare_content
 
 from .. import APP_NAME
 
@@ -54,12 +54,25 @@ class MarkdownView(ui.html):
     messages showed only their name and time). Here the text shows at once."""
 
     def __init__(self, text: str = '', *, extras: Sequence[str], clean: Callable[[str], str]) -> None:
-        self._extras, self._clean = ' '.join(extras), clean
+        self._extras, self._clean = tuple(extras), clean
         super().__init__(text, sanitize=True)
         self.classes('nicegui-markdown')
 
     def _handle_content_change(self, content: str) -> None:
-        super()._handle_content_change(self._clean(prepare_content(content, self._extras)))
+        super()._handle_content_change(self._clean(markdown_html(content, self._extras)))
+
+
+@functools.lru_cache(maxsize=1000)
+def markdown_html(text: str, extras: tuple[str, ...]) -> str:
+    """Markdown as HTML, with markdown2 and these extras, as ui.markdown renders it. Done here, not with NiceGUI's
+    own helper (nicegui.elements.markdown.prepare_content): its arguments changed in NiceGUI 4.2 (a frozenset for
+    the extras' string), and given the old ones, it rendered with no extras at all (no line breaks, no code
+    blocks)."""
+    lines = text.splitlines()  # (its indentation taken out, as ui.markdown does: the first line's)
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    indentation = len(lines[0]) - len(lines[0].lstrip()) if lines else 0
+    return markdown2.markdown('\n'.join(line[indentation:] for line in lines), extras=list(extras))
 
 
 Audience = Literal['ai', 'you']

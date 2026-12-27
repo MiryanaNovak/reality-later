@@ -1,6 +1,5 @@
 """Dialogue in chat messages: what's in quotation marks is marked, and colored readably."""
 import pytest
-from nicegui.elements.markdown import prepare_content
 from nicegui.testing import user_simulation
 
 from rpapp.characters import CharacterStore, new_character
@@ -10,12 +9,13 @@ from rpapp.personas import PersonaStore, new_persona
 from rpapp.ui import theme
 from rpapp.ui.app import build_root
 from rpapp.ui.chat_page import MARKDOWN, message_html
+from rpapp.ui.widgets import markdown_html
 
 S, E = '<span class="dialogue">', '</span>'
 
 
 def shown(markdown: str) -> str:
-    return message_html(prepare_content(markdown, ' '.join(MARKDOWN))).strip()
+    return message_html(markdown_html(markdown, tuple(MARKDOWN))).strip()
 
 
 @pytest.mark.parametrize('markdown, html', [
