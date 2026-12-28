@@ -792,6 +792,7 @@ class ChatPage:
             ui.notify(BUSY_TEXT)
         elif c.can_change_reply:
             self._js(BLUR_JS)
+            self._memory_notice_read()
             self._wait_for(self.replies.start(c.id, version_of=c.messages[-1].id, extend=True))
 
     def _continue_scene(self) -> None:
@@ -799,7 +800,16 @@ class ChatPage:
             ui.notify(BUSY_TEXT)
             return
         self._js(BLUR_JS)
+        self._memory_notice_read()
         self._wait_for(self.replies.start(self.conversation.id, continue_scene=True))
+
+    def _memory_notice_read(self) -> None:
+        """The chat goes on (a message sent, the scene continued, a reply extended or written again): the memory's
+        notice is read by now, and goes. Not while it's being updated, nor while it's paused (waiting for Retry)."""
+        c = self.conversation
+        if not self.replies.remembering(c.id) and not (self.memory_on and self.replies.paused(c.id)):
+            self.memory_box.clear()
+            self._link(False)
 
     @property
     def _send_tooltip(self) -> str:
@@ -817,9 +827,7 @@ class ChatPage:
             return
         c = self.conversation
         self.input.value = ''
-        if not self.replies.remembering(c.id) and not (self.memory_on and self.replies.paused(c.id)):
-            self.memory_box.clear()  # (its notice: read by now; unless it's paused, waiting for Retry)
-            self._link(False)
+        self._memory_notice_read()
         message = c.add('user', text)
         self._save()
         if len(c.messages) >= 2:
@@ -834,6 +842,7 @@ class ChatPage:
 
     def _ask_for_version(self, message_id: str) -> None:
         self._js(BLUR_JS)
+        self._memory_notice_read()
         self._wait_for(self.replies.start(self.conversation.id, version_of=message_id))
 
     def _wait_for(self, job: Job) -> None:

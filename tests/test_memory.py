@@ -808,6 +808,46 @@ async def test_stopping_it(tmp_path, fake_model, memory_reads_everything):
         assert conversations.memories.get(conversation.id).paused.stopped
 
 
+async def test_its_notice_goes_as_the_chat_goes_on(tmp_path, fake_model, memory_reads_everything):
+    """"Memory updated": read once the chat goes on, whichever way (a message sent, the scene continued, the last
+    reply extended or written again), and it goes. A paused memory's stays (it waits for Retry)."""
+    conversations, conversation = make_chat(tmp_path, context=50_000)
+
+    async def noticed(steps: int) -> None:
+        await memory_settled(conversations, conversation.id, steps)
+        await user.should_see(marker='memory-status')
+
+    async def going_on(click, *, gone: bool = True) -> None:
+        click()  # (gone right away: before the reply, and the memory's next notice)
+        if gone:
+            await user.should_not_see(marker='memory-status', retries=1)
+        await settled(user)
+
+    def menu(choice: str):
+        def click() -> None:
+            user.find(marker='chat-input').type('')
+            user.find(marker='send').click()
+            user.find(marker=choice).click()
+        return click
+
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/conversations/{conversation.id}')
+        await send(user, 'Hello.')
+        await noticed(1)
+        await going_on(menu('continue-scene'))  # (the scene continued)
+        await noticed(2)  # (then, read: the reply before)
+        await going_on(menu('extend-reply'))
+        await send(user, 'And then?')
+        await noticed(3)
+        await going_on(lambda: user.find(marker='reply-next').click())  # (the last reply, written again)
+
+        fake_model.memory_error = 'Down.'  # (paused: its notice stays)
+        await send(user, 'Still there?')
+        await user.should_see(marker='memory-paused')
+        await going_on(menu('continue-scene'), gone=False)
+        await user.should_see(marker='memory-paused')
+
+
 async def test_a_failure_pauses_it_until_you_retry(tmp_path, fake_model, memory_reads_everything):
     """An update that fails pauses the memory: the chat keeps saying why (as it goes on, and when it's opened again),
     and no update starts by itself (opening the chat, after a reply) until you press Retry."""
