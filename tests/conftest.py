@@ -158,6 +158,14 @@ def no_model_list_on_open(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def stop_right_away(monkeypatch):
+    """A press on Stop right after a reply starts doesn't count in the app (chat_page.SEND_GUARD: a second press by
+    mistake): in tests, it does, as they press at once. Those that test it set it back."""
+    from rpapp.ui import chat_page
+    monkeypatch.setattr(chat_page, 'SEND_GUARD', 0.0)
+
+
+@pytest.fixture(autouse=True)
 def nicegui_stopped():
     """A test failing inside user_simulation leaves NiceGUI started (its shutdown doesn't run): every later test
     building the app would fail too, with "Unable to register another startup handler. NiceGUI has already been

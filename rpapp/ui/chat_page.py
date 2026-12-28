@@ -28,8 +28,12 @@
 Sending saves your message and asks for the AI's reply (see replies.py). Until it
 arrives, the writing field is locked, "Replying…" shows under the messages and
 the Send button becomes Stop. On phones, the on-screen keyboard closes: once the
-button is pressed, not as it's touched (SEND_PRESS_JS). If the reply fails or is
-stopped, the reason shows instead, with a Retry button.
+button is pressed, not as it's touched (SEND_PRESS_JS). The button answers the
+press at once, in the browser: a spinner, until the app has the message (or, after
+a few seconds without an answer, a note that it may not have gone: the text stays
+in the field). A press right after a message is sent doesn't count (SEND_GUARD):
+not a Stop by mistake. If the reply fails or is stopped, the reason shows instead,
+with a Retry button.
 
 The memory (see memory.py) is written in the background, a batch of messages at a
 time as they leave the prompt: the chat goes on meanwhile. A bubble at the bottom
@@ -69,6 +73,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime
 from functools import lru_cache
@@ -127,7 +132,41 @@ BLUR_JS = 'document.activeElement && document.activeElement.blur()'
 # (which also ends the word it was typing: it's in the field) before it goes to the server.
 SEND_PRESS_JS = '(e) => e.preventDefault()'
 SEND_TOUCH_END_JS = '(e) => e.stopPropagation()'
-SEND_CLICK_JS = '() => { document.activeElement && document.activeElement.blur(); emit() }'
+# A press on Send, in the browser: the field's text goes with it (as with Return: in case its latest change
+# hasn't reached the app yet), and the button shows at once that it was pressed (a spinner: [data-sending], theme.py),
+# before the keyboard has closed and the app has answered (SENT_JS). A second press right after doesn't count (a
+# Stop by mistake: the app checks too, SEND_GUARD). No answer in SEND_LOST seconds: the button is back, and a note
+# says the message may not have gone (the text stays in the field until the app has it).
+SEND_GUARD = 2.0  # seconds
+SEND_LOST = 6.0   # seconds
+LOST_TEXT = 'No answer from the app: your message may not have gone. If it doesn\'t appear, press Send again.'
+SEND_CLICK_JS = '''(e) => {
+  const s = window.rlSend = window.rlSend || {at: 0, timer: 0};
+  if (Date.now() - s.at < GUARD) return;
+  const button = getHtmlElement(BUTTON), area = getHtmlElement(INPUT);  // (the textarea itself: its id)
+  const field = area && (area.tagName === "TEXTAREA" ? area : area.querySelector("textarea"));
+  const text = field ? field.value : null;
+  document.activeElement && document.activeElement.blur();
+  if (text && text.trim() && button && !button.hasAttribute("data-busy")) {
+    s.at = Date.now();
+    button.setAttribute("data-sending", "");
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      if (!button.hasAttribute("data-sending")) return;
+      button.removeAttribute("data-sending");
+      s.at = 0;
+      Quasar.Notify.create({message: LOST, type: "warning", position: "top", timeout: 8000});  // (not under
+      // NiceGUI's own "Connection lost", at the bottom)
+    }, LOST_MS);
+  }
+  emit(text);
+}'''
+# The app has the press (or a Return): the spinner goes (the button shows Stop, if a reply is on its way).
+SENT_JS = '''(() => {
+  const button = getHtmlElement(BUTTON);
+  button && button.removeAttribute("data-sending");
+  window.rlSend && clearTimeout(window.rlSend.timer);
+})()'''
 FOCUS_JS = 'if (window.matchMedia("(pointer: fine)").matches) runMethod({id}, "focus", [])'
 
 # Following the chat: what comes in by itself (a reply, the memories' notices) moves the page only while you're at
@@ -250,6 +289,7 @@ class ChatPage:
         self.marker_after: str | None = None         # the message the dashed line follows (drawn or not)
         self.link_wanted = (False, False)            # the line joining it to the memory bubble (see _link)
         self.busy = False                            # a reply is on its way
+        self.busy_since = 0.0                        # since when (time.monotonic())
         self.rewriting: str | None = None            # id of the reply getting another version
         self.extending = False                       # that version: the one shown, extended
         self.waiting_word = ''                       # what the reply's job does first: "Vectorizing" (vectors.py),
@@ -337,8 +377,13 @@ class ChatPage:
                     with ui.button(icon='send') \
                             .on('mousedown', js_handler=SEND_PRESS_JS) \
                             .on('touchend.capture', js_handler=SEND_TOUCH_END_JS) \
-                            .on('click', self._send_or_stop, js_handler=SEND_CLICK_JS) \
                             .props('round unelevated aria-label="Send"').mark('send') as self.button:
+                        self.button.on('click', self._send_or_stop, js_handler=SEND_CLICK_JS
+                                       .replace('BUTTON', str(self.button.id))
+                                       .replace('INPUT', str(self.input.id))
+                                       .replace('LOST_MS', str(int(SEND_LOST * 1000)))
+                                       .replace('LOST', json.dumps(LOST_TEXT))
+                                       .replace('GUARD', str(int(SEND_GUARD * 1000))))
                         self.tooltip = ui.tooltip(self._send_tooltip)
                         # Opened by _send_or_stop, with nothing written, not by every click on the button
                         self.send_menu = ui.menu() \
@@ -755,13 +800,24 @@ class ChatPage:
 
     # -- sending and replies -----------------------------------------------------------
 
-    def _send_or_stop(self) -> None:
-        if self.busy:
-            self.replies.stop(self.conversation.id)
-        elif not (self.input.value or '').strip():
-            self._open_send_menu()
-        else:
-            self.send()
+    def _send_or_stop(self, e: GenericEventArguments) -> None:
+        """Send (the field's text, as it was pressed: it comes with the press), or, with nothing written, the
+        menu; or, while a reply is on its way, Stop: not right after it started (SEND_GUARD: a second press, by
+        mistake, as the keyboard closed)."""
+        text = e.args[0] if isinstance(e.args, list) and e.args else e.args  # (none from tests: {})
+        try:
+            if self.busy:
+                if time.monotonic() - self.busy_since >= SEND_GUARD:
+                    self.replies.stop(self.conversation.id)
+                return
+            if isinstance(text, str):
+                self.input.value = text
+            if not (self.input.value or '').strip():
+                self._open_send_menu()
+            else:
+                self.send()
+        finally:
+            self._sent()
 
     def _open_send_menu(self) -> None:
         """With nothing written: what the AI can do without a message from you."""
@@ -820,6 +876,11 @@ class ChatPage:
         if isinstance(text, str) and not self.busy:
             self.input.value = text
         self.send()
+        self._sent()
+
+    def _sent(self) -> None:
+        """The press reached the app: the button's spinner goes (SENT_JS)."""
+        self._js(SENT_JS.replace('BUTTON', str(self.button.id)))
 
     def send(self) -> None:
         text = (self.input.value or '').strip()
@@ -1045,10 +1106,16 @@ class ChatPage:
         self._wait_for_memories(job)
 
     def _set_busy(self, busy: bool, *, stopping: str = 'Stop the reply') -> None:
+        if busy and not self.busy:
+            self.busy_since = time.monotonic()  # (a Stop right after doesn't count: SEND_GUARD)
         self.busy = busy
         self.input.set_enabled(not busy)
         label = 'Stop' if busy else 'Send'
         self.button.props(f'icon={"stop" if busy else "send"} aria-label="{label}"')
+        if busy:  # (for the browser: a press then is a Stop, SEND_CLICK_JS)
+            self.button.props('data-busy')
+        else:
+            self.button.props(remove='data-busy')
         self.tooltip.text = stopping if busy else self._send_tooltip
 
     def _show_status(self, job: Job | None = None) -> None:

@@ -300,6 +300,13 @@ HEAD = f'''
     background: linear-gradient(to bottom, transparent, var(--page) 14px);
   }}
   .chat-input .q-field__control {{ background: var(--surface); }}
+  /* Send, pressed: a spinner at once, until the app has the message (chat_page.py: SEND_CLICK_JS) */
+  .chat-compose .q-btn[data-sending] .q-icon {{ opacity: 0; }}
+  .chat-compose .q-btn[data-sending]::after {{
+    content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid currentColor; border-right-color: transparent; animation: send-spin .7s linear infinite;
+  }}
+  @keyframes send-spin {{ to {{ transform: rotate(360deg); }} }}
   /* Send with nothing written: what the AI can do instead (chat_page.py) */
   .send-menu {{ max-width: min(360px, calc(100vw - 24px)); }}
   .send-menu .q-item__section--avatar {{ color: var(--q-primary); min-width: 40px; }}
