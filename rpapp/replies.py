@@ -43,8 +43,12 @@ while one runs, it looks again once done.
 
 Summaries (compaction.py, with Settings › Compaction on) are written apart from
 those, quietly: after each reply, and when a chat is opened, those of the
-exchanges the prompt will want, oldest first (compact_soon()). A reply never
-waits for them: an exchange without its summary yet is sent in full.
+exchanges the prompt will want, oldest first (compact_soon()). And as a reply is
+asked for (a message of yours, the scene continued): those the prompt will want
+once it's there, written meanwhile, unless their connection and the reply's would
+wait on each other (connections.wait_on_each_other(): local models, say). Ready
+early, a summary waits until its exchange is old enough (the reply failed, say).
+A reply never waits for them: an exchange without its summary yet is sent in full.
 """
 from __future__ import annotations
 
@@ -84,6 +88,7 @@ from .connections import (
     Reply,
     Usage,
     session_for,
+    wait_on_each_other,
 )
 from .conversations import ChatMessage, Conversation, ConversationStore
 from .descriptions import without_pictures
@@ -330,7 +335,25 @@ class Replies:
         self._jobs[conversation_id] = job
         job.task = asyncio.create_task(self._run(job), name=f'reply to {conversation_id}')
         job.task.add_done_callback(lambda task: self._finish(job, task))
+        if not version_of and conversation is not None:
+            try:  # (a message to come: the summaries it will want, written meanwhile)
+                if self.current_settings().compaction.enabled and self._side_by_side(conversation):
+                    self.compact_soon(conversation_id)
+            except Exception:
+                log.exception('Starting summaries failed')
         return job
+
+    def _side_by_side(self, conversation: Conversation) -> bool:
+        """Whether summaries can be written while the chat's reply is: their connections wouldn't wait on each
+        other (connections.wait_on_each_other()). Not known (a connection missing): no."""
+        settings = self.current_settings()
+        character = self.characters.get(conversation.character.id)
+        reply = self._connection(chat_setup(settings, character, conversation))
+        try:
+            summaries = self._summary_connection(settings, character, conversation)
+        except ReplyError:
+            return False
+        return reply is not None and not wait_on_each_other(reply, summaries)
 
     def start_memory(self, conversation_id: str, *, retry: bool = False) -> Job | None:
         """Start writing the memory, if the prompt will soon drop messages it hasn't read (memory.to_read(); None if
@@ -827,12 +850,19 @@ class Replies:
             log.exception('Writing summaries failed')
 
     def to_summarize(self, conversation: Conversation, settings: Settings) -> list:
-        """The exchanges whose summaries the prompt wants and doesn't have (compaction.py), oldest first."""
+        """The exchanges whose summaries the prompt wants and doesn't have (compaction.py), oldest first. With a
+        reply being written that adds a message (yours sent, the scene continued): as the prompt will want them once
+        it's there (one message more), but never the last exchange (it may grow still)."""
         summaries = self.conversations.summaries.get(conversation.id)
         report = self._prompt(conversation, settings).report
-        window = max(0, len(conversation.messages) - settings.compaction.keep_full)
-        return [e for e in exchanges(conversation.messages) if e.start >= report.summaries_from
-                and e.end <= window and e.fingerprint not in summaries.items]
+        job = self.running(conversation.id)
+        coming = 1 if job is not None and job.kind == 'reply' and not job.version_of else 0
+        window = max(0, len(conversation.messages) + coming - settings.compaction.keep_full)
+        found = exchanges(conversation.messages)
+        if coming and found:
+            found = found[:-1]
+        return [e for e in found if e.start >= report.summaries_from and e.end <= window
+                and e.fingerprint not in summaries.items]
 
     async def _summarize_all(self, conversation_id: str) -> int:
         """The summaries the prompt wants, written: how many (0: none to write, or they can't be)."""

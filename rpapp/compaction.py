@@ -8,7 +8,8 @@ What's summarized
 An exchange at a time (exchanges()): one of your messages and all the AI wrote after it, until your next one
 (its reply, or more when it continued the scene); the AI's messages before your first one (the greeting) are one
 of their own. Once an exchange is older than the last messages kept in full (CompactionSettings.keep_full), a
-cheap model summarizes it, in the background (replies.py: after each reply, and when a chat is opened): one short
+cheap model summarizes it, in the background (replies.py: after each reply, and when a chat is opened; and while
+a reply is written, those it will make old enough, unless their connections would wait on each other): one short
 paragraph, with the two summaries before it to know who "she" is and what "the plan" was. Memories still read the
 messages themselves. In the request, your messages are your persona's (its name), the AI's are Narrator's: the AI
 voices several characters and the world, and the summary names those who act, not the character card. Each with the

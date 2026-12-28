@@ -47,6 +47,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, ClassVar, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -565,6 +566,25 @@ class OpenRouterConnection(OpenAIStyleConnection):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def on_this_computer(connection: Connection) -> bool:
+    """Whether it runs on this computer: a local model (local_models.py), or a server at a local address (LM Studio,
+    Ollama, a llama.cpp of yours...). Two of those share its processor and memory."""
+    if getattr(connection, 'kind', '') == 'local':
+        return True
+    host = (urlsplit(getattr(connection, 'base_url', '') or '').hostname or '').lower()
+    return host in ('localhost', '::1', '0.0.0.0') or host.startswith('127.')
+
+
+def wait_on_each_other(first: Connection, second: Connection) -> bool:
+    """Whether requests to both, at the same time, would slow each other down: both on this computer (local
+    models: one request at a time each, on the same processor), or both to the same server of their own
+    (OpenAI-compatible, at one address). Not a service such as OpenRouter: it takes many at once."""
+    if on_this_computer(first) and on_this_computer(second):
+        return True
+    return first.kind == second.kind == 'openai_compatible' and \
+        getattr(first, 'base_url', '').rstrip('/') == getattr(second, 'base_url', '').rstrip('/')
+
 
 async def generate_plainly(connection: Connection, messages: Sequence[Message],
                            params: GenerationParams | None = None, *, continue_last: ContinueLast = False) -> Reply:
