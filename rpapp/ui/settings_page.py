@@ -34,7 +34,8 @@ from ..vector_files import delete_model_vectors
 from . import appearance, privacy, theme
 from .devices_page import DevicesSection
 from .form import NOT_SET, Form, error_text
-from .prompt_fields import COMMENTS_HINT, Preview, help_button, prompt_field, prompt_stats
+from .cheat_sheet import sheet_button
+from .prompt_fields import Preview, prompt_field, prompt_stats
 from .widgets import confirm, folding_panel, page_bar, time_ago
 
 if TYPE_CHECKING:
@@ -604,25 +605,23 @@ class SettingsSection:
                         optional=False, hint='Share of a chat prompt kept for the memory, used or not')
 
         self._instructions_editor(memory, form, label='Memory instructions', default=MEMORY_INSTRUCTIONS,
-                                  marker='memory', height=14, preview=preview, whose='memory',
+                                  marker='memory', height=14, preview=preview, sheet='memory_instructions',
                                   field='update_instructions')
-        ui.label('The app writes three parts of them: {{fields}}, your persona\'s fields (the character\'s, or '
-                 'Clothing, Condition and Carrying), each with what to keep in it; {{modules}}, the memory instructions of the prompt\'s modules on in the '
-                 'chat; {{shape}}, the answer\'s shape. Without {{modules}} or {{shape}}, they go at the end. {{char}}, '
-                 '{{user}}, {{day}} (the last day of the messages read) and the pronoun placeholders work too. The '
-                 'app reads the answer only in that shape: change what it asks for, not its shape.') \
+        ui.label('The app writes three parts of them, in the places of {{fields}}, {{modules}} and {{shape}} (the '
+                 'cheat sheet says what each is); without {{modules}} or {{shape}}, they go at the end. The app '
+                 'reads the answer only in that shape: change what it asks for, not its shape.') \
             .classes('text-sm muted mt-2').mark('memory-parts')
         ui.label('With them, the AI is given the scenario, your persona\'s description, the lore book entries the '
                  'messages bring in, the memory so far (the people the messages name, the last events), and the '
                  'messages, each with the day it starts on.').classes('text-sm muted').mark('memory-material')
         form.preview = preview  # (the prefill's: the memory connection's)
+        sheet_button('memory_prefill', classes='mt-4')
         form.long_text(memory, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
-            .classes('mt-4').mark('memory-prefill')
+            .mark('memory-prefill')
         form.preview = None
         ui.label('The start of each answer, written for the AI: it goes on from it, at the very end of the request. '
-                 'Empty, or only spaces (or comments): no prefill. {{char}}, {{user}}, {{day}} and the pronoun '
-                 'placeholders work here too. Not every model or server allows it: if updates fail, or ignore it, '
-                 'empty it.').classes('text-sm muted -mt-2')
+                 'Empty, or only spaces (or comments): no prefill. Not every model or server allows it: if updates '
+                 'fail, or ignore it, empty it.').classes('text-sm muted -mt-2')
         ui.label('The answer is read from the prefill on, so it can start the JSON, or open the AI\'s thinking '
                  '(<think>, and the start of short notes, to keep it short): the JSON is then what follows it. With a '
                  'local model that\'s let think, the prefill is the start of its thinking: no <think> needed.') \
@@ -658,18 +657,19 @@ class SettingsSection:
                                              'start of the prompt stays the same (and cached) in between') \
                 .mark('compaction-batch')
         self._instructions_editor(compaction, form, label='Summary instructions', default=SUMMARY_INSTRUCTIONS,
-                                  marker='compaction', height=10, preview=preview, whose='summaries')
+                                  marker='compaction', height=10, preview=preview, sheet='summary_instructions')
         ui.label('With them, the AI is given the exchange, and the two summaries before it, to know who\'s who. '
                  'In the exchange, your messages start with your persona\'s name and the AI\'s with "Narrator:". '
                  'In your instructions, {{char}} is still the character\'s name.') \
             .classes('text-sm muted mt-2').mark('compaction-narrator')
         form.preview = preview  # (the prefill's: the summaries connection's)
+        sheet_button('summary_prefill', classes='mt-4')
         form.long_text(compaction, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
-            .classes('mt-4').mark('compaction-prefill')
+            .mark('compaction-prefill')
         form.preview = None
         ui.label('The start of each summary, written for the AI: it goes on from it, at the very end of the request. '
-                 'Empty, or only spaces (or comments): no prefill. {{char}}, {{user}} and the pronoun placeholders '
-                 'work here too. Not every model or server allows it: if summaries fail, or ignore it, empty it.') \
+                 'Empty, or only spaces (or comments): no prefill. Not every model or server allows it: if '
+                 'summaries fail, or ignore it, empty it.') \
             .classes('text-sm muted -mt-2')
         form.switch(compaction, 'keep_prefill', 'Keep it in the summary').mark('compaction-keep-prefill')
         ui.label('On, the summary starts with it. Off, it\'s only what the AI wrote after it. Either way, if the AI '
@@ -692,6 +692,7 @@ class SettingsSection:
             fmt.rules = '' if value.strip() == DEFAULT_RULES.strip() else value
             state.refresh()
 
+        sheet_button('format')
         editor = ui.textarea('Your message format') \
             .props('autogrow stack-label input-style="min-height: 9rem"').mark('format-rules')
         form.bind(editor, lambda: fmt.rules or DEFAULT_RULES, set_rules)
@@ -711,7 +712,6 @@ class SettingsSection:
 
         state()
         prompt_field(editor, preview, stats=state.refresh)
-        _hint('the reformat connection\'s (in a prompt, with {{format}}: the chat\'s)')
         self._connection_choice(fmt, connections, form, label='Reformat connection',
                                 none_label='Same as the chat\'s connection', marker='format-connection-missing',
                                 preview=preview,
@@ -725,15 +725,17 @@ class SettingsSection:
 
     @staticmethod
     def _instructions_editor(section: Any, form: Form, *, label: str, default: str, marker: str,
-                             height: int, preview: Preview | None = None, whose: str = '',
+                             height: int, preview: Preview | None = None, sheet: str = '',
                              field: str = 'instructions') -> None:
         """`section.instructions` (or its `field`), showing the default ones until you change them ('' is saved for
-        the default)."""
+        the default). `sheet`: its cheat sheet's (cheat_sheet.SHEETS)."""
         def set_value(value: str | None) -> None:
             value = value or ''
             setattr(section, field, '' if value.strip() == default.strip() else value)
             state.refresh()
 
+        if sheet:
+            sheet_button(sheet)
         editor = ui.textarea(label) \
             .props(f'autogrow stack-label input-style="min-height: {height}rem"').mark(f'{marker}-instructions')
         form.bind(editor, lambda: getattr(section, field) or default, set_value)
@@ -757,15 +759,6 @@ class SettingsSection:
 
         state()
         prompt_field(editor, preview, stats=state.refresh)
-        _hint(f'the {whose} connection\'s' if whose else '')
-
-
-def _hint(whose: str) -> None:
-    """Under a text for the AI: comments and conditions, and whose model its conditions are about."""
-    with ui.row().classes('w-full items-center gap-x-2 gap-y-0'):
-        ui.label(f'{COMMENTS_HINT}' + (f' Here, conditions are about {whose}.' if whose else '')) \
-            .classes('text-sm muted')
-        help_button()
 
 
 def _ago(seconds: int) -> str:

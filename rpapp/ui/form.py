@@ -23,6 +23,7 @@ from nicegui.elements.mixins.validation_element import ValidationElement
 from pydantic import BaseModel, ValidationError
 
 from ..tokens import estimate
+from .cheat_sheet import sheet_button
 from .prompt_fields import Preview, prompt_field, prompt_stats
 
 NOT_SET = ''  # the dropdown key that stands for None
@@ -52,13 +53,17 @@ class Form:
         return self._wire_attr(element, obj, attr, hint)
 
     def long_text(self, obj: BaseModel, attr: str, label: str, *, min_height: str = '10rem',
-                  placeholder: str = '', tokens: bool = True, comments: bool = False) -> ui.textarea:
+                  placeholder: str = '', tokens: bool = True, comments: bool = False,
+                  sheet: str = '') -> ui.textarea:
         """A text area that grows with its text, with its length shown underneath.
 
         `tokens`: with the estimated tokens too (leave them out for text the AI never gets).
         `comments`: a text for the AI, with comments and conditions (prompt_fields.py): as `self.preview`'s connection
         gets it (its tokens, the lines it doesn't get greyed), its mistakes under it.
+        `sheet`: its cheat sheet's key (cheat_sheet.SHEETS), for the button above it.
         """
+        if sheet:
+            sheet_button(sheet)
         element = self.textarea(obj, attr, label, placeholder=placeholder)
         element.props(f'input-style="min-height: {min_height}"')
         if comments:

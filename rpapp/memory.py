@@ -982,8 +982,8 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
     """
     facts = facts or Facts()
 
-    def filled(text: str) -> str:
-        return fill(text, char=char, user=user, pronouns=pronouns).strip()
+    def filled(text: str) -> str:  # (as the instructions: {{day}}, the last day read)
+        return fill(text, char=char, user=user, pronouns=pronouns, day=max(days)).strip()
 
     shown = mentioned(memory.people, lines)
     added = []

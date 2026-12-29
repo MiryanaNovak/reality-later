@@ -1,5 +1,6 @@
 """The fields of texts written for the AI: prompts' instructions and prefills (their modules' memory
-instructions too), Settings' summary instructions, the message format. They can have comments (comments.py) and conditions (conditions.py).
+instructions too), Settings' summary instructions, the message format. They can have comments (comments.py) and
+conditions (conditions.py). What you can write in each: its cheat sheet (cheat_sheet.py), from the button above it.
 
 Each field (prompt_field()):
 - shows its comments in green, its @if lines in their own color and the lines its page's connection doesn't get
@@ -14,7 +15,7 @@ nothing, and counts the tokens without comments, every branch in.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from nicegui import ui
 
@@ -31,68 +32,6 @@ from ..tokens import estimate
 
 if TYPE_CHECKING:
     from ..connections import Connection
-
-# Under the fields
-COMMENTS_HINT = 'Comments, from // to the end of the line or /* between these */, are notes for you: never sent. ' \
-                'Lines between @if and @endif go only to some models.'
-
-HELP: list[tuple[str, Any]] = [  # (the help's paragraphs: code in monospace; names, each with what it is)
-    ('text', ('In what you write for the AI (a prompt\'s instructions, hidden instructions, prefill and modules; '
-             'Settings\' summary instructions, the summary prefill and your message format):')),
-    ('title', ('Comments')),
-    ('code', ('// a note, to the end of the line\n/* a note, over several lines if you like,\n'
-             '   /* with notes in it */ */')),
-    ('text', ('They\'re for you: never sent. A line with only comments goes with them. // right after : or / '
-             'isn\'t one, so links stay (https://...).')),
-    ('title', ('Conditions')),
-    ('code', ('@if model.family == "glm"\nFor GLM only.\n@elif model.family in ["kimi", "deepseek"] and not '
-             'model.reasoning\nFor Kimi and DeepSeek, when they don\'t think.\n@else\nFor the others.\n@endif')),
-    ('text', ('Only the lines of the first branch whose condition is true are sent (those of @else if none is); '
-             'the @ lines never are. They nest. What a condition knows, about the model of the request:')),
-    ('names', [('model.id', 'the model, as its connection spells it: "z-ai/glm-5.4", "qwen3.5-4b-q6_k"'),
-               ('model.family', 'the first word of its name: "glm", "kimi", "qwen", "claude"...'),
-               ('model.reasoning', 'true when it thinks for this request'),
-               ('connection.kind', '"openrouter", "local" or "openai_compatible"')]),
-    ('text', ('model.reasoning is true for a local model with "Let it think" on, and on OpenRouter with a reasoning '
-             'effort set (left to the model\'s default, it\'s false: the app can\'t tell). Summaries and '
-             'reformatting turn thinking off where they can (OpenRouter).')),
-    ('text', ('Compare with == and !=, or in ["a", "b"] and not in [...]; join with and, or, not, and parentheses. '
-             'A * in a text stands for anything: model.id == "z-ai/glm-5*" holds for every GLM 5. Case is '
-             'ignored. model.reasoning goes alone, or with not.')),
-    ('text', ('Summaries, the memory and reformatting use their own connections (Settings): there, conditions are '
-             'about those. A mistake shows under its field, and a request with one isn\'t sent: it says why.')),
-]
-
-
-def show_help() -> None:
-    """The help on comments and conditions, in a dialog."""
-    from .widgets import Dialog  # (widgets.py imports form.py, which imports this)
-    with ui.context.client.layout, Dialog() as dialog, \
-            ui.card().classes('dialog-card').mark('conditions-help'):
-        with ui.row().classes('w-full items-center no-wrap'):
-            ui.label('Comments and conditions').classes('panel-title')
-            ui.space()
-            ui.button(icon='close', on_click=dialog.close).props('flat round dense aria-label="Close"')
-        for kind, text in HELP:
-            if kind == 'title':
-                ui.label(text).classes('text-subtitle2 mt-2')
-            elif kind == 'code':
-                ui.label(text).classes('prompt-text rp-code w-full')
-            elif kind == 'names':
-                with ui.column().classes('w-full gap-1'):
-                    for name, what in text:
-                        with ui.row().classes('w-full gap-x-2 gap-y-0 items-baseline'):
-                            ui.label(name).classes('rp-code text-sm')
-                            ui.label(what).classes('text-sm muted')
-            else:
-                ui.label(text).classes('text-sm')
-    dialog.on_value_change(lambda e: dialog.delete() if not e.value else None)
-    dialog.open()
-
-
-def help_button() -> ui.button:
-    return ui.button('Comments and conditions', icon='help_outline', on_click=show_help) \
-        .props('flat dense no-caps size=sm').classes('muted').mark('conditions-help-button')
 
 
 class Preview:

@@ -188,7 +188,7 @@ async def test_the_fields_that_have_them(tmp_path):
         assert 'rp-comments' in the(user, 'preset-instructions').classes
         assert 'rp-comments' in the(user, 'prefill').classes
         await user.should_see('tokens without the comments')
-        await user.should_see('are notes for you: never sent')
+        await user.should_see(marker='cheat-sheet-instructions')  # (what they are: in its cheat sheet)
         assert 'rpCommentSpans' in ''.join(user.client.head_html)  # (the green: comments.js, on every page)
 
         await user.open('/settings')

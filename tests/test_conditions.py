@@ -343,11 +343,13 @@ async def test_the_fields(tmp_path):
         await user.should_see('tokens for GLM')
         field.set_value('@if model.familly == "glm"\nx\n@endif')
         await user.should_see('Line 1: "model.familly" isn\'t something conditions know')
-        user.find(marker='conditions-help-button').click()
-        await user.should_see('the first word of its name: "glm", "kimi", "qwen", "claude"...')
+        user.find(marker='cheat-sheet-instructions').click()  # (what goes after @if: in each field's cheat sheet)
+        await user.should_see('the first word of its name: "glm", "kimi", "qwen", "claude"... ("" if it has none)')
 
         await user.open('/settings')
         summary = user.find(marker='compaction-instructions').elements.pop()
         summary.set_value('@if model.reasoning\nThink.\n')
         await user.should_see('Line 1: this @if has no @endif')
-        await user.should_see('Here, conditions are about the summaries connection\'s.')
+        user.find(marker='cheat-sheet-summary_instructions').click()
+        await user.should_see('Here, conditions are about the summaries connection (Settings › Compaction), not the '
+                              'chat\'s.')

@@ -448,6 +448,8 @@ def test_your_instructions_and_prefill():
                              '- clothing: the clothes Mira currently wears')
     assert 'a note for me' not in system and 'Take your time' not in system
     assert '\nRecord every wound.\n' in system
+    system = ask(mine, modules=[('Combat', 'Until day {{day}}, record every wound {{char}} gets.')])[0].content
+    assert '\nUntil day 2, record every wound Seraphina gets.\n' in system  # (a module's: filled in as yours)
     assert system.endswith('"state": {"clothing": null, "condition": null, "carrying": null}}\nThe end.')  # (there)
     assert 'Answer with JSON only' not in system
 

@@ -129,6 +129,15 @@ HEAD = f'''
     @layer overrides {{ .app-bar-actions .q-btn .q-btn__content > .block {{ display: none !important; }} }}
   }}
   .app-drawer {{ background: var(--surface) !important; border-right: 1px solid var(--line); }}
+  /* A field's cheat sheet (cheat_sheet.py): at the right; on narrow screens over the page, never all of its width */
+  .cheat-sheet {{ background: var(--surface) !important; border-left: 1px solid var(--line); }}
+  @media (max-width: 1023px) {{ .q-drawer:has(> .cheat-sheet) {{ max-width: calc(100vw - 40px); }} }}
+  .cheat-sheet-row {{ margin-bottom: -10px; }}
+  .cheat-sheet-button {{ font-size: .8125rem; padding: 2px 6px; }}
+  .cheat-sheet-button .q-icon {{ font-size: 1.05rem; }}
+  .cheat-sheet-names {{ display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; }}
+  .cheat-sheet-names.stacked {{ grid-template-columns: 1fr; gap: 0; }}
+  .cheat-sheet-names.stacked > :nth-child(even) {{ padding-left: 12px; margin-bottom: 6px; }}
   .nav-item {{ border-radius: 10px; margin: 2px 8px; color: var(--ink); min-height: 44px; align-self: stretch; }}
   .nav-item.q-item--active {{ background: var(--tint); color: var(--q-primary); font-weight: 600; }}
   /* The menu's last lines (menu_links.py): small; at its bottom when there's room (the space left goes

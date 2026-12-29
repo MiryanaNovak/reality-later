@@ -8,7 +8,8 @@ last left on this device, Instructions open until then): Instructions (and final
 instructions, Prefill (empty: none; and whether it stays in the reply), and Modules, added and deleted there:
 each with a name, whether it's on by default, instructions,
 final instructions and memory instructions, added to the prompt's in the chats where it's on (presets.py). Each
-chat turns them on or off in its settings (chat_settings.py).
+chat turns them on or off in its settings (chat_settings.py). Above each text for the AI, its cheat sheet
+(cheat_sheet.py): what you can write in it.
 
 Settings › Chat chooses the one chats use; the list and the editor say which one it is, and
 the editor can make it the one. (In the code they're presets: see presets.py.)
@@ -39,12 +40,8 @@ from .collection_page import Collection, CollectionPage
 from .form import NOT_SET, Form
 from .list_view import Row
 from .opened import Opened
-from .prompt_fields import COMMENTS_HINT, Preview, help_button
+from .prompt_fields import Preview
 from .widgets import Audience, audience_legend, confirm, folding_panel, not_found, panel
-
-MACROS_HINT = 'Write {{char}} for the character\'s name and {{user}} for yours; {{sub}}, {{obj}}, {{poss}}, ' \
-              '{{poss_p}} and {{ref}} for your persona\'s pronouns (she, her, her, hers, herself); {{format}} for ' \
-              'your message format (Settings › Message format); {{day}} for the day the story is on.'
 
 
 class PresetsSection:
@@ -108,8 +105,6 @@ class PresetsSection:
                 .props('dense options-dense').classes('min-w-[12rem]').mark('conditions-for') \
                 .tooltip('In @if lines: the branches this connection wouldn\'t get are greyed, and left out of the '
                          'token counts. It changes nothing else.')
-            ui.space()
-            help_button()
         return preview
 
     def _delete_warning(self, preset: PromptPreset) -> str:
@@ -166,59 +161,61 @@ class PresetsSection:
                 .mark('preset-description')
 
         with self._part('instructions', 'Instructions', 'The tone and the rules of the chat, and what to write now',
-                        audience='ai', about=f'Sent with every reply, in every chat. {MACROS_HINT} {COMMENTS_HINT}'):
+                        audience='ai', about='Sent with every reply, in every chat. Each field\'s cheat sheet '
+                                             'says what you can write in it: placeholders, comments, conditions.'):
             # stack-label keeps the labels on top, so the examples show while the fields are empty
             form.long_text(preset, 'instructions', 'Instructions', min_height='14rem', comments=True,
-                           placeholder=f'For example: {STARTER_INSTRUCTIONS}').props('stack-label') \
+                           sheet='instructions', placeholder=f'For example: {STARTER_INSTRUCTIONS}').props('stack-label') \
                 .mark('preset-instructions')
             ui.label('At the start of the prompt, before the character, your persona and the scenario: '
                      'the tone and the rules of the chat.').classes('text-sm muted -mt-2')
             form.long_text(preset, 'final_instructions', 'Final instructions', min_height='6rem', comments=True,
+                           sheet='final_instructions',
                            placeholder=f'For example: {STARTER_FINAL}').props('stack-label')
             ui.label('At the very end of the prompt, right after the chat. Models follow what comes last '
                      'the most: keep it short, about what to write now.').classes('text-sm muted -mt-2')
             form.long_text(preset, 'day_instruction', 'Header', min_height='4rem', comments=True,
-                           placeholder=DAY_INSTRUCTION).props('stack-label').mark('day-instruction')
+                           sheet='day_instruction', placeholder=DAY_INSTRUCTION).props('stack-label').mark('day-instruction')
             ui.label('Right after the final instructions (and the modules\'), with every reply and continued scene: '
-                     'the header the AI opens its replies with. It keeps the day count, the day the story is on '
-                     '({{day}}), and also the time and the place. The chat counts the days from the lines starting '
-                     'with "Day" and a number in the AI\'s messages ("[Day 3, ..." too), and shows them. Leave it '
-                     'empty for the one shown greyed.').classes('text-sm muted -mt-2')
+                     'the header the AI opens its replies with: the day the story is on ({{day}}), the time and the '
+                     'place. The chat counts the days from it, and shows them. Leave it empty for the one shown '
+                     'greyed.').classes('text-sm muted -mt-2')
             form.long_text(preset, 'status_instruction', 'Status line', min_height='4rem', comments=True,
+                           sheet='status_instruction',
                            placeholder=STATUS_INSTRUCTION).props('stack-label').mark('preset-status')
             ui.label('Right after the header, when the character has fields "in the status line" (its editor › '
-                     'Tracked about {{user}}): how the AI ends its replies with their values. The app fills '
-                     '{{status}} with those fields, as the line gives them ("HP: … · Gold: …"); the memory takes the '
-                     'values from the last line it reads. Leave it empty for the one shown greyed.') \
+                     'Tracked about {{user}}): how the AI ends its replies with their values, in the place of '
+                     '{{status}}. The memory takes the values from the last line it reads. Leave it empty for the one '
+                     'shown greyed.') \
                 .classes('text-sm muted -mt-2')
             form.long_text(preset, 'memory_section', 'Memory', min_height='6rem', comments=True,
-                           placeholder=MEMORY_SECTION).props('stack-label').mark('preset-memory')
+                           sheet='memory_section', placeholder=MEMORY_SECTION).props('stack-label').mark('preset-memory')
             ui.label('Just before the chat, with the memory on (Settings › Memory): where things stood before the '
-                     'messages in the prompt. The app fills {{state}} (what\'s tracked about your persona: by '
-                     'default, their clothing, condition and what they carry), {{met}} (the characters met), {{plotlines}} (those still open), {{people}} (what\'s '
-                     'known of the people the last messages name or are about) and {{events}} (the past events '
-                     'closest to them in meaning), each with a line saying when there\'s none. Leave it empty for '
-                     'the one shown greyed.').classes('text-sm muted -mt-2')
+                     'messages in the prompt, in the places of {{state}}, {{met}}, {{plotlines}}, {{people}} and '
+                     '{{events}} (its cheat sheet says what each is). Leave it empty for the one shown greyed.') \
+                .classes('text-sm muted -mt-2')
 
         with self._part('hidden', 'Hidden instructions', 'To extend the last reply, and to continue the scene',
                         audience='ai', about='Sent only when you ask for them, at the very end of the prompt. '
-                                             f'They never show in the chat. {COMMENTS_HINT}'):
+                                             'They never show in the chat.'):
             form.long_text(preset, 'extend_instruction', 'Extend the last reply', min_height='4rem', comments=True,
+                           sheet='extend_instruction',
                            placeholder=EXTEND_INSTRUCTION).props('stack-label').mark('extend-instruction')
             ui.label('When you ask the AI to extend its last reply (Send, with nothing written), with a connection '
                      'that extends replies with a hidden instruction. Leave it empty for the one shown greyed.') \
                 .classes('text-sm muted -mt-2')
             form.long_text(preset, 'continue_instruction', 'Continue the scene', min_height='4rem', comments=True,
+                           sheet='continue_instruction',
                            placeholder=CONTINUE_INSTRUCTION).props('stack-label').mark('continue-instruction')
             ui.label('When you ask the AI to continue the scene: it stands in for your message, so the AI writes '
                      'its next one. Leave it empty for the one shown greyed.').classes('text-sm muted -mt-2')
 
         with self._part('prefill', 'Prefill', 'The start of every reply, written for the AI', audience='ai',
                         about='The AI goes on from it: at the very end of the prompt, as the start of its own '
-                              'message. Not every model or server allows it: if replies fail, or ignore it, empty it. '
-                              f'{MACROS_HINT} {COMMENTS_HINT}'):
-            form.long_text(preset, 'prefill', 'Prefill', min_height='3rem', comments=True).props('stack-label') \
-                .mark('prefill')
+                              'message. Not every model or server allows it: if replies fail, or ignore it, empty '
+                              'it.'):
+            form.long_text(preset, 'prefill', 'Prefill', min_height='3rem', comments=True, sheet='prefill') \
+                .props('stack-label').mark('prefill')
             ui.label('Sent with every reply, continued scene, and extension by hidden instruction; not to extend a '
                      'reply by prefill (the reply is the start of the AI\'s message then), nor for the memory, '
                      'summaries and reformatting. Empty, or only spaces: no prefill.').classes('text-sm muted -mt-2')
@@ -232,7 +229,7 @@ class PresetsSection:
                               'instructions, its final instructions after the final ones, and its memory instructions '
                               'with the memory\'s own (Settings › Memory) when the memory is written. Those '
                               'left empty are left out. Each chat turns modules on or off in its settings (its ⋮ '
-                              f'menu › Settings); until it does, they\'re as set here. {COMMENTS_HINT}'):
+                              'menu › Settings); until it does, they\'re as set here.'):
             self._modules(preset, form, changed)
 
     @contextmanager
@@ -278,13 +275,14 @@ class PresetsSection:
                     form.switch(module, 'on_by_default', 'On by default').mark('module-on-by-default')
                     ui.label('In the chats that haven\'t turned it on or off in their settings.') \
                         .classes('text-sm muted -mt-3')
-                    form.long_text(module, 'instructions', 'Instructions', min_height='6rem', comments=True) \
+                    form.long_text(module, 'instructions', 'Instructions', min_height='6rem', comments=True,
+                                   sheet='module_instructions') \
                         .props('stack-label').mark('module-instructions')
                     form.long_text(module, 'final_instructions', 'Final instructions', min_height='4rem',
-                                   comments=True) \
+                                   comments=True, sheet='module_final') \
                         .props('stack-label').mark('module-final-instructions')
                     form.long_text(module, 'memory_instructions', 'Memory instructions', min_height='4rem',
-                                   comments=True) \
+                                   comments=True, sheet='module_memory') \
                         .props('stack-label').mark('module-memory-instructions')
             new.clear()
             ui.button('Add a module', icon='add', on_click=add).props('outline').mark('module-add')
