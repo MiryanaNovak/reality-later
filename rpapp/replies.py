@@ -86,6 +86,7 @@ from .connections import (
     GenerationParams,
     ModelError,
     Reply,
+    UpstreamBody,
     Usage,
     session_for,
     wait_on_each_other,
@@ -161,6 +162,10 @@ class ReplyDetails(BaseModel):
     extend_method: ExtendMethod = ''
     continues: bool = False   # written to continue the scene (the prompt is kept here too)
     prompt: Prompt | None = None
+    # With the connection's "Keep what OpenRouter sends the provider": what the app sent OpenRouter, and what it
+    # sent each provider it tried (connections.Reply)
+    sent: dict[str, Any] | None = None
+    upstream: list[UpstreamBody] = Field(default_factory=list)
 
 
 class ReplyRecord(StoredModel):
@@ -627,6 +632,7 @@ class Replies:
             finish_reason=reply.finish_reason, request_id=reply.request_id, usage=reply.usage,
             reasoning=reply.reasoning.strip(), seconds=round(seconds, 2), reply_to=job.reply_to,
             prompt_estimate=prompt.tokens, max_tokens=connection.params.max_tokens,
+            sent=reply.sent, upstream=reply.upstream,
             **(dict(extends=extended_version, extend_method=extend, prompt=prompt) if extend else {}),
             **(dict(continues=True, prompt=prompt) if continuing else {}),
         )
@@ -754,6 +760,8 @@ class Replies:
                 raise
             except (ModelError, MemoryCallError) as e:
                 record.problem = str(e)
+                if isinstance(e, ModelError) and (e.sent is not None or e.upstream):  # (as far as it went)
+                    record.sent, record.upstream = e.sent, e.upstream
                 raise
             except Exception as e:
                 record.problem = f'Something went wrong: {e}'

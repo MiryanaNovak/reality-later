@@ -1,6 +1,7 @@
 """The dialog showing one of the memory's requests (memory.MemoryRequest), from the Memory page or from the chat when an
 update fails: what came of it (or why nothing did), the model's answer and its thinking as they came, and what it was
-sent; each part to copy, and the whole to download as a JSON file (to try it elsewhere, or to show someone).
+sent; each part to copy, and the whole to download as a JSON file (to try it elsewhere, or to show someone). With the
+connection's "Keep what OpenRouter sends the provider": what the app sent and the provider got (upstream_view.py).
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from nicegui import ui
 from ..memory import MemoryRequest
 from .list_view import plural
 from .reply_view import FINISH
+from .upstream_view import upstream_panel
 from .widgets import Dialog, copy_block, folding_panel
 
 ROLES = {'system': 'Instructions', 'user': 'What it was given: the story so far, the memory, the messages to read'}
@@ -130,6 +132,7 @@ def _request(request: MemoryRequest) -> None:
         if request.shape:
             copy_block('The answer\'s shape (a JSON schema)', json.dumps(request.shape, indent=2, ensure_ascii=False),
                        'memory-request-shape', code=True)
+    upstream_panel(request.sent, request.upstream, marker='memory-request-upstream')
 
 
 def _download(request: MemoryRequest) -> None:

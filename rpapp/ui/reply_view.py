@@ -6,6 +6,8 @@
 - the real token counts against the app's estimate, how much of the prompt came
   from the provider's cache (cheaper), and the cost;
 - the model's thinking, for models that show it;
+- with the connection's "Keep what OpenRouter sends the provider": what the app sent and the provider got
+  (upstream_view.py);
 - a link to the prompt it was written from;
 - for an extension (a version that's another one, extended): which, and how it was asked for;
 - for a message written to continue the scene: that it was.
@@ -19,6 +21,7 @@ from nicegui import ui
 
 from ..conversations import ChatMessage
 from ..replies import ReplyDetails
+from .upstream_view import upstream_panel
 from .widgets import Dialog, folding_panel
 
 FINISH = {
@@ -49,6 +52,7 @@ def show_reply_details(details: ReplyDetails | None, message: ChatMessage, *, ti
                 if details.reasoning:
                     with folding_panel('The model\'s thinking', f'{len(details.reasoning):,} characters'):
                         ui.label(details.reasoning).classes('prompt-text').mark('reply-thinking')
+                upstream_panel(details.sent, details.upstream, marker='reply-upstream')
             if open_prompt:
                 def see_prompt() -> None:
                     dialog.close()

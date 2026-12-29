@@ -225,6 +225,10 @@ def openrouter_editor(conn: OpenRouterConnection, form: Form) -> None:
         form.text(conn, 'base_url', 'Base URL')
         form.number(conn, 'timeout', 'Timeout (seconds)', min=1, step=10, optional=False,
                     hint='How long to wait for the model before giving up')
+        form.switch(conn, 'echo_upstream', 'Keep what OpenRouter sends the provider').mark('echo-upstream')
+        ui.label('To see how OpenRouter passes your settings on: each reply\'s Details, and each memory request, then '
+                 'show what the app sent it and what the provider got. It keeps the whole prompt twice with each, '
+                 'so turn it off when you\'re done.').classes('text-sm muted -mt-2')
 
 
 @editor_for(OpenAICompatibleConnection)

@@ -39,6 +39,7 @@ gets it as `session_id`, so it keeps sending that chat to the provider that has 
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from abc import ABC, abstractmethod
@@ -111,11 +112,14 @@ class ModelInfo(BaseModel):
 
 
 class ModelError(Exception):
-    """Calling the model failed. The message is meant to be shown to the user."""
+    """Calling the model failed. The message is meant to be shown to the user. `sent` and `upstream`: as a Reply's,
+    when the connection keeps them (OpenRouterConnection.echo_upstream), as far as the request went."""
 
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.sent: dict[str, Any] | None = None
+        self.upstream: list[UpstreamBody] = []
 
 
 class Usage(BaseModel):
@@ -137,6 +141,13 @@ class Usage(BaseModel):
         )
 
 
+class UpstreamBody(BaseModel):
+    """What OpenRouter sent one of the providers it tried, as it says (its debug option, echo_upstream_body): the
+    request as it passed it on, settings renamed or dropped, messages combined... Not what the provider did with it."""
+    provider: str = ''
+    body: Any = None
+
+
 class Reply(BaseModel):
     """A whole reply, with what the server said about it."""
     text: str = ''
@@ -146,6 +157,10 @@ class Reply(BaseModel):
     finish_reason: str = ''   # 'stop': finished; 'length': cut off at the max reply length; ...
     request_id: str = ''      # the server's id for the request (OpenRouter: see it in your activity)
     usage: Usage = Field(default_factory=Usage)
+    # With OpenRouterConnection.echo_upstream: what the app sent OpenRouter, and what OpenRouter sent each provider
+    # it tried, in turn (a fallback: more than one). Else None and none.
+    sent: dict[str, Any] | None = None
+    upstream: list[UpstreamBody] = Field(default_factory=list)
 
 
 class GenerationParams(BaseModel):
@@ -316,6 +331,10 @@ class OpenAIStyleConnection(Connection):
             headers['Authorization'] = f'Bearer {self.api_key}'
         return headers
 
+    def _keeps_bodies(self) -> bool:
+        """Whether its replies keep what was sent and passed on (Reply.sent, Reply.upstream)."""
+        return False
+
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
               continue_last: ContinueLast = False) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -342,21 +361,33 @@ class OpenAIStyleConnection(Connection):
         reply = Reply()
         text: list[str] = []
         thinking: list[str] = []
-        async for chunk in self._chunks(messages, params, client, continue_last=continue_last):
-            reply.request_id = reply.request_id or str(chunk.get('id') or '')
-            reply.model = str(chunk.get('model') or reply.model)
-            reply.provider = str(chunk.get('provider') or reply.provider)
-            for choice in chunk.get('choices') or []:
-                delta = choice.get('delta') or {}
-                if delta.get('content'):
-                    text.append(delta['content'])
-                # OpenRouter says "reasoning"; DeepSeek's own API and llama.cpp say "reasoning_content"
-                if piece := delta.get('reasoning') or delta.get('reasoning_content'):
-                    thinking.append(piece)
-                if choice.get('finish_reason'):
-                    reply.finish_reason = str(choice['finish_reason'])
-            if isinstance(chunk.get('usage'), dict):  # usually in the last chunk
-                reply.usage = Usage.from_openai(chunk['usage'])
+        body = self._body(messages, params, continue_last=continue_last)
+        if self._keeps_bodies():
+            reply.sent = copy.deepcopy(body)
+        try:
+            async for chunk in self._chunks(messages, params, client, body=body):
+                debug = chunk.get('debug')
+                if isinstance(debug, dict) and 'echo_upstream_body' in debug:  # (first, for each provider tried)
+                    reply.upstream.append(UpstreamBody(provider=str(chunk.get('provider') or ''),
+                                                       body=debug['echo_upstream_body']))
+                    continue
+                reply.request_id = reply.request_id or str(chunk.get('id') or '')
+                reply.model = str(chunk.get('model') or reply.model)
+                reply.provider = str(chunk.get('provider') or reply.provider)
+                for choice in chunk.get('choices') or []:
+                    delta = choice.get('delta') or {}
+                    if delta.get('content'):
+                        text.append(delta['content'])
+                    # OpenRouter says "reasoning"; DeepSeek's own API and llama.cpp say "reasoning_content"
+                    if piece := delta.get('reasoning') or delta.get('reasoning_content'):
+                        thinking.append(piece)
+                    if choice.get('finish_reason'):
+                        reply.finish_reason = str(choice['finish_reason'])
+                if isinstance(chunk.get('usage'), dict):  # usually in the last chunk
+                    reply.usage = Usage.from_openai(chunk['usage'])
+        except ModelError as e:  # (what was sent and passed on, as far as it went)
+            e.sent, e.upstream = reply.sent, reply.upstream
+            raise
         reply.text, reply.reasoning = ''.join(text), ''.join(thinking)
         return reply
 
@@ -386,10 +417,12 @@ class OpenAIStyleConnection(Connection):
     # -- plumbing ----------------------------------------------------------
 
     async def _chunks(self, messages: Sequence[Message], params: GenerationParams | None,
-                      client: httpx.AsyncClient | None, *, continue_last: ContinueLast = False) -> AsyncIterator[dict]:
-        """The decoded events of a streamed /chat/completions reply."""
-        async with self._request('POST', '/chat/completions', client,
-                                 json=self._body(messages, params, continue_last=continue_last)) as response:
+                      client: httpx.AsyncClient | None, *, continue_last: ContinueLast = False,
+                      body: dict[str, Any] | None = None) -> AsyncIterator[dict]:
+        """The decoded events of a streamed /chat/completions reply (to `body`, if given: else made here)."""
+        if body is None:
+            body = self._body(messages, params, continue_last=continue_last)
+        async with self._request('POST', '/chat/completions', client, json=body) as response:
             async for line in response.aiter_lines():
                 chunk = _parse_sse_line(line)
                 if chunk is None:
@@ -490,6 +523,9 @@ class OpenRouterConnection(OpenAIStyleConnection):
     # How the app appears in your OpenRouter activity and its public rankings ('' = APP_NAME).
     app_name: str = ''
     app_url: str = ''
+    # Keep what OpenRouter sends the provider (its debug option, echo_upstream_body), with what the app sent it: in
+    # each reply's Details, each memory request (Reply.upstream). For a while: it's the whole prompt, twice.
+    echo_upstream: bool = False
 
     @property
     def reasoning_info(self) -> ModelReasoning | None:
@@ -548,6 +584,9 @@ class OpenRouterConnection(OpenAIStyleConnection):
             headers['HTTP-Referer'] = self.app_url
         return headers
 
+    def _keeps_bodies(self) -> bool:
+        return self.echo_upstream
+
     def _body(self, messages: Sequence[Message], params: GenerationParams | None, *,
               continue_last: ContinueLast = False) -> dict[str, Any]:
         # (continue_last: OpenRouter needs nothing more than the model's message last, see its "assistant prefill")
@@ -560,6 +599,8 @@ class OpenRouterConnection(OpenAIStyleConnection):
             body['reasoning'] = {'effort': self.reasoning_effort}
         if session := SESSION.get():  # (the same provider for the chat while it has it cached: see the top)
             body['session_id'] = session
+        if self.echo_upstream:  # (streamed only: the app's always are)
+            body['debug'] = {'echo_upstream_body': True}
         return body
 
 

@@ -601,6 +601,11 @@ HEAD = f'''
   @media (min-width: 640px) {{ .reformat-compare {{ grid-template-columns: 1fr 1fr; }} }}
   .prompt-parts {{ overflow-y: auto; }}
   .prompt-role {{ font-size: .75rem; font-weight: 600; color: var(--q-primary); }}
+  /* What the provider got (upstream_view.py): side by side when there's room */
+  .upstream-bodies {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }}
+  .upstream-json {{ font-size: .78rem; overflow-wrap: anywhere; }}
+  .upstream-part {{ border: 1px solid var(--line); border-radius: 8px; }}
+  .upstream-part .q-item {{ min-height: 36px; padding: 4px 10px; }}
   .prompt-text {{
     white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; width: 100%;
     background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;

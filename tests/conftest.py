@@ -26,6 +26,7 @@ class FakeModel:
         self.memory_gate: asyncio.Event | None = None
         self.memory_error = ''                # if set, memory calls fail with it
         self.memory_error_status: int | None = None
+        self.memory_error_sent: tuple = ()     # (sent, upstream) with the memory error, as far as it went
         self.sessions: list[str] = []         # connections.SESSION at each call, memory calls too
         self.reformat_calls: list[list[Message]] = []
         self.reformatted: dict[str, str] = {}  # reformat calls answer these, by the text sent (else it, unchanged)
@@ -57,7 +58,10 @@ class FakeModel:
             if self.memory_gate is not None:
                 await self.memory_gate.wait()
             if self.memory_error:
-                raise ModelError(self.memory_error, self.memory_error_status)
+                error = ModelError(self.memory_error, self.memory_error_status)
+                if self.memory_error_sent:
+                    error.sent, error.upstream = self.memory_error_sent
+                raise error
             answer = self.memory_answers.pop(0) if self.memory_answers else '{}'
             return answer if isinstance(answer, Reply) else Reply(text=answer)
         self.calls.append(list(messages))

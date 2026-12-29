@@ -74,7 +74,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field
 
 from .conditions import Facts, prepare
-from .connections import Message, Usage
+from .connections import Message, UpstreamBody, Usage
 from .fields import DEFAULT_FIELDS, StateField, instruction_of
 from .lore import key_matches
 from .macros import fill
@@ -258,6 +258,10 @@ class MemoryRequest(StoredModel):
     outcome: str = ''             # what the memory took from it ('' for nothing new); see problem
     notes: list[str] = Field(default_factory=list)  # what in the answer couldn't be used, and why
     problem: str = ''             # why the memory wasn't updated from it ('': it was)
+    # With the connection's "Keep what OpenRouter sends the provider": what the app sent OpenRouter, and what it
+    # sent each provider it tried (connections.Reply), even for a request that failed, as far as it went
+    sent: dict[str, Any] | None = None
+    upstream: list[UpstreamBody] = Field(default_factory=list)
 
     def took(self, reply: Any, seconds: float) -> None:
         """The answer that came (a connections.Reply)."""
@@ -265,6 +269,7 @@ class MemoryRequest(StoredModel):
         self.answer, self.reasoning, self.finish_reason = reply.text, reply.reasoning, reply.finish_reason
         self.usage, self.request_id, self.seconds = reply.usage, reply.request_id, round(seconds, 2)
         self.answered_by, self.provider = reply.model, reply.provider
+        self.sent, self.upstream = reply.sent, reply.upstream
 
     def model_post_init(self, context: Any, /) -> None:
         if not self.id:
