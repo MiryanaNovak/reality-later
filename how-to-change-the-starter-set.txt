@@ -1,0 +1,56 @@
+HOW TO CHANGE THE STARTER SET (for me)
+
+The starter set is what a new install starts with: rpapp/starter/.
+Never edit those files by hand. Change the examples in the app itself, in a data
+folder of their own, then "freeze" them into rpapp/starter/.
+
+Run everything from the project folder (where main.py is).
+
+
+1. Close the app if it's running.
+   The examples run with the same config.toml, so on the same port: a second
+   copy won't start.
+
+2. Start the app on the examples folder:
+
+       RPAPP_DATA=examples-data python main.py
+
+   - No examples-data folder yet (or you deleted it)? The app makes it and,
+     on that first start, copies the current starter set into it. So you
+     always start from what rpapp/starter/ has now.
+   - It's there already? You get it as you left it.
+   - Keep examples-data out of git (in .gitignore).
+
+3. Change the examples in the app: prompts, personas, characters, lore books,
+   their pictures. In Settings > Chat, choose the prompt new chats use.
+   You can add a connection and chat to try them out: connections and
+   conversations never go into the starter set.
+
+4. Close the app, then freeze:
+
+       python tools/freeze_starter.py examples-data
+
+   It replaces what rpapp/starter/ had, and lists what went in.
+   Read its warnings: a character with its own connection or a prompt that
+   isn't in the set (left out), a missing picture or lore book, or no prompt
+   chosen in Settings > Chat.
+
+5. Check, then commit:
+
+       git diff rpapp/starter
+       git add rpapp/starter
+       git commit -m "Starter set: ..."
+
+
+GOOD TO KNOW
+
+- What goes in: prompts, personas, characters, lore books, the pictures they
+  use, and which prompt chats use. Never connections (API keys), other
+  settings, conversations, memory or paired devices.
+- If step 2 made a new folder, every example's "added" date becomes that day,
+  so git diff shows them all changed. That's expected.
+- An install gets the starter set once, on its very first start. Yours (and
+  everyone's already installed) never gets the changes. To see what a new
+  install gets, start on a new empty folder:
+
+       RPAPP_DATA=/tmp/fresh python main.py
