@@ -266,6 +266,41 @@ def page_bar(title: str, *, subtitle: str = '', back: str | None = None, menu: M
     return title_label
 
 
+def back_to_chat(conversations: Any, chat: str) -> str:
+    """Where a page opened from a chat's settings goes back to (?chat=<its id>): that chat, if it's there
+    (`conversations`: a ConversationStore, or None); else '' (the page's own way back)."""
+    if chat and conversations is not None and conversations.exists(chat):
+        return f'/conversations/{chat}'
+    return ''
+
+
+# The dialogs that close when the page changes (close_when_leaving), and the page each client is on
+_leaving: weakref.WeakKeyDictionary[Client, weakref.WeakSet[ui.dialog]] = weakref.WeakKeyDictionary()
+
+
+def close_when_leaving(dialog: ui.dialog) -> None:
+    """Close the dialog when another page opens (a link in it, the back arrow, the browser's back...): a dialog goes
+    over the page it was opened on, not the next. (Awaited, it then gives None: cancelled.)"""
+    client = ui.context.client
+    dialogs = _leaving.get(client)
+    if dialogs is None:
+        router = getattr(client, 'sub_pages_router', None)
+        if router is None:  # (a page built on its own, in some tests: no other page to go to)
+            return
+        dialogs = _leaving[client] = weakref.WeakSet()
+        on = {'path': router.current_path}
+
+        def changed(path: str, dialogs: weakref.WeakSet[ui.dialog] = dialogs) -> None:
+            if path == on['path']:  # (the same page, built again: its dialogs stay)
+                return
+            on['path'] = path
+            for open_one in list(dialogs):
+                if not open_one.is_deleted and open_one.value:
+                    open_one.close()
+        router.on_path_changed(changed)
+    dialogs.add(dialog)
+
+
 def page_header(title: str, caption: str = '', *, back: str | None = None, menu: MenuItems = (),
                 subtitle: str = '') -> ui.label:
     """The page's title in the top bar (see page_bar), and `caption` as the first line of the page.

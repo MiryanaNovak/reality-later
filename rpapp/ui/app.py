@@ -85,9 +85,9 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     theme.setup()
     server = server or ServerInfo(Config(folder=Path(data_dir)), None, Path(data_dir))
     computer = ComputerPage(server, access)
-    connections = ConnectionsSection(connection_store(data_dir))
-    lore_books = lore_book_store(data_dir)
     conversation_store = ConversationStore(data_dir)
+    connections = ConnectionsSection(connection_store(data_dir), conversation_store)
+    lore_books = lore_book_store(data_dir)
     personas = PersonasSection(PersonaStore(data_dir), lore_books, conversation_store)
     settings_store = SettingsStore(data_dir)
     updates = updates or Updates(data_dir)
@@ -111,7 +111,8 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
         except ValueError:  # (a damaged settings file: the Settings page says so)
             pass
     set_up_presets(data_dir, settings_store)  # the first time: the instructions from Settings become a prompt
-    presets = PresetsSection(preset_store(data_dir), settings_store, connections.collection.store)
+    presets = PresetsSection(preset_store(data_dir), settings_store, connections.collection.store,
+                             conversation_store)
     local_models.setup(models or Path(data_dir) / 'models')  # (Local model connections: local_models.py)
     vectors = Vectorizer(data_dir, models or Path(data_dir) / 'models', settings=settings_store,
                          lore_books=lore_books, memories=conversation_store.memories)

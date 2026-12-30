@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from nicegui import ui
 
@@ -41,14 +42,26 @@ from .form import NOT_SET, Form
 from .list_view import Row
 from .opened import Opened
 from .prompt_fields import Preview
-from .widgets import Audience, audience_legend, confirm, folding_panel, not_found, panel
+from .widgets import (
+    Audience,
+    audience_legend,
+    back_to_chat,
+    confirm,
+    folding_panel,
+    not_found,
+    panel,
+)
+
+if TYPE_CHECKING:
+    from ..conversations import ConversationStore
 
 
 class PresetsSection:
     def __init__(self, store: JsonStore[PromptPreset], settings: SettingsStore,
-                 connections: JsonStore[Connection] | None = None) -> None:
+                 connections: JsonStore[Connection] | None = None, conversations: ConversationStore | None = None) -> None:
         self.settings = settings
         self.connections = connections  # (for "Conditions as for": None, in some tests)
+        self.conversations = conversations  # (back to the chat it was opened from)
         self.collection = Collection(
             title='Prompts', noun='prompt', path='/prompts', store=store,
             row=self._row, create=lambda name, kind: new_preset(name),
@@ -117,7 +130,8 @@ class PresetsSection:
     def list_page(self) -> None:
         self.pages.list_page()
 
-    def edit_page(self, preset_id: str) -> None:
+    def edit_page(self, preset_id: str, chat: str = '') -> None:
+        """`chat`: opened from that chat's settings (?chat=<its id>): the back arrow goes back to it."""
         store = self.collection.store
         try:
             preset = store.get(preset_id)
@@ -131,7 +145,8 @@ class PresetsSection:
             store.save_soon(preset)
             title.text = preset.name or 'Untitled'
 
-        title = self.pages.item_header(preset, 'Prompt. Changes save automatically.')
+        title = self.pages.item_header(preset, 'Prompt. Changes save automatically.',
+                                       back=back_to_chat(self.conversations, chat) or None)
 
         @ui.refreshable
         def status() -> None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 from nicegui import ui
 
@@ -11,7 +12,10 @@ from .collection_page import Collection, CollectionPage
 from .connection_editors import build_editor, kind_icon
 from .form import Form
 from .list_view import Row
-from .widgets import not_found, panel
+from .widgets import back_to_chat, not_found, panel
+
+if TYPE_CHECKING:
+    from ..conversations import ConversationStore
 
 TEST_PROMPT = 'Say hello in five words or fewer.'
 
@@ -28,7 +32,8 @@ def _create(name: str, kind: str | None) -> Connection:
 
 
 class ConnectionsSection:
-    def __init__(self, store: JsonStore[Connection]) -> None:
+    def __init__(self, store: JsonStore[Connection], conversations: ConversationStore | None = None) -> None:
+        self.conversations = conversations  # (back to the chat it was opened from)
         self.collection = Collection(
             title='Connections', noun='connection', path='/connections', store=store,
             row=_row, create=_create,
@@ -43,7 +48,8 @@ class ConnectionsSection:
     def list_page(self) -> None:
         CollectionPage(self.collection).list_page()
 
-    def edit_page(self, conn_id: str) -> None:
+    def edit_page(self, conn_id: str, chat: str = '') -> None:
+        """`chat`: opened from that chat's settings (?chat=<its id>): the back arrow goes back to it."""
         store = self.collection.store
         try:
             conn = store.get(conn_id)
@@ -62,7 +68,8 @@ class ConnectionsSection:
             title.text = conn.name or 'Untitled'
 
         title = CollectionPage(self.collection).item_header(
-            conn, f'{type(conn).display_name} connection. Changes save automatically.')
+            conn, f'{type(conn).display_name} connection. Changes save automatically.',
+            back=back_to_chat(self.conversations, chat) or None)
         build_editor(conn, Form(on_change=save))
         _test_panel(conn)
 

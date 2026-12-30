@@ -1,5 +1,6 @@
 """A character's own connection and prompt (its page's "Model and prompt"), and a chat's (⋮ › Settings), with
 NiceGUI's simulated user (rpapp/ui/chat_settings.py)."""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -41,8 +42,17 @@ async def app(tmp_path, fake_model):
     conversations = ConversationStore(tmp_path)
     first, second = conversations.start(seraphina, mira), conversations.start(seraphina, mira)
     async with user_simulation(build_root(tmp_path)) as user:
-        yield SimpleNamespace(user=user, fake=fake, other=other, noir=noir, seraphina=seraphina, first=first,
+        yield SimpleNamespace(user=user, fake=fake, other=other, noir=noir, seraphina=seraphina, mira=mira, first=first,
                               second=second, characters=characters, conversations=conversations)
+
+
+async def arrived(user, path: str) -> None:
+    """Once the page `path` (and its query, if any) has opened: navigating is done in the background."""
+    for _ in range(100):
+        if user.back_history and user.back_history[-1].split('?')[0] == path:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f'not on {path}: {user.back_history[-1:]}')
 
 
 def select(user, marker):
@@ -96,7 +106,7 @@ async def test_in_a_chat(app, fake_model):
     assert connection.value == '' and connection.options[''] == 'Other\nSame as for Seraphina'
     await user.should_see('Chosen for Seraphina: their chats use it, unless one has its own.')
     [their_page] = user.find(kind=ui.link, content='Their page').elements  # (where it's chosen: their editor)
-    assert their_page.props['href'] == f'/characters/{app.seraphina.id}/edit'
+    assert their_page.props['href'] == f'/characters/{app.seraphina.id}/edit?chat={app.first.id}'  # (back: here)
     prompt = select(user, 'chat-prompt')
     assert prompt.options[''] == 'No instructions\nSame as in Settings'
     await user.should_see('From Settings › Chat: what chats use, unless their character or the chat has its own.')
@@ -136,3 +146,49 @@ async def test_a_chats_choice_made_elsewhere_stays(app):
     user.find(marker='send').click()
     await user.should_see('Rest now.')
     assert conversations.load(app.first.id).connection == ref(app.other)
+
+
+async def test_its_links_close_it_and_lead_back_to_the_chat(app):
+    user = app.user
+    chat = f'/conversations/{app.first.id}'
+    for link, page in (('chat-edit-prompt', f'/prompts/{app.noir.id}'),
+                       ('chat-edit-connection', f'/connections/{app.fake.id}')):
+        await user.open(chat)
+        user.find(marker='menu-settings').click()
+        await user.should_see(marker='chat-settings-dialog')
+        select(user, 'chat-prompt').set_value(app.noir.id)  # (a prompt, to edit)
+        await user.should_see(marker='chat-edit-prompt')
+        [element] = user.find(marker=link).elements
+        assert element.props['href'] == f'{page}?chat={app.first.id}'
+        user.find(marker=link).click()
+        await arrived(user, page)
+        await user.should_not_see(marker='chat-settings-dialog')  # (the dialog went: it was over the chat)
+        user.find(marker='bar-back').click()  # (back to the chat, not to the list)
+        await arrived(user, chat)
+        await user.should_see(marker='chat-input')
+
+
+async def test_without_a_chat_back_goes_to_the_list(app):
+    user = app.user
+    for page, back in ((f'/prompts/{app.noir.id}', '/prompts'), (f'/connections/{app.fake.id}', '/connections')):
+        for query in ('', '?chat=gone-123456', '?chat=../settings'):  # (none, a deleted chat, not a chat's id)
+            await user.open(page + query)
+            user.find(marker='bar-back').click()
+            await arrived(user, back)
+
+
+async def test_a_new_chats_dialog_left_by_a_link_doesnt_start_it(app):
+    user, conversations = app.user, app.conversations
+    before = {c.id for c in conversations.list()}
+    await user.open(f'/characters/{app.seraphina.id}')
+    user.find(marker='new-chat').click()
+    await user.should_see(marker='persona-picker')
+    with user.scope(marker='persona-picker'):
+        user.find(marker=f'link-{app.mira.id}').click()
+    await user.should_see(marker='chat-settings-dialog')
+    [element] = user.find(kind=ui.link, content='Edit connection').elements
+    assert element.props['href'] == f'/connections/{app.fake.id}'  # (no chat yet to go back to)
+    user.find(kind=ui.link, content='Edit connection').click()
+    await arrived(user, f'/connections/{app.fake.id}')
+    await user.should_not_see(marker='chat-settings-dialog')
+    assert {c.id for c in conversations.list()} == before  # (not started)

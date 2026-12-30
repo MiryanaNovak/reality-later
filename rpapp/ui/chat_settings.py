@@ -24,7 +24,7 @@ from ..connections import Connection
 from ..settings import ConnectionRef, PresetRef, PromptChoice, Settings, SettingsStore
 from ..storage import JsonStore
 from .form import NOT_SET, Form
-from .widgets import Dialog
+from .widgets import Dialog, close_when_leaving
 
 if TYPE_CHECKING:
     from ..characters import Character
@@ -144,8 +144,10 @@ def _prompt_choice(form: Form, *, current: Callable[[], PromptChoice | None],
     return two_lines(form.choice('Prompt', options, get=value, set=choose, hint=hint).mark(marker))
 
 
-def _connection_details(ref: ConnectionRef | None, found: dict[str, Connection], *, missing: str) -> None:
-    """The connection used: its kind and model, or that it's missing."""
+def _connection_details(ref: ConnectionRef | None, found: dict[str, Connection], *, missing: str,
+                        query: str = '') -> None:
+    """The connection used: its kind and model, or that it's missing. `query`: added to the link to its page
+    ("?chat=<id>": its back arrow goes back to that chat)."""
     if ref is None and not found:
         with ui.row().classes('items-center gap-2 text-sm').mark('chat-connection-missing'):
             ui.label('You have no connections yet: chats need one to reach a model.').classes('muted')
@@ -162,17 +164,18 @@ def _connection_details(ref: ConnectionRef | None, found: dict[str, Connection],
         return
     with ui.row().classes('items-center gap-2 text-sm muted'):
         ui.label(f'{type(connection).display_name}, model {connection.model or "not chosen yet"}.')
-        ui.link('Edit connection', f'/connections/{connection.id}')
+        ui.link('Edit connection', f'/connections/{connection.id}{query}').mark('chat-edit-connection')
 
 
-def _prompt_details(ref: PresetRef | None, found: dict[str, PromptPreset], *, missing: str) -> None:
+def _prompt_details(ref: PresetRef | None, found: dict[str, PromptPreset], *, missing: str, query: str = '') -> None:
+    """The link to the prompt used (`query`: as _connection_details'), or that it's missing."""
     if ref is None:
         return
     if ref.id not in found:
         ui.label(f'The prompt "{ref.name}" is missing: replies are sent without instructions. {missing}') \
             .classes('text-sm text-negative').mark('chat-prompt-missing')
         return
-    ui.link('Edit this prompt', f'/prompts/{ref.id}').classes('text-sm')
+    ui.link('Edit this prompt', f'/prompts/{ref.id}{query}').classes('text-sm').mark('chat-edit-prompt')
 
 
 # --- on a character's page ------------------------------------------------------------------------
@@ -215,14 +218,14 @@ def character_panel(character: Character, form: Form, choices: ChatChoices) -> N
 
 # --- in a chat ------------------------------------------------------------------------------------
 
-def because(source: Source, *, character: str, character_id: str, marker: str) -> None:
-    """Why this connection (or prompt) is the one used."""
+def because(source: Source, *, character: str, character_id: str, marker: str, query: str = '') -> None:
+    """Why this connection (or prompt) is the one used (`query`: as _connection_details')."""
     with ui.row().classes('items-center gap-x-2 gap-y-0 text-sm muted').mark(marker):
         if source == 'chat':
             ui.label('Chosen for this chat only.')
         elif source == 'character':
             ui.label(f'Chosen for {character}: their chats use it, unless one has its own.')
-            ui.link('Their page', f'/characters/{character_id}/edit')
+            ui.link('Their page', f'/characters/{character_id}/edit{query}').mark(f'{marker}-character')
         else:
             ui.label('From Settings › Chat: what chats use, unless their character or the chat has its own.')
             ui.link('Settings', '/settings')
@@ -241,6 +244,7 @@ def chat_settings_dialog(conversation: Conversation, *, store: ConversationStore
 
     dialog = _settings_dialog(conversation, choices=choices, character=character, on_change=save, new=False)
     dialog.on_value_change(lambda e: _delete(dialog) if not e.value else None)
+    close_when_leaving(dialog)  # (a link to the prompt's page, the connection's...: it goes)
     dialog.open()
 
 
@@ -248,6 +252,7 @@ async def new_chat_settings(conversation: Conversation, *, choices: ChatChoices,
     """Before a new chat starts (`conversation`, not saved yet): its connection, prompt and modules, in the same
     dialog. True: start it, with what was chosen (in `conversation`); False: cancelled."""
     dialog = _settings_dialog(conversation, choices=choices, character=character, on_change=lambda: None, new=True)
+    close_when_leaving(dialog)  # (left by a link: not started)
     started = await dialog
     _delete(dialog)
     return started is True
@@ -262,6 +267,7 @@ def _settings_dialog(conversation: Conversation, *, choices: ChatChoices, charac
     title = character.title if character is not None else conversation.character.title
     character_id = conversation.character.id
     default = chat_setup(settings, character)  # (without its own: its character's, or Settings')
+    query = '' if new else f'?chat={conversation.id}'  # (the pages its links open go back to the chat)
 
     def where(source: Source) -> str:
         return f'for {title}' if source == 'character' else 'in Settings'
@@ -294,14 +300,16 @@ def _settings_dialog(conversation: Conversation, *, choices: ChatChoices, charac
         @ui.refreshable
         def connection_why() -> None:
             used = setup()
-            because(used.connection_from, character=title, character_id=character_id, marker='chat-connection-why')
-            _connection_details(used.connection, connections, missing='Choose another one.')
+            because(used.connection_from, character=title, character_id=character_id, marker='chat-connection-why',
+                    query=query)
+            _connection_details(used.connection, connections, missing='Choose another one.', query=query)
 
         @ui.refreshable
         def prompt_why() -> None:
             used = setup()
-            because(used.preset_from, character=title, character_id=character_id, marker='chat-prompt-why')
-            _prompt_details(used.preset, presets, missing='Choose another one.')
+            because(used.preset_from, character=title, character_id=character_id, marker='chat-prompt-why',
+                    query=query)
+            _prompt_details(used.preset, presets, missing='Choose another one.', query=query)
 
         @ui.refreshable
         def modules() -> None:
