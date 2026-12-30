@@ -96,7 +96,8 @@ READ
 SUMMARIZE
 - remove literary style, irrelevant descriptions and information already summarized, keep everything else
 - prioritize factual accuracy and information density over prose quality
-- answer with the summary only, no title, no comments'''
+- answer with the summary only, no title, no comments
+- convert relative temporal references into absolute in-world dates whenever they can be determined from the source message timestamp (example: "Tomorrow at dusk" on Day 10 → "Day 11 at dusk", "Yesterday morning" on Day 10 → "Day 9 in the morning")'''
 NARRATOR = 'Narrator'  # who the AI's messages are from, in a summary's request (not {{char}}: it voices several)
 
 HEADER = 'The story so far, in short (the earlier messages, summarized):'
