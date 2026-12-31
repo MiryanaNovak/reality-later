@@ -6,6 +6,8 @@ Its modules:
     nostr.py          Nostr's basics: events, their id and signature, keys written as npub/nsec
     torrents.py       a card file's torrent, made the same way every time (so, the same infohash)
     announcements.py  the format: building publications and withdrawals, and checking those received
+    catalog_format.py publishers' catalogs (docs/card-catalogs.md), which replace announcements: the catalog
+                      key, the catalog and its torrent, its DHT pointer, its Nostr note, its link, its pictures
     identity.py       the publisher's key, in a file of its own
     catalog.py        the publications this computer knows of (SQLite): versions, names, withdrawals, blocking;
                       and its own: the files it shares, where its announcements arrived, what it downloaded

@@ -92,11 +92,7 @@ class Event:
 
     def has_valid_signature(self) -> bool:
         """Its signature is its pubkey's, for its id. (Its id must be checked too: has_valid_id.)"""
-        try:
-            return _curve().PublicKeyXOnly(bytes.fromhex(self.pubkey)).verify(bytes.fromhex(self.sig),
-                                                                              bytes.fromhex(self.id))
-        except ValueError:  # (a pubkey that isn't a point of the curve)
-            return False
+        return schnorr_verify(self.pubkey, bytes.fromhex(self.sig), bytes.fromhex(self.id))
 
 
 def serialize(pubkey: str, created_at: int, kind: int, tags, content: str) -> str:
@@ -115,10 +111,22 @@ def sign(secret: bytes, *, kind: int, tags, content: str, created_at: int, aux: 
     pubkey = public_key(secret)
     tags = tuple(tuple(t) for t in tags)
     digest = event_id(pubkey, created_at, kind, tags, content)
-    sig = _curve().PrivateKey(secret).sign_schnorr(bytes.fromhex(digest),
-                                                   aux_randomness=os.urandom(32) if aux is None else aux)
+    sig = schnorr_sign(secret, bytes.fromhex(digest), aux=aux)
     return Event(id=digest, pubkey=pubkey, created_at=created_at, kind=kind, tags=tags, content=content,
                  sig=sig.hex())
+
+
+def schnorr_sign(secret: bytes, message: bytes, *, aux: bytes | None = None) -> bytes:
+    """BIP-340's signature of a 32-byte message (an event's id, a hash). `aux` as in sign()."""
+    return _curve().PrivateKey(secret).sign_schnorr(message, aux_randomness=os.urandom(32) if aux is None else aux)
+
+
+def schnorr_verify(pubkey: str, signature: bytes, message: bytes) -> bool:
+    """A BIP-340 signature of that 32-byte message by that public key (64 hex digits)."""
+    try:
+        return _curve().PublicKeyXOnly(bytes.fromhex(pubkey)).verify(signature, message)
+    except ValueError:  # (a pubkey that isn't a point of the curve, a signature of the wrong length)
+        return False
 
 
 # --- keys -----------------------------------------------------------------------------------------
