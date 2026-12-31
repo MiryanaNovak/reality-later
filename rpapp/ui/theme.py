@@ -570,7 +570,7 @@ HEAD = f'''
   .tag-suggestion:hover {{ background: var(--tint); }}
   .tag-suggestion-tag {{ font-weight: 500; }}
   .tag-suggestion-about {{ font-size: 0.85em; color: var(--muted); }}
-  .publish-thumb {{ width: 72px; height: 96px; object-fit: cover; border-radius: 8px; flex: none;
+  .publish-thumb {{ width: 80px; height: 80px; object-fit: cover; border-radius: 8px; flex: none;
                    background: var(--tint); }}
   /* A line whose text changes in place (a character's "changed since" / "up to date"): the height of a dense
      button, which one of them has, so that going from one to the other doesn't move the page */

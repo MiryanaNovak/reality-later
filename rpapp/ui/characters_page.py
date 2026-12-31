@@ -204,7 +204,8 @@ class CharactersSection(ProfileSection[Character]):
         """The card file is the one Export makes (with the card's UUID in it); the character is saved with that
         UUID when it's first published."""
         await self.sharing.publish_dialog(character, lambda c: self.export_card(c)[0], self.store.save,
-                                          fingerprint=self.card_fingerprint)
+                                          fingerprint=self.card_fingerprint,
+                                          framed=lambda c: self._picture_file(c.image) if c.image else None)
 
     def card_fingerprint(self, character: Character) -> str:
         """What its card holds, as a fingerprint: the card's data (its lore books in it) and its picture (by

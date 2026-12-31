@@ -8,7 +8,7 @@ one note per publisher. The card files themselves are shared as before (torrents
     build_catalog()        a new catalog, signed; check_catalog() one received
     catalog_files()        its files, and catalog_torrent() its torrent; check_torrent_files() a torrent's list
     check_contents()       a catalog against the files of its torrent (each picture it names is there)
-    make_picture()         a card's picture for the catalog; check_picture() one received, saved again
+    make_picture()         a card's picture for the catalog (square); check_picture() one received, saved again
     pointer_value()        the DHT pointer's value (as libtorrent puts it); read_pointer() one received
     build_note()           the publisher's Nostr note; check_note() one received
     CatalogLink            the catalog's link (a BEP 46 magnet link): text(), and parse_link()
@@ -55,7 +55,7 @@ MAX_CARDS = 500
 MAX_JSON_BYTES = 8 * 1024 * 1024
 MAX_SIGNATURES_BYTES = 1024
 MAX_PICTURE_BYTES = 96 * 1024
-MAX_PICTURE_SIDE = 512                   # pixels, on its longest side
+MAX_PICTURE_SIDE = 512                   # pixels, on its longest side (publishers make it square)
 MAX_CATALOG_BYTES = 64 * 1024 * 1024     # all its files
 MAX_TITLE = 200                          # characters
 MAX_NAME = 100
@@ -560,12 +560,13 @@ def check_contents(catalog: Catalog, paths: Iterable[str]) -> None:
 
 def make_picture(data: bytes) -> bytes:
     """A card's picture for its catalog, from any picture (a PNG card's own, an upload): turned as its camera
-    took it, shrunk to 512 pixels on its longest side, as WebP of 96 KiB at most (a lower quality, then a
-    smaller size, until it fits). ValueError if it isn't a picture Pillow reads."""
+    took it, its middle square (apps show cards' pictures square: the rest wouldn't be seen), shrunk to 512
+    pixels a side, as WebP of 96 KiB at most (a lower quality, then a smaller size, until it fits). ValueError
+    if it isn't a picture Pillow reads."""
     from PIL import Image, ImageOps, UnidentifiedImageError
     try:
         with Image.open(io.BytesIO(data)) as opened:
-            image = ImageOps.exif_transpose(opened)
+            image = square(ImageOps.exif_transpose(opened))
             image.thumbnail((MAX_PICTURE_SIDE, MAX_PICTURE_SIDE))
             image = _rgb(image)
             side = MAX_PICTURE_SIDE
@@ -579,6 +580,16 @@ def make_picture(data: bytes) -> bytes:
                 image.thumbnail((side, side))
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as e:
         raise ValueError('That file isn\'t a picture this app can read (try PNG, JPEG or WebP).') from e
+
+
+def square(image: Any) -> Any:
+    """A picture's middle square (Pillow's Image): the picture itself if it's one."""
+    width, height = image.size
+    side = min(width, height)
+    if width == height:
+        return image
+    left, top = (width - side) // 2, (height - side) // 2
+    return image.crop((left, top, left + side, top + side))
 
 
 def check_picture(data: bytes, sha256: str) -> bytes:

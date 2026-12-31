@@ -162,12 +162,12 @@ DELIVERY = {  # state: (icon, color, what it means)
 
 
 def thumbnail_url(data: bytes) -> str | None:
-    """A picture (a PNG card's own, an upload) as a small WebP data URL, to show it before publishing; None if it
-    isn't a picture this app can read."""
+    """A picture (a PNG card's own, an upload) as a small WebP data URL of its middle square (as the catalog
+    has it), to show it before publishing; None if it isn't a picture this app can read."""
     from PIL import Image, ImageOps, UnidentifiedImageError
     try:
         with Image.open(io.BytesIO(data)) as opened:
-            image = ImageOps.exif_transpose(opened)
+            image = cf.square(ImageOps.exif_transpose(opened))
             image.thumbnail((192, 192))
             out = io.BytesIO()
             image.convert('RGBA' if 'A' in image.getbands() else 'RGB').save(out, 'WEBP', quality=80)
@@ -1288,7 +1288,7 @@ class SharingSection:
     async def _card_tags(self, initial: list[str], texts: Callable[[], tuple[str, str]], *,
                          watch: Iterable[ui.element] = ()) -> TagsField:
         """The tags of a card to publish, asked by category, none required: its gender and POV (the app's own
-        tags, a tap each), its franchise (or Original character) and the character's name (typed, the tags of
+        tags, a tap each), its franchise (or `original`) and the character's name (typed, the tags of
         the catalogs here offered), the tags its name and summary mention (`texts`, again when those in `watch`
         are left), then all its tags, in the field returned. The rows only add to that field (and take away:
         a tap again), so a card's tags stay one list, as its catalog holds them."""
@@ -1325,13 +1325,13 @@ class SharingSection:
                 chip.tooltip(about)
             toggles[tag] = chip
 
-        def adder(label: str, marker: str, placeholder: str) -> TagsField:
+        def adder(label: str, marker: str, hint: str) -> TagsField:
             async def moved(tags: list[str]) -> None:
                 if tags:
                     for tag in tags:
                         main.add(tag)
                     field.set_value([])
-            field = TagsField(label, local=lambda: known, on_change=moved, marker=marker, placeholder=placeholder,
+            field = TagsField(label, local=lambda: known, on_change=moved, marker=marker, hint=hint,
                               taken=lambda: main.value)
             return field
 
@@ -1346,12 +1346,12 @@ class SharingSection:
                     with ui.row().classes('gap-1 min-w-0'):
                         for k in category.tags:
                             toggle(k.tag, k.tag, k.hint)
-            adder('Franchise', 'publish-franchise', 'Its game, show, book…: call of duty')
+            adder('Franchise', 'publish-franchise', 'Game, show or book it is from (e.g. call-of-duty)')
             with ui.row().classes('w-full items-center gap-2 -mt-1'):
                 original = known_tags.known('original')
-                toggle('original', 'Original character', original.hint if original else '')
-                ui.label('if it\'s from none').classes('text-sm muted')
-            adder('Character', 'publish-character-name', 'Who it is, if it\'s from one: simon ghost riley')
+                toggle('original', 'original', original.hint if original else '')
+                ui.label('if it\'s not from any franchise').classes('text-sm muted')
+            adder('Character', 'publish-character-name', 'Name of the character (e.g. simon-ghost-riley)')
 
             @ui.refreshable
             def offered() -> None:
@@ -1527,10 +1527,12 @@ class SharingSection:
 
     async def publish_dialog(self, character: Character, export: Callable[[Character], bytes],
                              save: Callable[[Character], None], *,
-                             fingerprint: Callable[[Character], str] | None = None) -> Published | None:
+                             fingerprint: Callable[[Character], str] | None = None,
+                             framed: Callable[[Character], bytes | None] | None = None) -> Published | None:
         """Publish a character as a shared card in your catalog (from its editor's ⋮ menu): ask how it's shown,
         then publish its card file (`export`) and open its page. `save` saves the character, given its card UUID
-        the first time; `fingerprint`, its card's, kept (to tell later whether it changed since). What was
+        the first time; `fingerprint`, its card's, kept (to tell later whether it changed since); `framed`, its
+        picture's square, as it's framed in the app (the catalog's picture, unless another is chosen). What was
         published, or None.
 
         The first time (until it's been through once: settings.sharing.publishing_accepted), a wizard comes first:
@@ -1767,17 +1769,22 @@ class SharingSection:
 
             picker = file_picker(chosen, accept='image/*').mark('publish-picture-upload')
 
+            own = await asyncio.to_thread(framed, character) if framed and character.image else None
+            state['own_picture'] = own
+
             @ui.refreshable
             async def picture_part() -> None:
                 other = state['picture']
-                url = await asyncio.to_thread(thumbnail_url, other if other is not None else content)
+                shown = other if other is not None else own if own is not None else content
+                url = await asyncio.to_thread(thumbnail_url, shown)
                 with ui.row().classes('w-full items-center no-wrap gap-3').mark('publish-picture'):
                     if url:
                         image = ui.element('img').classes('publish-thumb')
                         image._props.update(src=url, alt='')
                     with ui.column().classes('gap-1 min-w-0'):
-                        said = (f'Another picture: {state["picture_name"] or "chosen"}.' if other is not None else
-                                'The character\'s picture.' if character.image else
+                        said = (f'Another picture: {state["picture_name"] or "chosen"} (its middle square).'
+                                if other is not None else
+                                'The character\'s picture, framed as in your list.' if character.image else
                                 'No picture: its initials, as on its card.')
                         ui.label(said).classes('text-sm break-words').mark('publish-picture-said')
                         with ui.row().classes('gap-1'):
@@ -1789,8 +1796,8 @@ class SharingSection:
                                     .classes('px-2').mark('publish-picture-own')
 
             await picture_part()
-            ui.label('Shown in your catalog, small (512 pixels): people see it before downloading the card.') \
-                .classes('text-sm muted')
+            ui.label('Shown in your catalog, square and small (512 pixels): people see it before downloading the '
+                     'card.').classes('text-sm muted')
             fields['error'] = ui.label('').classes('text-negative text-sm break-words').mark('publish-error')
             fields['error'].set_visibility(False)
             fields['button'] = navigation('Publish', publish, marker='publish-confirm')
@@ -1830,7 +1837,9 @@ class SharingSection:
                 content = await asyncio.to_thread(export, character)
                 source = (character.id, fingerprint(character)) if fingerprint is not None else None
                 published = await sharing.publish(draft, content, card_uuid=character.shared_uuid,
-                                                  picture=state['picture'], source=source, new_catalog=new_catalog)
+                                                  picture=state['picture'] if state['picture'] is not None
+                                                  else state.get('own_picture'), source=source,
+                                                  new_catalog=new_catalog)
             except NoCatalogFound as e:
                 undo()
                 fields['button'].props(remove='loading')

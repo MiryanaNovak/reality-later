@@ -49,7 +49,7 @@ class TagsField:
                 self.chips = ui.input_chips(label, value=list(self._last), new_value_mode='add-unique') \
                     .props('outlined dense clearable hide-bottom-space').classes('w-full').mark(marker)
                 if placeholder:
-                    self.chips.props(f'placeholder="{placeholder}"')
+                    self.chips.props['placeholder'] = placeholder
                 self._offered = ui.menu().props(MENU).classes('tag-suggestions').mark(f'{marker}-suggestions')
             if hint:
                 ui.label(hint).classes('tags-field-hint')

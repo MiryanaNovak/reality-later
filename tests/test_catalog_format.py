@@ -301,12 +301,18 @@ def picture(size, *, mode='RGB', exif: bytes | None = None, fmt='PNG', noise=Fal
 def test_making_a_picture():
     big = cf.make_picture(picture((2000, 1000), noise=True))  # (noise compresses badly: it has to shrink)
     with Image.open(io.BytesIO(big)) as image:
-        assert image.format == 'WEBP' and max(image.size) <= cf.MAX_PICTURE_SIDE
+        assert image.format == 'WEBP' and image.size[0] == image.size[1] <= cf.MAX_PICTURE_SIDE  # (square)
     assert len(big) <= cf.MAX_PICTURE_BYTES
     cf.check_picture(big, hashlib.sha256(big).hexdigest())
     small = cf.make_picture(picture((40, 30), mode='P'))
     with Image.open(io.BytesIO(small)) as image:
-        assert image.size == (40, 30)  # (never enlarged)
+        assert image.size == (30, 30)  # (its middle square, never enlarged)
+    out = io.BytesIO()
+    tall = Image.new('RGB', (300, 900), 'red')
+    tall.paste(Image.new('RGB', (300, 300), 'blue'), (0, 300))  # (its middle third)
+    tall.save(out, 'PNG')
+    with Image.open(io.BytesIO(cf.make_picture(out.getvalue()))) as image:
+        assert image.size == (300, 300) and image.convert('RGB').getpixel((5, 5))[2] > 200  # (the middle: blue)
     with pytest.raises(ValueError, match='isn\'t a picture'):
         cf.make_picture(b'not a picture')
 

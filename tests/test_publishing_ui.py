@@ -303,7 +303,7 @@ async def test_another_picture(user, tmp_path, sharing, relay):
     await user.should_see('isn\'t a picture this app can read')
     await user.should_see('No picture: its initials, as on its card.')
     await picker.handle_uploads([SmallFileUpload(name='portrait.png', content_type='image/png', _data=png())])
-    await user.should_see('Another picture: portrait.png.')
+    await user.should_see('Another picture: portrait.png (its middle square).')
     await user.should_see(marker='publish-picture-own')
 
     user.find(marker='publish-publisher').type('Marie')
@@ -327,6 +327,29 @@ async def test_another_picture(user, tmp_path, sharing, relay):
     [newer] = sharing.store.catalog_cards(sharing.identity().public_key)
     card = (tmp_path / 'sharing' / 'files' / newer.file_name).read_bytes()
     assert newer.picture == hashlib.sha256(cf.make_picture(card)).hexdigest() != p.picture
+
+
+async def test_the_characters_picture_as_it_is_framed(user, tmp_path, sharing, relay):
+    """A character's picture goes in the catalog square, as it's framed in the app (a tall one: from its top, where
+    the face is), not its middle square."""
+    store, character = aria(tmp_path)
+    out = io.BytesIO()
+    tall = Image.new('RGB', (400, 600), 'red')
+    tall.paste(Image.new('RGB', (400, 100), 'blue'), (0, 0))  # (its top)
+    tall.save(out, 'PNG')
+    store.set_picture(character, out.getvalue())
+    store.save(character)
+    await open_publishing(user, character)
+    await through_the_wizard(user)
+    await user.should_see('The character\'s picture, framed as in your list.')
+    user.find(marker='publish-publisher').type('Marie')
+    set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
+    user.find(marker='publish-confirm').click()
+    await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
+    [p] = sharing.store.catalog_cards(sharing.identity().public_key)
+    with Image.open(sharing.picture_path(p.picture)) as shown:
+        assert shown.size[0] == shown.size[1] and shown.convert('RGB').getpixel((5, 5))[2] > 200  # (square, blue)
 
 
 def png(color=(30, 90, 60)) -> bytes:
