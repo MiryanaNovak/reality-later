@@ -101,6 +101,9 @@ def test_cards_of_the_catalogs_held(store):
     row = store.card(P1, catalog('example').cards[0].uuid)
     assert row.entry == catalog('example').cards[0] and row.publisher_name == 'Marie'
     assert store.card_tags(CardQuery(filters=Filters(show_nsfw=True)))[0] == ('anime', 1)
+    assert store.card_languages(CardQuery(filters=Filters(show_nsfw=True))) == ['en', 'fr']
+    assert store.card_languages(CardQuery(filters=Filters(show_nsfw=True), language='fr')) == ['en', 'fr']
+    assert store.card_languages() == ['en']  # (NSFW hidden: Hana's French isn't there)
     assert store.pictures_in_use() == {catalog('example').cards[0].picture}
 
 

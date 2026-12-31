@@ -91,9 +91,25 @@ def size_text(size: int) -> str:
     return f'{size / 1024 / 1024:.1f} MB' if size >= 1024 * 1024 else f'{max(1, round(size / 1024))} KB'
 
 
-LANGUAGES = {'en': 'English', 'fr': 'French', 'es': 'Spanish', 'de': 'German', 'it': 'Italian', 'pt': 'Portuguese',
-             'nl': 'Dutch', 'pl': 'Polish', 'ru': 'Russian', 'uk': 'Ukrainian', 'ja': 'Japanese', 'zh': 'Chinese',
-             'ko': 'Korean', 'ar': 'Arabic', 'tr': 'Turkish', 'sv': 'Swedish', 'id': 'Indonesian', 'vi': 'Vietnamese'}
+# A card's language, as the catalog format keeps it: two letters (ISO 639-1). By their English names.
+LANGUAGES = {
+    'af': 'Afrikaans', 'sq': 'Albanian', 'am': 'Amharic', 'ar': 'Arabic', 'hy': 'Armenian', 'az': 'Azerbaijani',
+    'eu': 'Basque', 'be': 'Belarusian', 'bn': 'Bengali', 'bs': 'Bosnian', 'bg': 'Bulgarian', 'my': 'Burmese',
+    'ca': 'Catalan', 'zh': 'Chinese', 'hr': 'Croatian', 'cs': 'Czech', 'da': 'Danish', 'nl': 'Dutch',
+    'en': 'English', 'eo': 'Esperanto', 'et': 'Estonian', 'tl': 'Filipino (Tagalog)', 'fi': 'Finnish',
+    'fr': 'French', 'gl': 'Galician', 'ka': 'Georgian', 'de': 'German', 'el': 'Greek', 'gu': 'Gujarati',
+    'ht': 'Haitian Creole', 'ha': 'Hausa', 'he': 'Hebrew', 'hi': 'Hindi', 'hu': 'Hungarian', 'is': 'Icelandic',
+    'ig': 'Igbo', 'id': 'Indonesian', 'ga': 'Irish', 'it': 'Italian', 'ja': 'Japanese', 'jv': 'Javanese',
+    'kn': 'Kannada', 'kk': 'Kazakh', 'km': 'Khmer', 'ko': 'Korean', 'ku': 'Kurdish', 'ky': 'Kyrgyz', 'lo': 'Lao',
+    'la': 'Latin', 'lv': 'Latvian', 'lt': 'Lithuanian', 'lb': 'Luxembourgish', 'mk': 'Macedonian', 'mg': 'Malagasy',
+    'ms': 'Malay', 'ml': 'Malayalam', 'mt': 'Maltese', 'mi': 'Maori', 'mr': 'Marathi', 'mn': 'Mongolian',
+    'ne': 'Nepali', 'no': 'Norwegian', 'ps': 'Pashto', 'fa': 'Persian', 'pl': 'Polish', 'pt': 'Portuguese',
+    'pa': 'Punjabi', 'ro': 'Romanian', 'ru': 'Russian', 'gd': 'Scottish Gaelic', 'sr': 'Serbian', 'sd': 'Sindhi',
+    'si': 'Sinhala', 'sk': 'Slovak', 'sl': 'Slovenian', 'so': 'Somali', 'es': 'Spanish', 'su': 'Sundanese',
+    'sw': 'Swahili', 'sv': 'Swedish', 'tg': 'Tajik', 'ta': 'Tamil', 'tt': 'Tatar', 'te': 'Telugu', 'th': 'Thai',
+    'tr': 'Turkish', 'tk': 'Turkmen', 'uk': 'Ukrainian', 'ur': 'Urdu', 'ug': 'Uyghur', 'uz': 'Uzbek',
+    'vi': 'Vietnamese', 'cy': 'Welsh', 'xh': 'Xhosa', 'yi': 'Yiddish', 'yo': 'Yoruba', 'zu': 'Zulu',
+}
 
 
 def language_text(code: str | None) -> str:
@@ -745,16 +761,19 @@ class SharingSection:
         filters = self.filters()
         rows: list[CardRow] = []
         state = {'offset': 0, 'more': False}
+        present = await sharing.call(sharing.store.card_languages, CardQuery(filters=filters, followed_only=True))
         with ui.column().classes('w-full gap-2'):
             search = ui.input(placeholder='Search cards by name or tag', value=q) \
                 .props('clearable outlined dense debounce=300').classes('w-full').mark('cards-search')
             with search.add_slot('prepend'):
                 ui.icon('search')
             with ui.row().classes('w-full items-center gap-2'):
-                languages = {'': 'Any language', **{c: language_text(c) for c in
-                                                    (filters.languages or tuple(LANGUAGES))}}
+                # (the languages of the cards there are, the most cards first)
+                languages = {'': 'Any language', **{c: language_text(c) for c in present},
+                             **({language: language_text(language)} if language and language not in present else {})}
                 chosen_language = ui.select(languages, value=language if language in languages else '') \
                     .props('outlined dense').classes('min-w-40').mark('cards-language')
+                chosen_language.set_visibility(len(languages) > 1)
                 only_new = ui.switch('New only', value=bool(new)).mark('cards-new')
             if tag:
                 with ui.row().classes('items-center gap-2').mark('cards-tag-filter'):
@@ -1617,11 +1636,13 @@ class SharingSection:
                     ui.label('Rated').classes('text-sm muted')
                     fields['rating'] = ui.radio({'sfw': 'SFW', 'nsfw': 'NSFW'}, value=last.rating if last else None) \
                         .props('inline dense').mark('publish-rating')
-                fields['language'] = ui.select({'': 'Not said', **LANGUAGES}, label='Language',
-                                               value=(last.language or '') if last else '') \
-                    .props('outlined dense').classes('min-w-40').mark('publish-language')
-            ui.label('Your own rating: NSFW cards only show to those who choose to see them.') \
-                .classes('text-sm muted -mt-3')
+                said = last.language if last else None  # (the last version's: said then)
+                fields['language'] = ui.select(
+                    LANGUAGES | ({said: language_text(said)} if said and said not in LANGUAGES else {}),
+                    label='Language', value=said or None, with_input=True) \
+                    .props('outlined dense').classes('min-w-48').mark('publish-language')
+            ui.label('Your own rating: NSFW cards only show to those who choose to see them. Its language: people '
+                     'can choose to see only cards in the languages they read.').classes('text-sm muted -mt-3')
             ui.label('Picture').classes('text-sm muted')
 
             async def chosen(e) -> None:
@@ -1681,10 +1702,12 @@ class SharingSection:
                 return failed('Give your publisher name: it\'s shown with your cards.')
             if rating not in cf.RATINGS:
                 return failed('Rate it: SFW or NSFW.')
+            if not fields['language'].value:
+                return failed('Say which language it\'s in.')
             draft = PublicationDraft(publisher_name=publisher, card_name=name,
                                      card_description=fields['description'].value or '',
                                      card_tags=tuple(fields['tags'].value or ()), content_rating=rating,
-                                     language=fields['language'].value or None)
+                                     language=fields['language'].value)
             before = (character.shared_uuid, character.summary, list(character.tags))
 
             def undo() -> None:
@@ -1951,7 +1974,8 @@ class SharingSection:
                  'aren\'t even downloaded.').classes('text-sm muted -mt-3 ml-12')
         chosen = ui.select({c: f'{name} ({c})' for c, name in LANGUAGES.items()} |
                            {c: c for c in settings.sharing.languages if c not in LANGUAGES},
-                           label='Languages I read', value=list(settings.sharing.languages), multiple=True) \
+                           label='Languages I read', value=list(settings.sharing.languages), multiple=True,
+                           with_input=True) \
             .props('outlined dense use-chips clearable').classes('w-full').mark('sharing-languages')
 
         async def languages_changed(e) -> None:

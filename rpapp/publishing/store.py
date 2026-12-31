@@ -26,7 +26,7 @@ import time
 import unicodedata
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -709,6 +709,26 @@ class SharingStore:
     def cards(self, query: CardQuery = ALL_CARDS) -> list[CardRow]:
         """Cards of the catalogs held (not blocked), by the query's filters, the most recently published
         first."""
+        where, args = self._cards_where(query)
+        sql = (f'SELECT k.*, c.name AS catalog_name FROM cards k JOIN catalogs c ON c.publisher = k.publisher '
+               f'WHERE {" AND ".join(where)} ORDER BY k.published_at DESC, k.publisher, k.uuid LIMIT ? OFFSET ?')
+        with self._lock:
+            rows = self._db.execute(sql, [*args, min(query.limit, MAX_PAGE), query.offset]).fetchall()
+            return [CardRow(publisher=r['publisher'], entry=_entry(r), added_at=r['added_at'],
+                            updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '') for r in rows]
+
+    def card_languages(self, query: CardQuery = ALL_CARDS) -> list[str]:
+        """The languages of the cards the query finds (its own language aside), the most cards first: those a
+        list of cards can be narrowed to."""
+        where, args = self._cards_where(replace(query, language=''))
+        sql = (f'SELECT k.language, COUNT(*) AS n FROM cards k JOIN catalogs c ON c.publisher = k.publisher '
+               f'WHERE {" AND ".join(where)} AND k.language IS NOT NULL GROUP BY k.language '
+               f'ORDER BY n DESC, k.language')
+        with self._lock:
+            return [r['language'] for r in self._db.execute(sql, args).fetchall()]
+
+    @staticmethod
+    def _cards_where(query: CardQuery) -> tuple[list[str], list]:
         f = query.filters
         where, args = ['k.publisher NOT IN (SELECT publisher FROM blocked)'], []
         if not f.show_nsfw:
@@ -736,12 +756,7 @@ class SharingStore:
             args.append(query.language)
         if query.new_only:
             where.append('c.followed = 1 AND k.added_at > COALESCE(c.seen_at, c.followed_at, 0)')
-        sql = (f'SELECT k.*, c.name AS catalog_name FROM cards k JOIN catalogs c ON c.publisher = k.publisher '
-               f'WHERE {" AND ".join(where)} ORDER BY k.published_at DESC, k.publisher, k.uuid LIMIT ? OFFSET ?')
-        with self._lock:
-            rows = self._db.execute(sql, [*args, min(query.limit, MAX_PAGE), query.offset]).fetchall()
-            return [CardRow(publisher=r['publisher'], entry=_entry(r), added_at=r['added_at'],
-                            updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '') for r in rows]
+        return where, args
 
     def card(self, publisher: str, uuid: str) -> CardRow | None:
         with self._lock:

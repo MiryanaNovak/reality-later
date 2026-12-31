@@ -78,7 +78,7 @@ def set_value(user, marker, value):
 
 async def test_publishers_and_following_one(user, marie, tom):
     aria = await publish(marie, 'Aria the Wanderer', card_description='A wandering bard.', card_tags=('fantasy',))
-    await publish(marie, 'Bram after Dark', content_rating='nsfw', card_tags=('romance',))
+    await publish(marie, 'Bram after Dark', content_rating='nsfw', card_tags=('romance',), language='fr')
     await marie.set_profile('Marie', 'I write bards.')
     await noted(marie, (await marie.own_catalog()).seq)
     await user.open('/')
@@ -105,8 +105,13 @@ async def test_publishers_and_following_one(user, marie, tom):
     await user.should_see('Marie', retries=SLOW)
     await user.open('/shared/cards')
     await user.should_see('Aria the Wanderer', retries=SLOW)
+    languages = user.find(marker='cards-language').elements.pop()
+    assert languages.options == {'': 'Any language', 'en': 'English'}  # (those of the cards shown: Bram's hidden)
     await user.open('/shared/cards?q=nothing')
     await user.should_see('No card matches', retries=SLOW)
+    await user.open('/shared/cards?language=de')
+    await user.should_see('No card matches', retries=SLOW)
+    assert user.find(marker='cards-language').elements.pop().value == 'de'
 
 
 async def test_a_card_downloaded_and_its_new_version(user, marie, tom, tmp_path):

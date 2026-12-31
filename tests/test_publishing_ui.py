@@ -184,6 +184,11 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     user.find(marker='publish-confirm').click()
     await user.should_see('Rate it: SFW or NSFW.')
     set_value(user, 'publish-rating', 'sfw')
+    language = user.find(marker='publish-language').elements.pop()
+    assert language.value is None and '' not in language.options  # (no "not said": one must be chosen)
+    assert language.options['el'] == 'Greek'
+    user.find(marker='publish-confirm').click()
+    await user.should_see('Say which language it\'s in.')
     set_value(user, 'publish-tags', ['Fantasy'])
     tags = user.find(marker='publish-tags')
     tags.trigger('inputValue', 'bard')  # (typed, without Enter: added as the field is left for Publish)
@@ -252,6 +257,7 @@ async def test_another_picture(user, tmp_path, sharing, relay):
 
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
     user.find(marker='publish-confirm').click()
     await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
     [p] = sharing.store.catalog_cards(sharing.identity().public_key)
@@ -259,6 +265,7 @@ async def test_another_picture(user, tmp_path, sharing, relay):
 
     # A new version, back to the character's own: its card's picture again
     await open_publishing(user, character)
+    assert value_of(user, 'publish-language') == 'en'  # (the last version's, said then)
     await picker_upload(user, png((200, 40, 40)))
     await user.should_see('Another picture')
     user.find(marker='publish-picture-own').click()
@@ -321,6 +328,7 @@ async def test_what_the_format_refuses(user, tmp_path, sharing):
     await user.should_see(marker='publish-name')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'nsfw')
+    set_value(user, 'publish-language', 'en')
     set_value(user, 'publish-description', 'é' * (cf.MAX_DESCRIPTION_BYTES // 2 + 1))
     user.find(marker='publish-confirm').click()
     await user.should_see('The summary is too long: 32 KB at most', retries=SLOW)
@@ -494,6 +502,7 @@ async def test_published_by_you_and_changed_since(user, tmp_path, sharing, relay
     await user.should_see(marker='publish-name')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
     user.find(marker='publish-confirm').click()
     await user.should_see(marker='own-sharing', retries=SLOW)
     uuid = store.get(character.id).shared_uuid
@@ -533,6 +542,7 @@ async def test_your_publications_say_what_changed(user, tmp_path, sharing, relay
     await user.should_see(marker='publish-name')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
     user.find(marker='publish-confirm').click()
     await user.should_see(marker='own-sharing', retries=SLOW)
     event_id = store.get(character.id).shared_uuid  # (its row's, in the list)
