@@ -173,7 +173,7 @@ def test_downloads_sources_torrents_deliveries_and_state(store):
     assert [(x.state, x.attempts) for x in store.deliveries('e1')] == [('accepted', 2)]
     store.record_delivery('e1', 'wss://b', 'held', attempted=False)
     assert [x.attempts for x in store.deliveries('e1')] == [2, 0]
-    store.forget_deliveries(keep='e2')
+    store.forget_deliveries('e1')
     assert store.deliveries('e1') == ()
     assert store.get('pointer', {}) == {}
     store.set('pointer', {'at': 1, 'seq': 2})
@@ -220,3 +220,11 @@ def test_made_by_a_newer_version(tmp_path):
 
 def test_the_example_npub():
     assert nostr.to_npub(P1).startswith('npub1')
+
+
+def test_hidden_tags(store):
+    held(store, 'example')
+    shown = Filters(show_nsfw=True, hidden_tags=('romance',))
+    assert [c.entry.title for c in store.cards(CardQuery(filters=shown))] == ['Reika Shichijo']
+    assert store.publisher(P1, shown).shown == 1
+    assert [r.shown for r in store.publishers(PublisherQuery(filters=shown))] == [1]

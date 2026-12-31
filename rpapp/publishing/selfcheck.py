@@ -2,11 +2,12 @@
 test runs it (packaging/smoke_test.py): their libraries must be there, and work, which importing them
 doesn't prove (a library built without what it needs on this system fails only when used).
 
-It does what publishing and adding a card do, between two copies of the sharing service on this computer
-only: a card is published (checked, signed, sent to a relay, its file shared by BitTorrent), read back from
-the relay, then downloaded by the other copy, checked (its SHA-256, its torrent's infohash) and added. In a
-temporary folder, with a relay of its own on 127.0.0.1 and BitTorrent on 127.0.0.1 only (no DHT, no
-trackers, no router): nothing of yours is used or changed, and nothing leaves this computer.
+It does what publishing, following and adding a card do, between two copies of the sharing service on this
+computer only: a card is published (its catalog made and signed, shared by BitTorrent, its note sent to a
+relay); the other copy reads the note back from the relay, downloads the catalog by BitTorrent and checks it,
+then downloads the card, checks it (its SHA-256, its torrent's infohash) and adds it. In a temporary folder,
+with a relay of its own on 127.0.0.1 and BitTorrent on 127.0.0.1 only (no DHT, no trackers, no router):
+nothing of yours is used or changed, and nothing leaves this computer.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import asyncio
 import json
 import tempfile
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,10 +44,7 @@ async def check(report: Report) -> bool:
 
     from ..cards import card_data, card_png
     from ..characters import new_character
-    from . import announcements as fmt
-    from .announcements import PublicationDraft
-    from .relay import Relay
-    from .service import Sharing
+    from .sharing import PublicationDraft, Sharing
 
     with tempfile.TemporaryDirectory(prefix='reality-later-check-') as folder:
         async with _LocalRelay() as relay:
@@ -58,26 +57,28 @@ async def check(report: Report) -> bool:
                 character.scenario = f'A card made to check sharing, {time.time()}.'
                 content = card_png(card_data(character), None, initials='CH')
                 draft = PublicationDraft(publisher_name='Check', card_name='Checking sharing')
-                published = await publisher.publish(draft, content, card_uuid=fmt.new_card_uuid())
-                p = published.publication
-                arrived = [d.state for d in published.deliveries] == ['accepted']
-                report(arrived, 'a card is published: signed, and sent to a relay')
-                if not arrived:
-                    return False
-
-                async with Relay(relay.url, timeout=10) as reading:
-                    events = await reading.query([{'ids': [p.event_id]}])
-                read = [e.get('id') for e in events] == [p.event_id]
-                report(read, 'it\'s read back from the relay')
-                if not read:
+                published = await publisher.publish(draft, content, card_uuid=str(uuid.uuid4()), new_catalog=True)
+                sent = await _note_sent(publisher)
+                report(sent, 'a card is published: its catalog made and signed, its note sent to a relay')
+                if not sent:
                     return False
 
                 downloader = Sharing(Path(folder) / 'downloader', default_relays=[relay.url],
                                      session=_session(peer=publisher.session.port))
-                received = downloader.catalog.receive(events[0])
-                said = ' '.join(part for part in (received.status, received.code) if part)
-                report(received.status == 'added', f'its signature is checked ({said})')
-                if received.status != 'added':
+                downloader.find_timeout = downloader.stall_timeout = 20
+                await downloader.refresh_notes()
+                note = downloader.store.note(publisher.own_key())
+                read = note is not None and note.seq == published.catalog.seq
+                report(read, 'its note is read back from the relay, and its signature checked')
+                if not read:
+                    return False
+
+                got = await downloader.get_catalog(publisher.own_key())
+                await got.task
+                listed = got.stage == 'ready' and downloader.store.card(publisher.own_key(), published.entry.uuid)
+                report(bool(listed), 'its catalog is downloaded by BitTorrent, and checked' +
+                       ('' if listed else f' ({got.error or got.note or got.stage})'))
+                if not listed:
                     return False
                 added: list[bytes] = []
 
@@ -86,16 +87,27 @@ async def check(report: Report) -> bool:
                     return 'checking', 'added', ''
                 downloader.importer = importer
                 downloader.share_downloads = False
-                fetch = downloader.download(p.event_id)
+                fetch = downloader.download(publisher.own_key(), published.entry.uuid)
                 await fetch.task
-                got = fetch.stage == 'done' and added == [content]
-                report(got, 'its file is downloaded by BitTorrent, checked and added' +
-                       ('' if got else f' ({fetch.error or fetch.stage})'))
-                return got
+                done = fetch.stage == 'done' and added == [content]
+                report(done, 'its card is downloaded by BitTorrent, checked and added' +
+                       ('' if done else f' ({fetch.error or fetch.stage})'))
+                return done
             finally:
                 for sharing in (downloader, publisher):
                     if sharing is not None:
                         await sharing.close()
+
+
+async def _note_sent(publisher, seconds: float = 20.0) -> bool:
+    """Whether the publisher's note reached the relay (it's sent in the background)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        note = publisher.store.note(publisher.own_key())
+        if note is not None and any(d.state == 'accepted' for d in publisher.store.deliveries(note.event_id)):
+            return True
+        await asyncio.sleep(0.05)
+    return False
 
 
 def _session(*, peer: int | None = None):
@@ -110,7 +122,7 @@ def _session(*, peer: int | None = None):
 
 
 class _LocalRelay:
-    """The least of a Nostr relay (NIP-01), on 127.0.0.1: keeps the events it's sent, gives them back."""
+    """The least of a Nostr relay (NIP-01), on 127.0.0.1: keeps the events it's sent, gives back those asked for."""
 
     def __init__(self) -> None:
         self.events: dict[str, dict] = {}
@@ -135,11 +147,19 @@ class _LocalRelay:
                 self.events[event['id']] = event
                 await ws.send(json.dumps(['OK', event['id'], True, '']))
             elif message[0] == 'REQ':
-                ids = {i for f in message[2:] for i in f.get('ids', ())}
                 for event in self.events.values():
-                    if event['id'] in ids:
+                    if any(_matches(event, f) for f in message[2:]):
                         await ws.send(json.dumps(['EVENT', message[1], event]))
                 await ws.send(json.dumps(['EOSE', message[1]]))
+
+
+def _matches(event: dict, flt: dict) -> bool:
+    """NIP-01's filters: ids, authors, kinds and tags (#t...)."""
+    for key, field in (('ids', 'id'), ('authors', 'pubkey'), ('kinds', 'kind')):
+        if key in flt and event.get(field) not in flt[key]:
+            return False
+    return all(any(len(t) > 1 and t[0] == key[1] and t[1] in values for t in event.get('tags', []))
+               for key, values in flt.items() if key.startswith('#') and len(key) == 2)
 
 
 def _print(ok: bool, what: str) -> None:

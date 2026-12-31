@@ -32,11 +32,11 @@ class CardFile:
 
     @property
     def name(self) -> str:
-        """Its name in the torrent and in the announcement: <sha256>.<extension>."""
+        """Its name in the torrent and in its catalog entry: <sha256>.<extension>."""
         return f'{self.sha256}.{self.extension}'
 
     def metainfo(self) -> bytes:
-        """The .torrent file's contents: just the info dictionary (trackers are in the announcement)."""
+        """The .torrent file's contents: just the info dictionary (trackers are in the catalog)."""
         return b'd4:info' + self.info + b'e'
 
 

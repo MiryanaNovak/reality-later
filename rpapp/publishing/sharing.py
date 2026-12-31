@@ -55,6 +55,7 @@ from typing import Any, Literal, TypeVar
 from ..cards import CardError, SafeguardError, check_shared_card
 from . import catalog_format as cf
 from . import identity as keys
+from . import moving
 from .catalog_format import CardEntry, Catalog, CatalogLink, CatalogNote, Rejected
 from .identity import Identity
 from .nostr import Event
@@ -191,7 +192,7 @@ class Sharing:
         self.key_file = Path(key_file) if key_file else self.folder / keys.KEY_FILE_NAME
         self.public_publishing = PUBLIC_PUBLISHING if public_publishing is None else public_publishing
         self.store = SharingStore(self.folder / 'sharing.sqlite3')
-        if self.store.created:
+        if self.store.created and moving.old_database(self.folder) is None:  # (else: the old one's, by move())
             for url in default_relays:
                 self.store.add_relay(url)
         self.session = session or TorrentSession()
@@ -235,7 +236,10 @@ class Sharing:
         return keys.load_identity(self.key_file)
 
     def create_identity(self, *, replace: bool = False) -> Identity:
-        return keys.create_identity(self.key_file, replace=replace)
+        """A new publisher key, made here: it has no catalog anywhere yet (none is looked for before its first)."""
+        made = keys.create_identity(self.key_file, replace=replace)
+        self.store.set('made_here', made.public_key)
+        return made
 
     def import_identity(self, text: str, *, replace: bool = False) -> Identity:
         return keys.import_identity(self.key_file, text, replace=replace)
@@ -413,6 +417,7 @@ class Sharing:
         info = await self.call(self.store.catalog, got.publisher) if got.publisher else None
         held_seq = info.seq if info else None
         held_infohash = info.infohash if info else None
+        newer_missed = False  # (a newer version known to be out, that nobody was found sharing)
         for infohash, seq, where in await self._candidates(got, info):
             if infohash == held_infohash or (seq is not None and held_seq is not None and seq <= held_seq):
                 continue
@@ -421,9 +426,13 @@ class Sharing:
                 got.stage, got.updated = 'ready', True
                 got.note = ''
                 return True
-        if info is not None and info.held:
+            newer_missed = newer_missed or (outcome == 'not_found' and seq is not None)
+        if info is not None and info.held and not newer_missed:
             got.stage, got.note = 'ready', ''
             return True
+        if info is not None and info.held:  # (the one held stays; the newer one is looked for again)
+            got.stage, got.note = 'unavailable', 'Nobody sharing a newer version was found: the app keeps trying.'
+            return False
         got.stage = 'unavailable'
         got.note = ('Nobody sharing it was found: its publisher, and those who follow them, may be away. The app '
                     'keeps trying.')
@@ -768,6 +777,8 @@ class Sharing:
         another computer, or here before a restore). None: there's none, and `new_catalog` says to start one."""
         key = cf.catalog_key(me.secret)
         info = await self.call(self.store.catalog, me.public_key)
+        if (info is None or not info.held) and await self.call(self.store.get, 'made_here') == me.public_key:
+            return None  # (a key made here: there's no catalog of it anywhere)
         if info is None or not info.held:
             await self.call(self.store.open_catalog, me.public_key, key.hex)
             got = self._start_get(key.hex, me.public_key)
@@ -815,8 +826,9 @@ class Sharing:
         the background."""
         key = cf.catalog_key(me.secret)
         cards = [c if c.picture is None or c.picture in pictures else _without_picture(c) for c in cards]
-        catalog = await asyncio.to_thread(cf.build_catalog, me.secret, name=name, about=about, cards=cards,
-                                          seq=cf.next_seq(previous.seq if previous else None))
+        # (never before its newest card: one published on a computer whose clock is ahead, say)
+        seq = max([cf.next_seq(previous.seq if previous else None), *(c.published_at for c in cards)])
+        catalog = await asyncio.to_thread(cf.build_catalog, me.secret, name=name, about=about, cards=cards, seq=seq)
         files = await asyncio.to_thread(cf.catalog_files, catalog, pictures)
         torrent = await asyncio.to_thread(cf.catalog_torrent, files)
         folder = self.catalogs_folder / key.hex / torrent.infohash
@@ -884,7 +896,7 @@ class Sharing:
                                  created_at=max(int(time.time()), last.created_at + 1 if last else 0))
             await self.call(self.store.save_note, note)
             await self.call(self.store.set, 'note', {'at': note.created_at, 'event_id': note.event_id})
-            await self.call(self.store.forget_deliveries, note.event_id)
+            await self.call(self.store.forget_deliveries, last.event_id if last else '')
         await self.deliver(note.event)
         return note
 
@@ -1094,6 +1106,8 @@ class Sharing:
         (maintain())."""
         await asyncio.to_thread(shutil.rmtree, self.downloading, True)
         self._start_loops(maintain=True)
+        if moving.old_database(self.folder) is not None:  # (once: in the background, it may look for a while)
+            self._spawn(self.move())
         if torrent_problem():
             return
         me = self.identity() if self.own_key() else None
@@ -1121,6 +1135,93 @@ class Sharing:
         if maintain and len(self._loops) == 2:
             self._loops.append(asyncio.create_task(self._every(MAINTAIN, self.maintain)))
 
+    async def move(self) -> bool:
+        """Once, from per-card announcements to catalogs (moving.py): what the old database has that's still
+        needed comes over, this computer's cards go into its catalog, its old announcements are withdrawn, and
+        the old database goes. Whether there was anything to move (done, or left for the next start: this
+        computer's cards can't be shared now)."""
+        path = moving.old_database(self.folder)
+        if path is None:
+            return False
+        try:
+            me = self.identity()
+        except keys.IdentityError:
+            me = None
+        replaced = keys.replaced_identities(self.key_file)
+        own = tuple(i.public_key for i in ([me] if me else []) + replaced)
+        old = await asyncio.to_thread(moving.read_old, path, own)
+        for url, read, write, added_at in old.relays:
+            try:
+                await self.call(self.store.add_relay, url, read=read, write=write, at=added_at)
+            except ValueError:
+                pass
+        for key, name, blocked_at in old.blocked:
+            await self.call(self.store.block, key, name=name, at=blocked_at)
+        for download in old.downloads:
+            await self.call(self.store.record_download, download)
+        if me is not None and old.own_cards:
+            if torrent_problem():
+                return True  # (tried again when the app starts next: cards can't be shared from here now)
+            await self._move_cards(me, old)
+        events = [e for identity in ([me] if me else []) + replaced
+                  for e in moving.withdrawals(old.own_events.get(identity.public_key, []), identity.secret)]
+        if events:
+            await self.call(self.store.set, 'withdrawals', {'until': int(time.time()) + 7 * 24 * 3600,
+                                                            'events': [e.to_dict() for e in events]})
+            for event in events:
+                self._spawn(self.deliver(event))
+        await asyncio.to_thread(moving.remove_old, path)
+        return True
+
+    async def _move_cards(self, me: Identity, old: moving.Old) -> None:
+        """This computer's cards, from its old announcements, into its catalog (with those of a catalog of its key
+        found elsewhere: the newest version of each)."""
+        async with self._own_lock:
+            current = await self._current_own(me, new_catalog=True)
+            entries = {c.uuid: c for c in current.cards} if current else {}
+            pictures = await asyncio.to_thread(self._own_pictures, current)
+            for card in old.own_cards:
+                entry = card.entry
+                if entry.uuid in entries and entries[entry.uuid].published_at >= entry.published_at:
+                    continue
+                path = self.files / entry.file_name
+                if await asyncio.to_thread(_has_hash, path, entry.sha256):
+                    content = await asyncio.to_thread(path.read_bytes)
+                    file = await asyncio.to_thread(card_file, content)
+                    await self.call(self.store.save_torrent, file.infohash, file.sha256, file.name, file.metainfo())
+                    if entry.extension == 'png':
+                        try:
+                            picture = await asyncio.to_thread(cf.make_picture, content)
+                            sha = hashlib.sha256(picture).hexdigest()
+                            pictures[sha] = picture
+                            entry = replace(entry, picture=sha)
+                        except ValueError:
+                            pass
+                entries[entry.uuid] = entry
+                if card.character_id:
+                    await self.call(self.store.record_source, entry.uuid, card.character_id, card.fingerprint)
+            newest = max(old.own_cards, key=lambda c: c.entry.published_at)
+            name = current.publisher_name if current else newest.entry.published_name
+            await self._make_own(me, list(entries.values()), name=name, about=current.about if current else '',
+                                 pictures=pictures, previous=current)
+        await self._tidy_files()
+
+    async def _retry_withdrawals(self, now: float) -> None:
+        """The old announcements' withdrawals (move()): sent again where they didn't arrive, for a week."""
+        pending = await self.call(self.store.get, 'withdrawals')
+        if not pending:
+            return
+        if now > pending['until']:
+            await self.call(self.store.set, 'withdrawals', None)
+            return
+        for data in pending['events']:
+            event = Event.from_dict(data)
+            due = [d.relay_url for d in await self.call(self.store.deliveries, event.id)
+                   if d.may_arrive and (d.last_attempt_at or 0) + RETRY_AFTER[
+                       min(max(d.attempts, 1), len(RETRY_AFTER)) - 1] <= now]
+            if due:
+                self._spawn(self.deliver(event, only=due))
+
     async def maintain(self, *, now: float | None = None) -> None:
         """What's due: this computer's pointer and note; followed catalogs' updates; followed publishers'
         notes kept on the relays; catalogs opened, not followed, gone after 7 days."""
@@ -1140,6 +1241,7 @@ class Sharing:
                 if now - note.get('at', 0) >= NOTE_EVERY:
                     self._spawn(self._send_note(me, current, info.infohash))
             await self._retry_note(me, now)
+        await self._retry_withdrawals(now)
         for info in await self.call(self.store.catalogs, followed_only=True):
             if (info.checked_at or 0) + UPDATE_EVERY <= now and not (
                     (g := self.gets.get(info.catalog_key)) and g.running):

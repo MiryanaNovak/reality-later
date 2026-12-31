@@ -57,6 +57,12 @@ class TestRelay:
                 if tag[0] == 'e' and len(tag) > 1 and self.events.get(tag[1], {}).get('pubkey') == event.pubkey:
                     del self.events[tag[1]]
                     self.deleted.add(tag[1])
+        if (address := _address(data)) is not None:  # (addressable: the newest only, of the same second the
+            for other in [e for e in self.events.values() if _address(e) == address]:  # smaller id)
+                if (other['created_at'], [-b for b in bytes.fromhex(other['id'])]) >= \
+                        (event.created_at, [-b for b in bytes.fromhex(event.id)]):
+                    return False, 'duplicate: have a newer one'
+                del self.events[other['id']]
         self.events[event.id] = data
         self._save()
         return True, ''
@@ -92,6 +98,13 @@ class TestRelay:
                 for event in sent.values():
                     await ws.send(json.dumps(['EVENT', sub, event], ensure_ascii=False))
                 await ws.send(json.dumps(['EOSE', sub]))
+
+
+def _address(event: dict) -> tuple | None:
+    if not 30000 <= event.get('kind', 0) < 40000:
+        return None
+    d = next((t[1] for t in event.get('tags', []) if len(t) > 1 and t[0] == 'd'), '')
+    return event['pubkey'], event['kind'], d
 
 
 def _matches(event: dict, flt: dict) -> bool:

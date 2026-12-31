@@ -1,30 +1,27 @@
-"""Sharing character cards without a central server: signed announcements on Nostr, the files by
-BitTorrent. The announcements' format is docs/card-announcements.md; this package follows it.
+"""Sharing character cards without a central server: each publisher's catalog of their cards, shared by
+BitTorrent and kept current through a signed pointer in its DHT, announced on Nostr by one note per publisher;
+the card files by BitTorrent. The format is docs/card-catalogs.md; this package follows it.
 
 Its modules:
 
     nostr.py          Nostr's basics: events, their id and signature, keys written as npub/nsec
-    torrents.py       a card file's torrent, made the same way every time (so, the same infohash)
-    announcements.py  the format: building publications and withdrawals, and checking those received
-    catalog_format.py publishers' catalogs (docs/card-catalogs.md), which replace announcements: the catalog
-                      key, the catalog and its torrent, its DHT pointer, its Nostr note, its link, its pictures
+    torrents.py       torrents made the same way every time: a card file's (v1), a catalog's (hybrid v1 and v2)
+    catalog_format.py the format: the catalog key, building and checking catalogs, their notes, pointers, links
+                      and pictures
     identity.py       the publisher's key, in a file of its own
-    catalog.py        the publications this computer knows of (SQLite): versions, names, withdrawals, blocking;
-                      and its own: the files it shares, where its announcements arrived, what it downloaded
+    store.py          what this computer knows (SQLite): publishers' notes, the catalogs it holds and their cards,
+                      who it follows, what it downloaded, its relays, who it blocked
     relay.py          talking to one Nostr relay: asking for events, sending ours
-    discovery.py      getting the relays' publications and withdrawals into the catalog
-    seeder.py         BitTorrent (libtorrent): sharing card files, and downloading them, checked
-    service.py        all of it for the app: discovery and downloads in the background, publishing,
-                      withdrawing, sharing
-    store.py          (catalogs) what's known of publishers: their notes, their catalogs and cards, follows,
-                      downloads; replaces catalog.py
-    sharing.py        (catalogs) all of it for the app: following, getting catalogs and keeping them current,
-                      sharing them in turn, downloading cards, publishing this computer's catalog; replaces
-                      service.py and discovery.py when the app switches to catalogs
+    seeder.py         BitTorrent (libtorrent): sharing catalogs and card files, downloading them (checked), and
+                      the DHT's signed items
+    sharing.py        all of it for the app: notes from the relays, following, getting catalogs and keeping them
+                      current, sharing them in turn, downloading cards, publishing this computer's catalog
+    moving.py         once, from the per-card announcements of earlier versions (docs/card-announcements.md)
+    selfcheck.py      `check-sharing`: all of it, between two copies of the service on this computer
 
 It needs coincurve (secp256k1's signatures): packages exist for Python 3.13 and earlier. Without it, the
-app works as before, and runtime_problem() says why sharing can't. Publishing and downloading need
-libtorrent too (seeder.torrent_problem()); looking at the cards people share doesn't.
+app works as before, and runtime_problem() says why sharing can't. Getting catalogs, publishing and downloading
+need libtorrent too (seeder.torrent_problem()); listing publishers from their notes doesn't.
 """
 from __future__ import annotations
 

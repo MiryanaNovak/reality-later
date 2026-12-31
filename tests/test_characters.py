@@ -96,7 +96,7 @@ async def test_create_and_edit(setup):
     areas['Summary'].set_value('Guardian of the glade. Kind, but fierce when needed.')
     areas['Scenario'].set_value('{{user}} wakes up wounded in Seraphina\'s glade.')
     await user.should_see('47 characters, about 14 tokens')
-    await user.should_see('52 characters · 0.1 of 16 KB')  # the summary: no tokens, it's never sent
+    await user.should_see('52 characters · 0.1 of 32 KB')  # the summary: no tokens, it's never sent
     # Each part says who gets it.
     await user.should_see(marker='audience-legend')
     await user.should_see('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lore books')

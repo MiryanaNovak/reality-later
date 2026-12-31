@@ -5,11 +5,11 @@ before: until then, no port is opened. libtorrent works in threads of its own: w
 at once, and the app isn't held up while files come and go.
 
 Downloading a card's file starts from its infohash alone (a magnet link): the torrent's description comes
-from the peers first, and it's checked against what the signed announcement says (the file's name, its
-size, one file only) before any of the file is asked for. A torrent that isn't the one announced, or a
-file too big, isn't downloaded at all. Once it's there, the caller checks the file itself (its SHA-256).
+from the peers first, and it's checked against what its signed catalog says (the file's name, its size,
+one file only) before any of the file is asked for. A torrent that isn't the one listed, or a file too
+big, isn't downloaded at all. Once it's there, the caller checks the file itself (its SHA-256).
 
-How peers find each other: the trackers given (in each announcement, and here), the DHT (BitTorrent's
+How peers find each other: the trackers given (in each catalog, and here), the DHT (BitTorrent's
 own directory, without a server), and the local network (LSD). UPnP and NAT-PMP ask the router to let
 other peers reach this one; without them, or behind a strict router, sharing works less well (it needs
 the other side to be reachable) but works.
@@ -290,7 +290,7 @@ class TorrentSession:
     async def fetch(self, infohash: str, folder: Path, *, name: str, size: int, trackers: tuple[str, ...] = (),
                     on_progress: Callable[[FetchProgress], None] | None = None,
                     find_timeout: float | None = None, stall_timeout: float | None = None) -> Path:
-        """Download this torrent's file into `folder`, if it's the one announced: one file, `name`, `size`
+        """Download this torrent's file into `folder`, if it's the one listed: one file, `name`, `size`
         bytes. Its path once all of it is there (each piece checked against the torrent; the file's own
         SHA-256 is the caller's to check). FetchError if it can't be had: what was received is deleted.
 
@@ -811,6 +811,7 @@ def _bytes(value) -> bytes:
 
 
 def _check(info, *, name: str, size: int) -> None:
-    """The torrent's description against the announcement's: the same name, the same size, one file."""
+    """The torrent's description against its catalog entry's: the same name, the same size, one file."""
     if info is None or info.num_files() != 1 or info.name() != name or info.total_size() != size:
-        raise FetchError('What\'s shared under its infohash isn\'t the file announced: it wasn\'t downloaded.')
+        raise FetchError('What\'s shared under its infohash isn\'t the file its catalog lists: it wasn\'t '
+                         'downloaded.')

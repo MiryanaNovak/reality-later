@@ -1,6 +1,6 @@
 """A character's two texts for people (the AI never gets either), and the pictures of its greetings:
 
-    summary       a sentence or two, plain text: on its card in the list of characters, and in the announcement
+    summary       a sentence or two, plain text: on its card in the list of characters, and in its catalog entry
                   when it's published (the format's description: MAX_SUMMARY_BYTES at most)
     description   as long as one likes: Markdown, the most basic HTML, links, and pictures of its own
 
@@ -26,9 +26,9 @@ import html
 import re
 from collections.abc import Callable, Iterator
 
-from .publishing.announcements import MAX_DESCRIPTION_BYTES
+from .publishing.catalog_format import MAX_DESCRIPTION_BYTES
 
-MAX_SUMMARY_BYTES = MAX_DESCRIPTION_BYTES  # (UTF-8) what a published card's announcement holds: 16 KB
+MAX_SUMMARY_BYTES = MAX_DESCRIPTION_BYTES  # (UTF-8) what a published card's catalog entry holds: 32 KiB
 
 PICTURE_REF = re.compile(r'picture:([0-9a-f]{16,64}\.(?:webp|png|jpe?g|gif))')
 # A picture written into the text itself: only raster ones (an SVG can hold scripts and links)

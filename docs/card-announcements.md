@@ -1,5 +1,12 @@
 # Character card announcements — format, schema 1
 
+> **Replaced by [card-catalogs.md](card-catalogs.md).** The app now shares cards in catalogs: it no
+> longer reads or sends these announcements. On its first start, it moves what an earlier version published
+> this way into its catalog, and withdraws the old announcements (kind 5). Parts of this document still
+> hold, as card-catalogs.md says: how a card file and its torrent are made ([The file and its
+> torrent](#the-file-and-its-torrent)), and how a signed event is checked
+> ([Checking a publication](#checking-a-publication)), which a catalog's note follows.
+
 How a publication of a character card is written on Nostr: the one part of card sharing that other
 people's computers read, and that can't be changed once it's out (a signed event stays as it is,
 wherever it was copied). Everything else (the catalog, the API, the user interface) can change from one

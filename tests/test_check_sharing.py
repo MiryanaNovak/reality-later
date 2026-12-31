@@ -13,9 +13,11 @@ from rpapp.publishing import selfcheck  # noqa: E402
 def test_it_works_here(capsys):
     assert cli.run(['check-sharing'], None) == 0  # (no settings needed, nor the app running)
     said = capsys.readouterr().out
-    for step in ('its libraries load: BitTorrent (libtorrent)', 'a card is published: signed, and sent to a relay',
-                 'it\'s read back from the relay', 'its signature is checked (added)',
-                 'its file is downloaded by BitTorrent, checked and added'):
+    for step in ('its libraries load: BitTorrent (libtorrent)',
+                 'a card is published: its catalog made and signed, its note sent to a relay',
+                 'its note is read back from the relay, and its signature checked',
+                 'its catalog is downloaded by BitTorrent, and checked',
+                 'its card is downloaded by BitTorrent, checked and added'):
         assert f'ok: {step}' in said
     assert said.rstrip().endswith('Card sharing works.') and 'FAILED' not in said
 

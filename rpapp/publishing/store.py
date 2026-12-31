@@ -314,9 +314,11 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Filters:
-    """Which cards are shown: NSFW ones or not; those in these languages (and those of no language), or all."""
+    """Which cards are shown: NSFW ones or not; those in these languages (and those of no language), or all;
+    not those with a tag hidden."""
     show_nsfw: bool = False
     languages: tuple[str, ...] = ()
+    hidden_tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -610,10 +612,12 @@ class SharingStore:
         followed)."""
         f = query.filters
         langs = list(f.languages)
+        hidden = list(f.hidden_tags)
         shown_held = (f'(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher'
                       f'{"" if f.show_nsfw else " AND k.rating = ?"}'
-                      f'{f" AND (k.language IS NULL OR k.language IN ({_marks(langs)}))" if langs else ""})')
-        args_held: list = ([] if f.show_nsfw else ['sfw']) + langs
+                      f'{f" AND (k.language IS NULL OR k.language IN ({_marks(langs)}))" if langs else ""}'
+                      f'{f" AND NOT EXISTS ({_HIDDEN} AND t.tag IN ({_marks(hidden)}))" if hidden else ""})')
+        args_held: list = ([] if f.show_nsfw else ['sfw']) + langs + hidden
         by_rating = 'n.sfw + n.nsfw' if f.show_nsfw else 'n.sfw'
         if langs:
             in_langs = (f'(SELECT COALESCE(SUM(l.count), 0) FROM note_languages l WHERE l.publisher = p.publisher '
@@ -712,6 +716,9 @@ class SharingStore:
         if f.languages:
             where.append(f'(k.language IS NULL OR k.language IN ({_marks(f.languages)}))')
             args += list(f.languages)
+        if f.hidden_tags:
+            where.append(f'NOT EXISTS ({_HIDDEN} AND t.tag IN ({_marks(f.hidden_tags)}))')
+            args += list(f.hidden_tags)
         if query.publishers:
             where.append(f'k.publisher IN ({_marks(query.publishers)})')
             args += list(query.publishers)
@@ -844,10 +851,10 @@ class SharingStore:
                                     'WHERE event_id = ? ORDER BY relay_url', (event_id,))
             return tuple(Delivery(**dict(r)) for r in rows)
 
-    def forget_deliveries(self, keep: str) -> None:
-        """Those of this computer's notes but `keep` (its newest) go: a note replaces the last."""
+    def forget_deliveries(self, event_id: str) -> None:
+        """Where an event went (this computer's last note, replaced by a new one) is no longer kept."""
         with self._write():
-            self._db.execute('DELETE FROM deliveries WHERE event_id != ?', (keep,))
+            self._db.execute('DELETE FROM deliveries WHERE event_id = ?', (event_id,))
 
     def get(self, name: str, default: Any = None) -> Any:
         with self._lock:
@@ -886,13 +893,17 @@ class SharingStore:
                 raise
 
 
+_HIDDEN = 'SELECT 1 FROM card_tags t WHERE t.publisher = k.publisher AND t.uuid = k.uuid'
 _CATALOG_COLUMNS = ('publisher, catalog_key, followed, followed_at, opened_at, link_infohash, link_name, seq, infohash, '
                     'name, about, received_at, checked_at, seen_at')
 
 
 def fits(card: CardEntry, filters: Filters) -> bool:
-    """Whether a card is shown: NSFW only if they are; in one of the languages, or of none, if any is chosen."""
+    """Whether a card is shown: NSFW only if they are; in one of the languages, or of none, if any is chosen;
+    none of its tags hidden."""
     if card.rating == 'nsfw' and not filters.show_nsfw:
+        return False
+    if filters.hidden_tags and set(card.tags) & set(filters.hidden_tags):
         return False
     return not filters.languages or card.language is None or card.language in filters.languages
 

@@ -1,341 +1,212 @@
-"""The shared cards pages (rpapp/ui/sharing_page.py), with a relay of the tests' own (fake_relay.py)."""
+"""The shared cards pages (rpapp/ui/sharing_page.py): publishers, a publisher's page, following, the cards of those
+followed, a card's page, downloading, a character's note, blocking, following by link, the settings. Marie publishes
+from an app of her own (no pages); the pages are Tom's. BitTorrent on 127.0.0.1 only, a relay of the tests' own."""
 import asyncio
 import time
+import uuid as uuids
 
 import pytest
 from nicegui import ui
 from nicegui.testing import user_simulation
 
 pytest.importorskip('coincurve', reason='coincurve (sharing cards) is installed for Python 3.13 and earlier')
+pytest.importorskip('libtorrent', reason='libtorrent (sharing files) is installed for Python 3.13 and earlier')
 
 from fake_relay import FakeRelay  # noqa: E402
+from test_sharing import Apps, card, draft, noted  # noqa: E402
 
-from rpapp.publishing import announcements as fmt  # noqa: E402
-from rpapp.publishing import identity, nostr, torrents  # noqa: E402
-from rpapp.publishing.announcements import PublicationDraft  # noqa: E402
-from rpapp.publishing.catalog import Catalog  # noqa: E402
+from rpapp.characters import CharacterStore  # noqa: E402
+from rpapp.publishing import catalog_format as cf  # noqa: E402
 from rpapp.settings import SettingsStore  # noqa: E402
 from rpapp.ui.app import build_root  # noqa: E402
 
-MARIE, JUNO = nostr.new_secret(), nostr.new_secret()
-T0 = 1767225600
-SLOW = 50  # (should_see's tries, 0.1 s apart: for what comes from the relay)
-
-
-def card(secret, title, *, at, uuid=None, name='Marie', rating='sfw', tags=(), description='', content=None):
-    return fmt.build_publication(
-        PublicationDraft(publisher_name=name, card_name=title, card_description=description, card_tags=tags,
-                         content_rating=rating, language='en'),
-        torrents.card_file(content or f'{title} {at}'.encode()), card_uuid=uuid or fmt.new_card_uuid(),
-        secret=secret, created_at=at)
-
-
-ARIA_UUID = fmt.new_card_uuid()
-ARIA_1 = card(MARIE, 'Aria the Wanderer', at=T0, uuid=ARIA_UUID, tags=('fantasy', 'travel'),
-              description='A wandering bard.\nShe sings of old roads.')
-ARIA_2 = card(MARIE, 'Aria the Wanderer', at=T0 + 3600, uuid=ARIA_UUID, name='Marie L.', tags=('fantasy', 'travel'),
-              description='A wandering bard, now with a lute.')
-BRAM = card(MARIE, 'Bram after Dark', at=T0 + 100, rating='nsfw', tags=('romance',))
-CASS = card(JUNO, 'Cass of the Station', at=T0 + 200, name='Juno', tags=('sci-fi', 'futuristic'))
-ALL = [ARIA_1, ARIA_2, BRAM, CASS]
+SLOW = 100  # (should_see's tries, 0.1 s apart: for what goes through the relay and BitTorrent)
 
 
 @pytest.fixture
 async def relay():
     async with FakeRelay() as fake:
-        fake.add(*(p.event.to_dict() for p in ALL))
         yield fake
 
 
 @pytest.fixture
-async def user(tmp_path, relay):
-    async with user_simulation(build_root(tmp_path, sharing_relays=[relay.url])) as user:
+async def apps(tmp_path, relay):
+    made = Apps(tmp_path, relay)
+    yield made
+    for app in made.all[:1]:  # (Marie's: Tom's is the pages', closed with them)
+        await app.close()
+
+
+@pytest.fixture
+async def marie(apps):
+    app = apps.make('marie')
+    app.create_identity()
+    return app
+
+
+@pytest.fixture
+async def tom(apps, marie):
+    app = apps.make('tom')
+    await apps.started()
+    return app
+
+
+@pytest.fixture
+async def user(tmp_path, tom):
+    async with user_simulation(build_root(tmp_path / 'tom', sharing=tom)) as user:
         yield user
 
 
-async def wait_for(condition, timeout=5.0):
-    for _ in range(int(timeout / 0.05)):
-        if condition():
-            return
+async def publish(app, name, *, uuid=None, **more):
+    made = await app.publish(draft(name, **more), card(name), card_uuid=uuid or str(uuids.uuid4()))
+    await noted(app, made.catalog.seq)
+    return made
+
+
+async def wait_for(condition, timeout=20.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, 'never happened'
         await asyncio.sleep(0.05)
-    raise AssertionError('never happened')
 
 
-# --- the catalog ------------------------------------------------------------------------------------
+def set_value(user, marker, value):
+    user.find(marker=marker).elements.pop().set_value(value)
 
-async def test_looking_when_opened_and_what_shows(user):
+
+# --- publishers, and following one --------------------------------------------------------------------
+
+async def test_publishers_and_following_one(user, marie, tom):
+    aria = await publish(marie, 'Aria the Wanderer', card_description='A wandering bard.', card_tags=('fantasy',))
+    await publish(marie, 'Bram after Dark', content_rating='nsfw', card_tags=('romance',))
+    await marie.set_profile('Marie', 'I write bards.')
+    await noted(marie, (await marie.own_catalog()).seq)
     await user.open('/')
     user.find(marker='nav-shared-cards').click()
-    await user.should_see('Aria the Wanderer', retries=SLOW)       # (found on the relay as the page opened)
-    await user.should_see('Cass of the Station', retries=SLOW)
-    await user.should_see('A wandering bard, now with a lute.', retries=SLOW)  # (its latest version only)
-    await user.should_not_see('Bram after Dark')     # (NSFW: hidden by default)
-    await user.should_see('Marie L.', retries=SLOW)                # (the current name)
-    await user.should_see('4 new publications', retries=SLOW)  # (Bram's too, and Aria's first version)
+    await user.should_see('Marie', retries=SLOW)       # (her note, found on the relay as the page opened)
+    await user.should_see('I write bards.', retries=SLOW)
+    await user.should_see('1 card (as their note says)', retries=SLOW)  # (NSFW hidden: Bram isn't counted)
+    await user.should_see('NSFW cards hidden', retries=SLOW)
+    user.find(marker=f'row-{marie.own_key()}').click()
 
+    await user.should_see(marker='publisher-about', retries=SLOW)  # (their note, at once)
+    await user.should_see('Their note says: 2 cards (1 SFW, 1 NSFW)', retries=SLOW)
+    await user.should_see('Aria the Wanderer', retries=SLOW)  # (their catalog, once it's here)
+    await user.should_not_see('Bram after Dark')
+    await user.should_see('1 more card hidden by your settings', retries=SLOW)
+    await user.should_see('Kept for 7 days', retries=SLOW)
+    await wait_for(lambda: tom.picture_path(aria.entry.picture) is not None)
+    user.find(marker='publisher-follow-button').click()
+    await user.should_see('Following Marie', retries=SLOW)
+    await user.should_see(marker='publisher-unfollow', retries=SLOW)
+    assert (await tom.call(tom.store.catalog, marie.own_key())).followed
 
-async def test_nsfw_cards_when_asked(user, tmp_path):
-    await user.open('/shared')
+    await user.open('/shared?following=1')
+    await user.should_see('Marie', retries=SLOW)
+    await user.open('/shared/cards')
     await user.should_see('Aria the Wanderer', retries=SLOW)
-    user.find(marker='shared-nsfw').elements.pop().set_value(True)
-    await user.should_see('Bram after Dark', retries=SLOW)
-    assert SettingsStore(tmp_path).load().sharing.show_nsfw  # (remembered)
-
-
-async def test_searching_and_tags(user):
-    await user.open('/shared')
-    await user.should_see('Cass of the Station', retries=SLOW)
-    user.find(marker='shared-search').type('station')
-    await user.should_see('Cass of the Station', retries=SLOW)
-    await user.should_not_see('Aria the Wanderer')
-    await user.open('/shared?tag=fantasy')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-
-
-def value(user, marker):
-    return user.find(marker=marker).elements.pop().value
-
-
-def set_value(user, marker, new):
-    user.find(marker=marker).elements.pop().set_value(new)
-
-
-async def test_words_from_their_start(user):
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    search = user.find(marker='shared-search')
-    search.type('wand')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-    search.clear().type('ander')  # (not at the start of a word)
+    await user.open('/shared/cards?q=nothing')
     await user.should_see('No card matches', retries=SLOW)
-    search.clear().type('lute')  # (in the description: when asked)
-    await user.should_see('No card matches', retries=SLOW)
-    set_value(user, 'shared-where', 'all')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    assert user.find(marker='shared-filters').elements.pop().props['caption'] == ''  # (a switch: not a filter)
 
 
-async def test_by_publisher_and_excluded_tags(user):
+async def test_a_card_downloaded_and_its_new_version(user, marie, tom, tmp_path):
+    aria = await publish(marie, 'Aria the Wanderer', card_tags=('fantasy',))
+    await tom.refresh_notes()
+    got = await tom.follow(marie.own_key())
+    await wait_for(lambda: not got.running)
+    await user.open(f'/shared/card/{marie.own_key()}/{aria.entry.uuid}')
+    await user.should_see('Add it to your characters', retries=SLOW)
+    await user.should_see(marker='card-picture', retries=SLOW)
+    user.find(marker='card-add').click()
+    await user.should_see('Added as', retries=SLOW)
+    characters = CharacterStore(tmp_path / 'tom').list()
+    assert [c.title for c in characters] == ['Aria the Wanderer']
+    character = characters[0]
+    await user.open(f'/characters/{character.id}')
+    await user.should_see('From a shared card by', retries=SLOW)
+    await user.should_see(marker='character-shared-card', retries=SLOW)
+
+    newer = await marie.publish(draft('Aria the Wanderer', card_description='Now with a lute.'),
+                                card('Aria the Wanderer', scenario='Aria plays.'), card_uuid=aria.entry.uuid)
+    await noted(marie, newer.catalog.seq)
+    got = await tom.get_catalog(marie.own_key())
+    await wait_for(lambda: not got.running)
+    await user.open(f'/characters/{character.id}')
+    await user.should_see('A newer version is out', retries=SLOW)
+    await user.open(f'/shared/card/{marie.own_key()}/{aria.entry.uuid}')
+    await user.should_see(marker='card-newer', retries=SLOW)
+    await user.should_see('Download the new version', retries=SLOW)
+
+    await marie.withdraw([aria.entry.uuid])
+    await noted(marie, (await marie.own_catalog()).seq)
+    got = await tom.get_catalog(marie.own_key())
+    await wait_for(lambda: not got.running)
+    await user.open(f'/characters/{character.id}')
+    await user.should_see('Its publisher withdrew it', retries=SLOW)
+    await user.open(f'/shared/card/{marie.own_key()}/{aria.entry.uuid}')
+    await user.should_see('This card isn\'t in the catalog here', retries=SLOW)
+
+
+async def test_blocking_and_unblocking(user, marie, tom):
+    await publish(marie, 'Aria the Wanderer')
     await user.open('/shared')
-    await user.should_see('Cass of the Station', retries=SLOW)
-    set_value(user, 'shared-by', 'jun')  # (their name: from its start)
-    await user.should_see('Cass of the Station', retries=SLOW)
-    await user.should_not_see('Aria the Wanderer')
-    await user.should_see(f'Juno ({nostr.to_npub(CASS.publisher_id)[:10]}', retries=SLOW)  # (and their key)
-    set_value(user, 'shared-by', 'marie')  # (a name before: "Marie L." now)
+    await user.should_see('Marie', retries=SLOW)
+    await user.open(f'/shared/publisher/{marie.own_key()}')
     await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-    set_value(user, 'shared-by', '')
-    set_value(user, 'shared-exclude', ['Sci-Fi'])
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-
-
-async def test_filters_from_the_address(user):
-    await user.open('/shared?q=wand&where=all&tags=fantasy,travel&exclude=romance&by=mar')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    assert (value(user, 'shared-search'), value(user, 'shared-where'), value(user, 'shared-by')) == \
-        ('wand', 'all', 'mar')
-    assert value(user, 'shared-tags') == ['fantasy', 'travel'] and value(user, 'shared-exclude') == ['romance']
-    filters = user.find(marker='shared-filters').elements.pop()
-    assert filters.value and filters.props['caption'] == '3 filters on'  # (opened: some are on)
-
-
-async def test_what_counts_as_a_filter(user):
-    """The fields filled in: the publisher, the tags, those excluded. Not the switches (where the words are
-    searched, NSFW shown). What each field takes: said in it, when it's clicked."""
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    filters = user.find(marker='shared-filters').elements.pop()
-    set_value(user, 'shared-nsfw', True)
-    set_value(user, 'shared-where', 'all')
-    await user.should_see('Bram after Dark', retries=SLOW)  # (NSFW, shown)
-    assert filters.props['caption'] == ''
-    set_value(user, 'shared-tags', ['fantasy'])
-    await user.should_not_see('Cass of the Station', retries=SLOW)
-    assert filters.props['caption'] == '1 filter on'
-    set_value(user, 'shared-exclude', ['travel'])
-    set_value(user, 'shared-by', 'mar')
-    await user.should_see('No card matches', retries=SLOW)
-    assert filters.props['caption'] == '3 filters on'
-
-    for marker, text in (('shared-tags', 'Cards with any of these'), ('shared-exclude', 'Cards with none of these'),
-                         ('shared-by', 'Their name, now or before')):
-        field = user.find(marker=marker).elements.pop()
-        assert text in (field.props.get('placeholder'), getattr(field, 'placeholder', None))
-    labels = [e.text for e in user.find(ui.label).elements]
-    assert not any(t.startswith('Cards with') for t in labels)  # (not under the fields)
-
-
-async def test_yours_apart(user, tmp_path):
-    key_file = identity.key_path(tmp_path)  # (the app's key: Marie's)
-    identity.import_identity(key_file, nostr.to_nsec(MARIE))
-    await user.open('/shared')
-    await user.should_see('Cass of the Station', retries=SLOW)
-    await user.should_not_see('Aria the Wanderer')  # (yours: not among the others')
-
-    await user.open('/published')
-    await user.should_see(marker='published-list', retries=SLOW)
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_see('Bram after Dark', retries=SLOW)  # (NSFW: yours all the same)
-    await user.should_see('Its file isn\'t shared from this computer, not sent to relays from this computer',
-                          retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-
-    withdrawal = fmt.build_withdrawal([BRAM.event_id], secret=MARIE, reason='Too dark.')
-    with Catalog(tmp_path / 'sharing' / 'catalog.sqlite3') as catalog:
-        catalog.receive(withdrawal.event.to_dict())
-    identity.import_identity(key_file, nostr.to_nsec(nostr.new_secret()), replace=True)  # (another key since)
-    await user.open('/published')
-    await user.should_see(marker='published-withdrawn', retries=SLOW)
-    await user.should_see('Withdrawn just now: Too dark.', retries=SLOW)
-    await user.should_see('with a key you used before', retries=SLOW)  # (Marie's: still yours)
-
-    # Yours: on their own page. Gone to from within the app (as by "All their cards"): opened afresh, NiceGUI's
-    # simulated user can send the page's redirect to the page before, when the new one is built before it's told
-    # it's on it (its navigate goes to "the user's page", not the page that asks, as the app's own does)
-    await user.open('/shared')
-    await user.should_see(marker='shared-search', retries=SLOW)
-    user.navigate.to(f'/shared?publisher={ARIA_2.publisher_id}')
-    await user.should_see(marker='published-list', retries=SLOW)
-    await user.open(f'/shared/{ARIA_2.event_id}')
-    await user.should_see('Published with a key you used before', retries=SLOW)
-    await user.should_see(marker='own-withdraw', retries=SLOW)
-    await user.should_not_see(marker='menu-block-this-publisher')
-
-
-async def test_nothing_published(user):
-    await user.open('/')
-    user.find(marker='nav-your-publications').click()
-    await user.should_see('Nothing published yet', retries=SLOW)
-
-
-async def test_hidden_tags(user, tmp_path):
-    store = SettingsStore(tmp_path)
-    settings = store.load()
-    settings.sharing.hidden_tags = ['Futuristic']
-    store.save(settings)
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-
-
-async def test_looking_again(user, relay):
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    relay.add(card(JUNO, 'Dove of the Harbour', at=int(time.time()), name='Juno').event.to_dict())  # (new)
-    user.find(marker='shared-look').click()
-    await user.should_see('Dove of the Harbour', retries=SLOW)
-
-
-async def test_pages_of_cards(tmp_path):
-    many = [card(JUNO, f'Card number {i:02}', at=T0 + i, name='Juno') for i in range(60)]
-    async with FakeRelay() as relay:
-        relay.add(*(p.event.to_dict() for p in many))
-        async with user_simulation(build_root(tmp_path, sharing_relays=[relay.url])) as user:
-            await user.open('/shared')
-            await user.should_see('Card number 59', retries=SLOW)
-            await user.should_not_see('Card number 05')  # (the first 50: the newest)
-            user.find(marker='shared-more').click()
-            await user.should_see('Card number 05', retries=SLOW)
-
-
-async def test_no_relays(tmp_path):
-    async with user_simulation(build_root(tmp_path, sharing_relays=())) as user:
-        await user.open('/shared')
-        await user.should_see('No shared cards yet', retries=SLOW)
-        await user.should_see('No relays to look on', retries=SLOW)
-
-
-# --- one card ---------------------------------------------------------------------------------------
-
-async def test_a_cards_page(user):
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    user.find(marker=f'row-{ARIA_2.event_id}').click()
-    await user.should_see('A wandering bard, now with a lute.', retries=SLOW)
-    await user.should_see('Marie L.', retries=SLOW)
-    await user.should_see('Also known as: Marie', retries=SLOW)
-    await user.should_see(nostr.to_npub(ARIA_2.publisher_id), retries=SLOW)
-    await user.should_see('Character card V2', retries=SLOW)
-    await user.should_see(marker='shared-versions', retries=SLOW)
-    await user.should_see('(this one)', retries=SLOW)
-
-    user.find(marker=f'shared-version-{ARIA_1.event_id}').click()  # the older version
-    await user.should_see('An older version of this card.', retries=SLOW)
-    await user.should_see('She sings of old roads.', retries=SLOW)
-    await user.should_see('Published this as "Marie".', retries=SLOW)
-    user.find(marker='shared-tag-fantasy').click()
-    await user.should_see(marker='shared-tags', retries=SLOW)
-
-
-async def test_a_withdrawn_card(user, relay, tmp_path):
-    withdrawal = fmt.build_withdrawal([CASS.event_id], secret=JUNO, reason='Published by mistake.', created_at=T0 + 999)
-    relay.add(withdrawal.event.to_dict())
-    await user.open('/shared')
-    await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
-    await user.open(f'/shared/{CASS.event_id}')  # (for those who have it)
-    await user.should_see('Withdrawn by its publisher', retries=SLOW)
-    await user.should_see('Their reason: Published by mistake.', retries=SLOW)
-
-
-async def test_an_unknown_card(user):
-    await user.open('/shared/' + '0' * 64)
-    await user.should_see('Shared card not found', retries=SLOW)
-
-
-async def test_blocking_and_unblocking(user, tmp_path):
-    await user.open('/shared')
-    await user.should_see('Cass of the Station', retries=SLOW)
-    await user.open(f'/shared/{CASS.event_id}')
-    await user.should_see('Cass of the Station', retries=SLOW)
     user.find(marker='menu-block-this-publisher').click()
-    await user.should_see(marker='confirm-dialog', retries=SLOW)
+    await user.should_see(marker='confirm-dialog')
     with user.scope(marker='confirm-dialog'):
         user.find(kind=ui.button, content='Block').click()
-    await user.should_see('Blocked Juno', retries=SLOW)
+    await user.should_see('Blocked Marie', retries=SLOW)
+    await user.should_see('No publishers found yet', retries=SLOW)
+    await user.open(f'/shared/publisher/{marie.own_key()}')
+    await user.should_see('You blocked this publisher', retries=SLOW)
+    await user.open('/settings')
+    await user.should_see(marker='sharing-blocked', retries=SLOW)
+    user.find(marker=f'unblock-{marie.own_key()}').click()
+    await wait_for(lambda: tom.store.note(marie.own_key()) is not None)
+
+
+async def test_following_by_link(user, marie, tom, relay):
+    await publish(marie, 'Aria the Wanderer')
+    link = await marie.link()
+    relay.forget(kind=cf.KIND_NOTE)  # (found only by the link)
+    await user.open('/shared')
+    user.find(marker='shared-follow-link').click()
+    await user.should_see(marker='link-dialog')
+    user.find(marker='link-input').type('not a link')
+    user.find(marker='link-follow').click()
+    await user.should_see('That isn\'t a catalog link', retries=SLOW)
+    set_value(user, 'link-input', link)
+    user.find(marker='link-follow').click()
+    await user.should_see(marker='publisher-about', retries=SLOW)
     await user.should_see('Aria the Wanderer', retries=SLOW)
-    await user.should_not_see('Cass of the Station')
+    await user.should_see(marker='publisher-unfollow', retries=SLOW)
 
+
+async def test_the_settings_choose_what_shows(user, marie, tom, tmp_path):
+    await publish(marie, 'Aria the Wanderer', language='en')
+    await publish(marie, 'Hana', language='fr', content_rating='nsfw')
     await user.open('/settings')
-    await user.should_see('Juno', retries=SLOW)  # (blocked, with the name they had)
-    user.find(marker=f'unblock-{CASS.publisher_id}').click()
-    await user.should_see('Unblocked Juno', retries=SLOW)
-    with Catalog(tmp_path / 'sharing' / 'catalog.sqlite3') as catalog:  # (their cards back from the relay)
-        await wait_for(lambda: catalog.get(CASS.event_id) is not None)
+    await user.should_see(marker='sharing-languages', retries=SLOW)
+    set_value(user, 'sharing-languages', ['fr'])
+    set_value(user, 'sharing-nsfw', True)
+    await wait_for(lambda: tom.filters.languages == ('fr',) and tom.filters.show_nsfw)
+    await wait_for(lambda: SettingsStore(tmp_path / 'tom').load().sharing.languages == ['fr'])
+    await user.should_see(marker='sharing-disk-space')
+    await tom.refresh_notes()
+    await user.open(f'/shared/publisher/{marie.own_key()}')
+    await user.should_see('Hana', retries=SLOW)
+    await user.should_not_see('Aria the Wanderer')
+    await user.should_see('1 more card hidden by your settings', retries=SLOW)
 
 
-# --- Settings › Sharing cards -------------------------------------------------------------------------
-
-async def test_the_relays_in_settings(user, relay, tmp_path):
-    await user.open('/settings')
-    await user.should_see(relay.url)
-    new = user.find(marker='sharing-new-relay')
-    new.type('https://not.a.relay')
-    user.find(marker='sharing-add-relay').click()
-    await user.should_see('A relay\'s address starts with wss://')
-    new.clear().type('wss://Relay.Example.org/')
-    user.find(marker='sharing-add-relay').click()
-    await user.should_see('wss://relay.example.org', retries=SLOW)
-    user.find(marker=f'relay-remove-{relay.url}').click()
-    await user.should_not_see(relay.url)
-    with Catalog(tmp_path / 'sharing' / 'catalog.sqlite3') as catalog:
-        assert [r.url for r in catalog.relays()] == ['wss://relay.example.org']
-    user.find(marker='sharing-defaults').click()
-    await user.should_see('wss://relay.damus.io', retries=SLOW)
-    await user.should_see('None. To block one, open one of their cards.', retries=SLOW)
-
-
-async def test_when_sharing_cant_run(tmp_path, monkeypatch):
-    monkeypatch.setattr('rpapp.ui.app.sharing_problem', lambda: 'a library it needs is missing (coincurve)')
-    async with user_simulation(build_root(tmp_path)) as user:
-        await user.open('/shared')
-        await user.should_see('Sharing cards isn\'t available here')
-        await user.should_see('A library it needs is missing (coincurve).', retries=SLOW)
-        await user.should_not_see('Python 3.13')  # (not the reason, on this Python: a library missing, or broken)
-        await user.open('/settings')
-        await user.should_see(marker='sharing-unavailable')  # (what the packages' smoke test looks for)
-        assert 'isn\'t available here' in user.find(marker='sharing-unavailable').elements.pop().text
+async def test_nobody_shares_their_catalog(user, marie, tom, apps):
+    await publish(marie, 'Aria the Wanderer')
+    await tom.refresh_notes()
+    await marie.close()
+    apps.all.remove(marie)
+    tom.look_again = (60,)
+    await user.open(f'/shared/publisher/{marie.own_key()}')
+    await user.should_see(marker='publisher-about', retries=SLOW)
+    await user.should_see('Nobody sharing it was found', retries=SLOW)

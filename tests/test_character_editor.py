@@ -91,12 +91,12 @@ async def test_the_summary(page):
     await user.open(f'/characters/{sera.id}/edit')
     field = one(user, 'summary')
     field.set_value('A guardian. Kind, but fierce.')
-    await user.should_see('29 characters · 0.0 of 16 KB')
+    await user.should_see('29 characters · 0.0 of 32 KB')
     await until(lambda: store.load(sera.id).summary == 'A guardian. Kind, but fierce.')
 
     field.set_value('é' * (MAX_SUMMARY_BYTES // 2 + 1))  # (more bytes than characters)
     await until(lambda: bool(field.error))
-    assert field.error.startswith('Too long: 16 KB at most, as shared cards hold')
+    assert field.error.startswith('Too long: 32 KB at most, as shared cards hold')
     await asyncio.sleep(0.7)
     assert store.load(sera.id).summary == 'A guardian. Kind, but fierce.'  # (not taken)
 

@@ -13,7 +13,7 @@ from rpapp import cards
 from rpapp.cards import (MAX_PICTURE_PIXELS, PNG_SIGNATURE, CardError, SafeguardError, card_data, card_png,
                          check_shared_card, megabytes)
 from rpapp.characters import new_character
-from rpapp.publishing.announcements import MAX_FILE_BYTES
+from rpapp.publishing.catalog_format import MAX_FILE_BYTES
 
 LIMIT = MAX_FILE_BYTES  # (the format's: 100 MiB)
 

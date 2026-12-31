@@ -15,7 +15,7 @@ from fake_relay import FakeRelay  # noqa: E402
 
 from rpapp.publishing import identity  # noqa: E402
 from rpapp.publishing.seeder import DEFAULT_PORT, ROUTER_WAIT, NetworkStatus, TorrentSession  # noqa: E402
-from rpapp.publishing.service import Sharing  # noqa: E402
+from rpapp.publishing.sharing import Sharing  # noqa: E402
 from rpapp.settings import SettingsStore  # noqa: E402
 from rpapp.ui.app import _sharing, build_root  # noqa: E402
 from rpapp.ui.sharing_page import network_lines  # noqa: E402
@@ -183,7 +183,7 @@ async def test_the_settings_page(tmp_path, relay):
     async with user_simulation(build_root(tmp_path, sharing=sharing)) as user:
         await user.open('/settings')
         await user.should_see('How others reach this computer')
-        await user.should_see('Not listening yet: the port opens once there\'s a card to share or to download.')
+        await user.should_see('Not listening yet: the port opens once there\'s something to share or to download.')
 
         port = free_port()
         user.find(marker='sharing-port').elements.pop().set_value(port)

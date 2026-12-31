@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .descriptions import pictures_in
 from .fields import StateField
 from .profiles import Profile, ProfileStore
-from .publishing.announcements import normalize_tags
+from .publishing.catalog_format import normalize_tags
 from .settings import ConnectionRef, PromptChoice
 
 
@@ -51,7 +51,7 @@ class Reformatted(BaseModel):
 class Character(Profile):
     format_version: int = 2
     title: str = 'New character'
-    # For people only: on its card in the list, and announced with it when it's published (descriptions.py).
+    # For people only: on its card in the list, and in its catalog entry when it's published (descriptions.py).
     # The description (Profile's) is the long one.
     summary: str = ''
     tags: list[str] = Field(default_factory=list)  # as shared cards have them: lowercase, 20 at most

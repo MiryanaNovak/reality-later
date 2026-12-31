@@ -560,6 +560,8 @@ HEAD = f'''
   .wizard-list {{ list-style: disc; padding-left: 1.3em; margin: 0; }}
   .wizard-list li {{ margin: 4px 0; }}
   .publish-card {{ width: min(560px, calc(100vw - 24px)); max-height: 92vh; overflow-y: auto; }}
+  .publish-thumb {{ width: 72px; height: 96px; object-fit: cover; border-radius: 8px; flex: none;
+                   background: var(--tint); }}
   /* A line whose text changes in place (a character's "changed since" / "up to date"): the height of a dense
      button, which one of them has, so that going from one to the other doesn't move the page */
   .status-line {{ min-height: 32px; display: flex; align-items: center; }}
@@ -579,6 +581,8 @@ HEAD = f'''
   .address-choice .q-item__section--side {{ padding-left: 6px; }}
   @media (max-width: 599px) {{ .option-box {{ padding: 12px 10px; }} }}
   .shared-text {{ white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }}
+  .shared-card-picture {{ width: min(16rem, 100%); aspect-ratio: auto; border-radius: 0.75rem; object-fit: contain;
+                          flex: none; }}
   .browser-steps {{ margin: 0; padding-left: 1.2em; }}
   .browser-steps li {{ margin: 3px 0; }}
   .prompt-card {{ width: min(760px, calc(100vw - 24px)); max-height: 88vh; }}

@@ -70,7 +70,7 @@ def test_a_summary_from_creator_notes(notes, expected):
 def test_plain_text_and_clipping():
     assert as_plain_text('**Bold** and __strong__, `code`, ~~old~~\n- one\n- two\n\n---\n&amp; done') == \
         'Bold and strong, code, old\none\ntwo\n\n& done'
-    long = 'word ' * 5000
+    long = 'word ' * (MAX_SUMMARY_BYTES // 4)  # (more than it holds)
     clipped = clip(long)
     assert len(clipped.encode()) <= MAX_SUMMARY_BYTES and clipped.endswith('word…')
     assert len(first_sentence('é' * 20_000).encode()) <= MAX_SUMMARY_BYTES

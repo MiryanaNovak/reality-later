@@ -20,7 +20,7 @@
                                 whether the AI gets it. Its ⋮ menu: Publish to shared cards (sharing_page.py),
                                 when sharing cards can run here
 
-The summary is plain text, as much as a shared card's announcement holds; the description, Markdown with
+The summary is plain text, as much as a shared card's catalog entry holds; the description, Markdown with
 basic HTML and pictures of its own (descriptions.py): written, or seen as it shows (Write, Preview). Too big
 a card to be published (its pictures, mostly) is said at the top of the page.
 """
@@ -48,7 +48,7 @@ from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, has_pictures, inlin
 from ..folders import FolderStore
 from ..lorebooks import LoreBook
 from ..personas import Persona
-from ..publishing.announcements import MAX_CARD_TAGS, MAX_FILE_BYTES
+from ..publishing.catalog_format import MAX_CARD_TAGS, MAX_FILE_BYTES
 from ..reformat import KINDS, Kind, default_rules, to_reformat
 from ..safe_html import description_html
 from ..storage import JsonStore
@@ -194,7 +194,7 @@ class CharactersSection(ProfileSection[Character]):
         return [('Publish to shared cards', lambda: self.publish(character), False)]
 
     def import_shared(self, file_name: str, content: bytes, languages: Iterable[str]) -> tuple[str, str, str]:
-        """A shared card downloaded (publishing/service.py's importer): added as a new character, like Import;
+        """A shared card downloaded (publishing/sharing.py's importer): added as a new character, like Import;
         its card's fingerprint then, to tell whether it's edited since."""
         character, said = self.import_card(file_name, content, languages=languages)
         return character.id, said, self.card_fingerprint(character)
@@ -318,7 +318,7 @@ class CharactersSection(ProfileSection[Character]):
             self.conversation_list(character)
 
     def _shared_note(self, character: Character) -> None:
-        """From a shared card, or published as one? Said once the catalog answered (withdrawn since, a newer
+        """From a shared card, or published as one? Said once the database answered (withdrawn since, a newer
         version, changed since...): sharing_page.py."""
         if self.sharing is not None and self.sharing.sharing is not None:
             with ui.column().classes('w-full gap-2'):
@@ -424,7 +424,7 @@ class CharactersSection(ProfileSection[Character]):
     def panels(self, character: Character, form: Form) -> None:
         with self.part('summary', 'Summary', short='A sentence or two, on its card', audience='you',
                        about='What the character is about, to help you pick them: shown on their card in the '
-                             'list, and announced with it when you publish it. Plain text: formatting and '
+                             'list, and in your catalog when you publish it. Plain text: formatting and '
                              'pictures go in the Description. The AI never sees it.'):
             self._summary_editor(character, form)
 

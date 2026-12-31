@@ -160,10 +160,11 @@ async def noted(app: Sharing, seq: int) -> None:
 # --- publishing ----------------------------------------------------------------------------------------
 
 async def test_publishing_makes_a_catalog(apps, relay):
-    marie, _ = await publisher_and_follower(apps)
+    marie, tom = await publisher_and_follower(apps)
+    tom.import_identity(marie.identity().nsec())  # (a key brought from elsewhere: its catalog is looked for)
     with pytest.raises(NoCatalogFound):  # (none found: making one would drop cards published elsewhere)
-        await marie.publish(draft('Aria'), card('Aria'), card_uuid=str(uuids.uuid4()))
-    first = await published(marie, 'Aria')
+        await tom.publish(draft('Aria'), card('Aria'), card_uuid=str(uuids.uuid4()))
+    first = await published(marie, 'Aria', new_catalog=False)  # (a key made here: nothing to look for)
     assert first.action == 'new_card' and [c.title for c in first.catalog.cards] == ['Aria']
     assert first.entry.picture and marie.picture_path(first.entry.picture)  # (the PNG's own, as shown)
     info = await marie.own_catalog()
@@ -342,6 +343,34 @@ async def test_a_catalog_nobody_shares(apps, relay):
     await until(lambda: got.stage == 'unavailable', what=lambda: f'nobody found ({got})')
     assert got.running and 'keeps trying' in got.note
     assert not list((tom.catalogs_folder).rglob('catalog.json'))  # (nothing kept of what didn't come)
+
+
+async def test_a_newer_catalog_not_found_yet(apps, relay):
+    """A newer version out, that nobody is found sharing: the one held stays, and the newer one is looked for again
+    (not given up on, as if the one held were the latest)."""
+    marie, tom = await publisher_and_follower(apps)
+    first = await published(marie, 'Aria')
+    await tom.refresh_notes()
+    await ready(await tom.get_catalog(marie.own_key()))
+    newer = await published(marie, 'Bram', new_catalog=False)
+    newer_infohash = marie.store.catalog(marie.own_key()).infohash
+
+    real, missed = tom._try_catalog, []
+
+    async def not_found_once(got, infohash, seq, where):
+        if not missed:
+            missed.append(infohash)
+            return 'not_found'
+        return await real(got, infohash, seq, where)
+    tom._try_catalog = not_found_once
+    tom.look_again = (1,)
+    got = await tom.get_catalog(marie.own_key())
+    await until(lambda: got.stage == 'unavailable' or missed and not got.running, what=lambda: f'a miss ({got})')
+    assert got.running and 'keeps trying' in got.note  # (the newer one looked for again)
+    assert tom.store.catalog(marie.own_key()).seq == first.catalog.seq  # (the one held, meanwhile)
+    await ready(got)
+    assert got.updated and missed == [newer_infohash]
+    assert tom.store.catalog(marie.own_key()).seq == newer.catalog.seq
 
 
 async def test_a_catalog_refused(apps, relay, tmp_path):

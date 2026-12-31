@@ -44,12 +44,12 @@ from .menu_links import menu_links
 from .personas_page import PersonasSection
 from .presets_page import PresetsSection
 from .settings_page import SettingsSection
-from .sharing_page import SharingSection
+from .sharing_page import SharingSection, filters_of
 from .update_notice import update_notice
 from .widgets import bar_slot, clearing_bar
 
 if TYPE_CHECKING:
-    from ..publishing.service import Sharing
+    from ..publishing.sharing import Sharing
 
 # Menu entries: (path, label, icon). Icons: https://fonts.google.com/icons
 SECTIONS = [
@@ -76,7 +76,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     `access`: who may use the app (see access.py); None when pairing isn't set up (tests).
     `server`: how the app runs, for the "This computer" page (the defaults if not given: tests).
     `models`: the folder of vector search's models (paths.Places.models; <data_dir>/models if not given).
-    `sharing_relays`: the relays a new sharing catalog starts with (publishing/service.py's if not given).
+    `sharing_relays`: the relays a new sharing database starts with (publishing/sharing.py's if not given).
     `sharing`: card sharing as the tests make it (BitTorrent on 127.0.0.1 only); made here if not given, with
     the publisher key in the settings folder's certificates/ (publishing/identity.py).
     `updates`: whether a newer version is out (updates.py), for the notice above every page; made here if not
@@ -107,7 +107,9 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     if shared.sharing is not None:  # (shared cards downloaded become characters, as the Import button does)
         shared.sharing.importer = characters.import_shared
         try:
-            shared.sharing.share_downloads = settings_store.load().sharing.share_downloads
+            chosen = settings_store.load()
+            shared.sharing.share_downloads = chosen.sharing.share_downloads
+            shared.sharing.filters = filters_of(chosen)  # (which pictures are downloaded: those shown)
         except ValueError:  # (a damaged settings file: the Settings page says so)
             pass
     set_up_presets(data_dir, settings_store)  # the first time: the instructions from Settings become a prompt
@@ -135,7 +137,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     app.on_shutdown(local_models.stop_all)  # (llama.cpp's servers)
     app.on_shutdown(vectors.stop)
     if shared.sharing is not None:
-        app.on_startup(shared.sharing.resume_sharing)  # the files of the cards published from here, shared again
+        app.on_startup(shared.sharing.resume)  # catalogs and card files shared again; what's due, done as it comes
         app.on_shutdown(shared.sharing.close)
     app.on_shutdown(settings_store.flush)
     app.on_shutdown(conversation_store.memories.flush)
@@ -209,7 +211,9 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
             '/characters/{item_id}': characters.view_page,
             '/characters/{item_id}/edit': characters.edit_page,
             '/shared': shared.list_page,
-            '/shared/{event_id}': shared.card_page,
+            '/shared/cards': shared.cards_page,
+            '/shared/publisher/{key}': shared.publisher_page,
+            '/shared/card/{key}/{uuid}': shared.card_page,
             '/published': shared.published_page,
             '/conversations': conversations.list_page,
             '/conversations/{conversation_id}': conversations.chat_page,
@@ -227,15 +231,15 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
 
 def _sharing(data_dir: str | Path, settings: SettingsStore, relays: Iterable[str] | None, *,
              key_folder: Path) -> SharingSection:
-    """Card sharing (publishing/service.py), or why it can't run here: a missing library, a damaged catalog.
+    """Card sharing (publishing/sharing.py), or why it can't run here: a missing library, a damaged database.
     The publisher key: in `key_folder`'s certificates/ (the settings folder's, with HTTPS's own key)."""
     if problem := sharing_problem():
         from ..publishing import sentence
         return SharingSection(None, settings, problem=sentence(problem))
-    from ..publishing.catalog import CatalogError
     from ..publishing.identity import key_path
     from ..publishing.seeder import TorrentSession
-    from ..publishing.service import DEFAULT_RELAYS, Sharing
+    from ..publishing.sharing import DEFAULT_RELAYS, Sharing
+    from ..publishing.store import StoreError
     try:
         chosen = settings.load().sharing
     except ValueError:  # (a damaged settings file: the Settings page says so)
@@ -244,5 +248,5 @@ def _sharing(data_dir: str | Path, settings: SettingsStore, relays: Iterable[str
         session = TorrentSession(port=chosen.port, port_mapping=chosen.port_mapping)
         return SharingSection(Sharing(data_dir, key_file=key_path(key_folder), session=session,
                                       default_relays=DEFAULT_RELAYS if relays is None else relays), settings)
-    except CatalogError as e:
+    except StoreError as e:
         return SharingSection(None, settings, problem=str(e))

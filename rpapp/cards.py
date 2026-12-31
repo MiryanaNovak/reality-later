@@ -87,7 +87,7 @@ from .characters import Character, CharacterStore, new_character
 from .descriptions import MAX_SUMMARY_BYTES, clip, first_sentence, inlined_pictures, with_stored_pictures
 from .fields import from_card, to_card
 from .lorebooks import AT_DEPTH, LoreBook, LoreEntry, new_lore_book
-from .publishing.announcements import normalize_tags
+from .publishing.catalog_format import normalize_tags
 from .storage import JsonStore
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
@@ -97,7 +97,7 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 SHARED_EXTENSION = 'reality_later'  # data.extensions.reality_later: {"card_uuid": its UUID as a shared card,
                                     # "summary": its summary, "tracked": the fields its memory keeps}
 SHARED_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')  # (any version)
-# What a card file may unpack to: as much as a shared card's file may be (publishing/announcements.py's
+# What a card file may unpack to: as much as a shared card's file may be (publishing/catalog_format.py's
 # MAX_FILE_BYTES, 100 MiB), so that any card within the format is one this app reads.
 MAX_CARD_BYTES = 100 * 1024 * 1024     # a card's JSON (the biggest real ones, with large lore books, are a few MB)
 MAX_PICTURE_BYTES = 100 * 1024 * 1024  # a picture inside a CharX file
@@ -106,7 +106,7 @@ TEXT_CHUNKS = (b'tEXt', b'zTXt', b'iTXt')  # a PNG's: where a card keeps its dat
 TOO_BIG = 'This card is too big to be a real one: it unpacks to more than {}.'
 # Shared cards (publishing/): what a card file from someone else may be, for this computer to add it without
 # harm, and so what one published from here must be, for everyone to add it (check_shared_card). Its file's
-# size: the format's limit (publishing/announcements.py). Its picture's: a picture is decoded whole to be
+# size: the format's limit (publishing/catalog_format.py). Its picture's: a picture is decoded whole to be
 # stored (images.py), and a small file can hold a huge one (a plain color compresses to almost nothing): 50
 # megapixels take about 200 MB of memory once decoded. Real ones have far fewer: this app's own, 1 at most.
 MAX_PICTURE_PIXELS = 50_000_000
