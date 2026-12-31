@@ -1,10 +1,12 @@
 """A field of tags (a card's, a character's, those to hide), written one way as they're typed, with the tags to
-offer for what's typed under it (rpapp/tags.py): the app's own, with what each means, and those of the catalogs
-on this computer, with how many cards have them.
+offer for what's typed in a menu under it (rpapp/tags.py): the app's own, with what each means, and those of the
+catalogs on this computer, with how many cards have them.
 
 What's typed becomes a tag on Enter, a comma, or when the field is left (as keep_typed() in form.py), and is
-written as tags are (`Call of Duty` → `call-of-duty`). A tag offered is added by a tap; the field keeps its focus
-(the press is prevented: on a phone, the keyboard stays), so nothing half-typed is added with it."""
+written as tags are (`Call of Duty` → `call-of-duty`). The menu is drawn over the page (Quasar's QMenu, outside
+the dialog it's in), so a dialog doesn't grow and shrink as tags are offered; it doesn't take the focus, so
+typing goes on. A tag offered is added by a tap; the field keeps its focus (the press is prevented: on a phone,
+the keyboard stays), so nothing half-typed is added with it."""
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +23,9 @@ from .form import merged_values
 Local = Callable[[], Awaitable[list[tuple[str, int]]] | list[tuple[str, int]]]
 
 KEEP_FOCUS = '(e) => e.preventDefault()'  # (a press on a tag offered: the field keeps its focus)
+# The menu of tags offered: opened and closed by the app only (not by a click on the field), as wide as the field
+# at least, right under it, without taking the focus (or giving it back when it closes: it never had it).
+MENU = 'no-parent-event no-focus no-refocus fit anchor="bottom left" self="top left" :offset="[0, 2]"'
 
 
 class TagsField:
@@ -40,11 +45,12 @@ class TagsField:
         self._typed = ''
         self._last = list(normalize_tags(value, limit=limit))
         with ui.column().classes('w-full gap-0 tags-field'):
-            self.chips = ui.input_chips(label, value=list(self._last), new_value_mode='add-unique') \
-                .props('outlined dense clearable hide-bottom-space').classes('w-full').mark(marker)
-            if placeholder:
-                self.chips.props(f'placeholder="{placeholder}"')
-            self._offered = ui.element('div').classes('tag-suggestions w-full').mark(f'{marker}-suggestions')
+            with ui.element('div').classes('w-full'):  # (what the menu is placed under: the field alone)
+                self.chips = ui.input_chips(label, value=list(self._last), new_value_mode='add-unique') \
+                    .props('outlined dense clearable hide-bottom-space').classes('w-full').mark(marker)
+                if placeholder:
+                    self.chips.props(f'placeholder="{placeholder}"')
+                self._offered = ui.menu().props(MENU).classes('tag-suggestions').mark(f'{marker}-suggestions')
             if hint:
                 ui.label(hint).classes('tags-field-hint')
         self.chips.on('input-value', self._input)
@@ -98,6 +104,10 @@ class TagsField:
         text, self._typed = self._typed, ''
         if text.strip():
             self.chips.value = merged_values(self.chips.value, [text], ',')
+        self._close()
+
+    def _close(self) -> None:
+        self._offered.close()
         self._offered.clear()
 
     def _changed(self, e: Any) -> None:
@@ -116,11 +126,14 @@ class TagsField:
         self._typed = ''
         self.chips.run_method('updateInputValue', '')
         self.add(tag)
-        self._offered.clear()
+        self._close()
 
     async def _offer(self, typed: str) -> None:
         found = await self.suggestions(typed) if typed.strip() else []
         if typed != self._typed or self._offered.is_deleted:  # (typed on since, or gone)
+            return
+        if not found:
+            self._close()
             return
         self._offered.clear()
         with self._offered:
@@ -132,3 +145,4 @@ class TagsField:
                     ui.label(f'Did you mean {s.tag}?' if s.near else s.tag).classes('tag-suggestion-tag')
                     if about:
                         ui.label(about).classes('tag-suggestion-about')
+        self._offered.open()
