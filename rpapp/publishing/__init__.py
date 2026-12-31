@@ -16,6 +16,11 @@ Its modules:
     seeder.py         BitTorrent (libtorrent): sharing card files, and downloading them, checked
     service.py        all of it for the app: discovery and downloads in the background, publishing,
                       withdrawing, sharing
+    store.py          (catalogs) what's known of publishers: their notes, their catalogs and cards, follows,
+                      downloads; replaces catalog.py
+    sharing.py        (catalogs) all of it for the app: following, getting catalogs and keeping them current,
+                      sharing them in turn, downloading cards, publishing this computer's catalog; replaces
+                      service.py and discovery.py when the app switches to catalogs
 
 It needs coincurve (secp256k1's signatures): packages exist for Python 3.13 and earlier. Without it, the
 app works as before, and runtime_problem() says why sharing can't. Publishing and downloading need

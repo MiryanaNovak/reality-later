@@ -239,7 +239,7 @@ def build_catalog(nostr_secret: bytes, *, name: str, cards: Iterable[CardEntry],
     first. Rejected if what's left breaks a rule (a title too long, too many cards, catalog.json too big...)."""
     key = catalog_key(nostr_secret)
     publisher_key = nostr.public_key(nostr_secret)
-    entries = sorted((_tidy_entry(c) for c in cards), key=lambda c: (-c.published_at, c.uuid))
+    entries = sorted((tidy_entry(c) for c in cards), key=lambda c: (-c.published_at, c.uuid))
     publisher: dict[str, Any] = {'key': publisher_key, 'name': tidy(name).strip()}
     if about := tidy(about).strip():
         publisher['about'] = about
@@ -251,7 +251,8 @@ def build_catalog(nostr_secret: bytes, *, name: str, cards: Iterable[CardEntry],
                          now=seq if now is None else now)
 
 
-def _tidy_entry(card: CardEntry) -> CardEntry:
+def tidy_entry(card: CardEntry) -> CardEntry:
+    """A card as build_catalog() writes it: its text tidied, its tags normalized, its language two letters."""
     return CardEntry(
         uuid=card.uuid, title=tidy(card.title).strip(), published_name=tidy(card.published_name).strip(),
         published_at=card.published_at, rating=card.rating, spec=card.spec, sha256=card.sha256, size=card.size,

@@ -31,9 +31,30 @@ class FakeRelay:
         self._server.close()
         await self._server.wait_closed()
 
-    def add(self, *events: dict) -> None:
+    def add(self, *events: dict) -> bool:
+        """Keep these events. An addressable one (kinds 30000-39999) replaces its author's older one of the same
+        kind and d tag, and is dropped if theirs is newer (NIP-01): whether the last was kept."""
+        kept = True
         for event in events:
-            self.events[event['id']] = event
+            kept = True
+            if 30000 <= event.get('kind', 0) < 40000:
+                address = _address(event)
+                for other in [e for e in self.events.values() if _address(e) == address]:
+                    if (other['created_at'], [-b for b in bytes.fromhex(other['id'])]) >= \
+                            (event['created_at'], [-b for b in bytes.fromhex(event['id'])]):
+                        kept = False
+                    else:
+                        del self.events[other['id']]
+            if kept:
+                self.events[event['id']] = event
+        return kept
+
+    def forget(self, **matching) -> int:
+        """Drop the events with these fields (a relay losing them). How many went."""
+        gone = [i for i, e in self.events.items() if all(e.get(k) == v for k, v in matching.items())]
+        for event_id in gone:
+            del self.events[event_id]
+        return len(gone)
 
     def matching(self, flt: dict) -> list[dict]:
         found = [e for e in self.events.values() if _matches(e, flt, self.misbehave)]
@@ -72,9 +93,17 @@ class FakeRelay:
                 elif event['id'] in self.events:
                     await ws.send(json.dumps(['OK', event['id'], self.misbehave != 'duplicate_false',
                                               'duplicate: already have this event']))
-                else:
-                    self.add(event)
+                elif self.add(event):
                     await ws.send(json.dumps(['OK', event['id'], True, '']))
+                else:
+                    await ws.send(json.dumps(['OK', event['id'], False, 'duplicate: have a newer one']))
+
+
+def _address(event: dict) -> tuple | None:
+    if not 30000 <= event.get('kind', 0) < 40000:
+        return None
+    d = next((t[1] for t in event.get('tags', []) if len(t) > 1 and t[0] == 'd'), '')
+    return event['pubkey'], event['kind'], d
 
 
 def _matches(event: dict, flt: dict, misbehave: str | None) -> bool:

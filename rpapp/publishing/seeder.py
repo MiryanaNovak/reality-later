@@ -31,7 +31,7 @@ import errno
 import ipaddress
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +53,8 @@ POLL = 0.25           # seconds between two looks at a download
 FLUSH_TIMEOUT = 30.0  # seconds: a file downloaded, libtorrent says when all of it is written, by then at most
 DEFAULT_PORT = 6881   # BitTorrent's usual one; taken, the next ones are tried (unless a port is set)
 ROUTER_WAIT = 30.0    # seconds: the router hasn't answered by then, it's said
+DHT_TIMEOUT = 60.0    # seconds: a DHT item put or asked for, given up on by then
+DHT_POLL = 0.1        # seconds between two looks at what the DHT answered
 
 
 class FetchError(Exception):
@@ -159,6 +161,15 @@ class NetworkStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class DhtItem:
+    """A signed item found in the DHT (BEP 44)."""
+    value: object           # as libtorrent gives it: a string's bytes, or what it decoded (a dictionary...)
+    seq: int                # its BEP 44 sequence number
+    signature: bytes
+    authoritative: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class TorrentStatus:
     infohash: str
     state: str                # 'seeding', 'checking', 'downloading', 'error'...
@@ -197,6 +208,7 @@ class TorrentSession:
         self._errors: dict[str, tuple[str, str]] = {}  # infohash → what went wrong with it: (alert, message)
         self._peers_seen: dict[str, list[PeerEvent]] = {}  # infohash → who was found, of the files being downloaded
         self._flushed: set[str] = set()  # infohashes whose files libtorrent said are all written (flush_cache)
+        self._wanted_later: dict[str, set[str]] = {}  # infohash → files wanted once its description comes
         # How others reach this computer (network()), from libtorrent's alerts
         # (TCP or UDP, IP version 4 or 6) → port; IP version → why TCP can't listen. IPv4 is what counts: most
         # peers have it, and an IPv6 that works doesn't make up for it (nor does one that fails matter much)
@@ -204,6 +216,9 @@ class TorrentSession:
         self._listen_errors: dict[int, str] = {}
         self._mapped: dict[tuple[str, str], int] = {}  # (UPnP or NAT-PMP, TCP or UDP) → port on the internet side
         self._mapping_errors: dict[str, str] = {}      # UPnP or NAT-PMP → what went wrong
+        self._dht_puts: dict[bytes, int] = {}  # public key + salt → how many nodes took the last put
+        self._dht_items: dict[bytes, list] = {}  # public key + salt → what the gets under way found (alerts)
+        self._dht_locks: dict[bytes, asyncio.Lock] = {}
         self._asking_since: float | None = None
         self._external = ''
         self._reached: tuple[float, str] | None = None  # (when, IPv4 or IPv6)
@@ -220,7 +235,8 @@ class TorrentSession:
             settings = dict(self.settings)
             settings['alert_mask'] = (category.error_notification | category.status_notification
                                       | category.port_mapping_notification | category.peer_notification
-                                      | category.connect_notification | category.storage_notification)
+                                      | category.connect_notification | category.storage_notification
+                                      | category.dht_notification)
             self._session = lt.session(settings)
             self._asking_since = time.time() if settings['enable_upnp'] or settings['enable_natpmp'] else None
 
@@ -381,6 +397,193 @@ class TorrentSession:
     def fetching(self) -> tuple[str, ...]:
         return tuple(self._fetching)
 
+    # --- torrents of several files, some of them chosen: catalogs ----------------------------------------
+
+    def add_partial(self, folder: Path, *, infohash: str = '', metainfo: bytes | None = None,
+                    info: bytes | None = None, want: Iterable[str] = (), trackers: tuple[str, ...] = (),
+                    seed_mode: bool = False) -> str:
+        """Share a torrent of several files (a catalog), and download those of its files `want` names (their
+        paths in it, after its folder: 'catalog.json', 'pictures/<sha256>.webp'). From its .torrent
+        (`metainfo`), its info dictionary (`info`: one downloaded before), or its infohash alone (then its
+        description comes from the peers first: torrent_files() says when it's there). Files on disk in
+        `folder` are checked, and shared if they're right (`seed_mode`: all of them there and right, not
+        checked: one made here). Its v1 infohash; added already: nothing more."""
+        import libtorrent as lt
+        self.start()
+        if metainfo is not None or info is not None:
+            params = lt.add_torrent_params()
+            params.ti = lt.torrent_info(lt.bdecode(metainfo if metainfo is not None else b'd4:info' + info + b'e'))
+            infohash = str(params.ti.info_hashes().v1)
+        else:
+            params = lt.parse_magnet_uri(f'magnet:?xt=urn:btih:{infohash}')
+            params.flags |= lt.torrent_flags.default_dont_download
+        if infohash in self._handles:
+            return infohash
+        params.save_path = str(folder)
+        params.trackers = list(dict.fromkeys([*trackers, *self.trackers]))
+        # (started now, not queued behind others: libtorrent's queue unpauses torrents when it sees fit)
+        params.flags &= ~lt.torrent_flags.auto_managed & ~lt.torrent_flags.paused
+        if seed_mode:
+            params.flags |= lt.torrent_flags.seed_mode
+        elif params.ti is not None:
+            wanted = set(want)
+            layout = params.ti.layout()
+            params.file_priorities = [4 if _inner_path(layout.file_path(i)) in wanted else 0
+                                      for i in range(layout.num_files())]
+        folder.mkdir(parents=True, exist_ok=True)
+        handle = self._session.add_torrent(params)
+        self._handles[infohash] = handle
+        self._errors.pop(infohash, None)
+        for peer in self.peers:
+            handle.connect_peer(peer)
+        if params.ti is None and want:
+            self._wanted_later[infohash] = set(want)
+        return infohash
+
+    def torrent_files(self, infohash: str) -> list[tuple[str, int]] | None:
+        """A torrent's files (their paths after its folder, and sizes; padding files left out), once its
+        description is known; None until then."""
+        self._read_alerts()
+        handle = self._handles.get(infohash)
+        if handle is None or not handle.status().has_metadata:
+            return None
+        import libtorrent as lt
+        layout = handle.torrent_file().layout()
+        return [(_inner_path(layout.file_path(i)), layout.file_size(i)) for i in range(layout.num_files())
+                if not layout.file_flags(i) & lt.file_storage.flag_pad_file]
+
+    def torrent_name(self, infohash: str) -> str | None:
+        handle = self._handles.get(infohash)
+        if handle is None or not handle.status().has_metadata:
+            return None
+        return handle.torrent_file().name()
+
+    def want_files(self, infohash: str, paths: Iterable[str]) -> None:
+        """Download these files of a torrent too (those wanted before still are)."""
+        handle = self._handles.get(infohash)
+        if handle is None:
+            return
+        wanted = set(paths)
+        if not handle.status().has_metadata:
+            self._wanted_later.setdefault(infohash, set()).update(wanted)
+            return
+        layout = handle.torrent_file().layout()
+        priorities = list(handle.get_file_priorities())
+        changed = False
+        for i in range(layout.num_files()):
+            if _inner_path(layout.file_path(i)) in wanted and priorities[i] == 0:
+                priorities[i], changed = 4, True
+        if changed:
+            handle.prioritize_files(priorities)
+
+    def completed_files(self, infohash: str) -> set[str]:
+        """The files of a torrent all here, and checked."""
+        handle = self._handles.get(infohash)
+        if handle is None or not handle.status().has_metadata:
+            return set()
+        import libtorrent as lt
+        layout = handle.torrent_file().layout()
+        progress = handle.file_progress()
+        return {_inner_path(layout.file_path(i)) for i in range(layout.num_files())
+                if progress[i] == layout.file_size(i) and not layout.file_flags(i) & lt.file_storage.flag_pad_file}
+
+    def recheck(self, infohash: str) -> None:
+        """Check a torrent's files on disk again (some were put there since it was added)."""
+        handle = self._handles.get(infohash)
+        if handle is not None:
+            handle.force_recheck()
+
+    def info_section(self, infohash: str) -> bytes | None:
+        """A torrent's info dictionary, bencoded (its description), once known."""
+        handle = self._handles.get(infohash)
+        if handle is None or not handle.status().has_metadata:
+            return None
+        return bytes(handle.torrent_file().info_section())
+
+    def torrent_error(self, infohash: str) -> str:
+        """What went wrong with a torrent shared ('' if nothing)."""
+        self._read_alerts()
+        handle = self._handles.get(infohash)
+        what, error = self._errors.get(infohash, ('', ''))
+        if what == 'hash_failed':  # (a peer sent a damaged piece: it's asked for again, elsewhere)
+            error = ''
+        if not error and handle is not None:
+            s = handle.status()
+            if s.errc.value():
+                error = str(s.errc.message())
+        return error
+
+    async def remove(self, infohash: str, *, delete_files: bool = False) -> None:
+        """No longer share a torrent (and delete its files, if asked), and wait until it's gone."""
+        handle = self._handles.pop(infohash, None)
+        self._wanted_later.pop(infohash, None)
+        if handle is not None:
+            await self._remove(infohash, handle, delete=delete_files)
+
+    def _metadata_came(self) -> None:
+        """Files wanted before a torrent's description came: asked for now that it's here."""
+        for infohash in [i for i in self._wanted_later if (h := self._handles.get(i)) and h.status().has_metadata]:
+            self.want_files(infohash, self._wanted_later.pop(infohash))
+
+    # --- the DHT: signed items (BEP 44) ---------------------------------------------------------------
+
+    async def put_item(self, secret: bytes, public_key: bytes, value: bytes, salt: bytes, *,
+                       timeout: float = DHT_TIMEOUT) -> int:
+        """Put a signed item in the DHT (libtorrent signs it with `secret`, its 64-byte form, and chooses its
+        sequence number): how many DHT nodes took it (0: none, or no answer within `timeout` seconds)."""
+        self.start()
+        key = public_key + salt
+        async with self._dht_locks.setdefault(key, asyncio.Lock()):
+            self._read_alerts()
+            self._dht_puts.pop(key, None)
+            self._session.dht_put_mutable_item(secret, public_key, value, salt)
+            deadline = time.monotonic() + timeout
+            while key not in self._dht_puts and time.monotonic() < deadline:
+                await asyncio.sleep(DHT_POLL)
+                self._read_alerts()
+            return self._dht_puts.pop(key, 0)
+
+    async def get_item(self, public_key: bytes, salt: bytes, *, timeout: float = DHT_TIMEOUT) -> DhtItem | None:
+        """The newest signed item under this key and salt that DHT nodes have (None: none found within
+        `timeout` seconds). libtorrent checks its signature."""
+        self.start()
+        key = public_key + salt
+        async with self._dht_locks.setdefault(key, asyncio.Lock()):
+            self._read_alerts()
+            self._dht_items[key] = found = []
+            self._session.dht_get_mutable_item(public_key, salt)
+            deadline = time.monotonic() + timeout
+            try:
+                while time.monotonic() < deadline and not any(a.authoritative for a in found):
+                    await asyncio.sleep(DHT_POLL)
+                    self._read_alerts()
+            finally:
+                self._dht_items.pop(key, None)
+            items = [a for a in found if a.seq > 0 and a.value is not None]
+            return max(items, key=lambda a: a.seq) if items else None
+
+    @property
+    def dht(self) -> bool:
+        """Whether this session uses the DHT (not in the tests, unless they make one of their own)."""
+        return bool(self.settings['enable_dht'])
+
+    def add_dht_node(self, address: tuple[str, int]) -> None:
+        """A DHT node to start from (the tests: sessions on this computer, knowing only each other)."""
+        self.start()
+        self._session.add_dht_node(address)
+
+    def _dht_alert(self, what: str, alert) -> None:
+        try:
+            key = _bytes(alert.public_key if what == 'dht_put' else alert.key) + _bytes(alert.salt)
+        except (AttributeError, TypeError, ValueError):  # (an alert of another shape: not ours)
+            return
+        if what == 'dht_put':
+            self._dht_puts[key] = int(alert.num_success)
+        elif key in self._dht_items:
+            self._dht_items[key].append(DhtItem(value=alert.item, seq=int(alert.seq),
+                                                signature=_bytes(alert.signature),
+                                                authoritative=bool(alert.authoritative)))
+
     # --- how others reach this computer ----------------------------------------------------------------
 
     def network(self) -> NetworkStatus:
@@ -433,7 +636,8 @@ class TorrentSession:
         are others, and the DHT (logged only)."""
         if self._session is None:
             return
-        for alert in self._session.pop_alerts():
+        alerts = self._session.pop_alerts()
+        for alert in alerts:
             handle = getattr(alert, 'handle', None)
             what = alert.what()
             if what in NETWORK_ALERTS:
@@ -441,6 +645,9 @@ class TorrentSession:
                 continue
             if what in PEER_ALERTS and handle is not None:
                 self._peer_alert(what, alert, handle)
+                continue
+            if what in ('dht_put', 'dht_mutable_item'):
+                self._dht_alert(what, alert)
                 continue
             if what == 'cache_flushed' and handle is not None:  # (see _written)
                 try:
@@ -459,6 +666,8 @@ class TorrentSession:
                 continue
             self._errors[infohash] = (what, alert.message()[:300])
             log.warning('Sharing %s: %s', infohash, alert.message())
+        if self._wanted_later and any(a.what() == 'metadata_received' for a in alerts):
+            self._metadata_came()
 
     def _peer_alert(self, what: str, alert, handle) -> None:
         """Someone connected to, or gone, while a file is being downloaded: kept for what it says of them."""
@@ -589,6 +798,16 @@ def _error_text(error) -> str:
         return str(error.message())
     except Exception:  # (not an error code)
         return ''
+
+
+def _inner_path(path: str) -> str:
+    """A file's path in a torrent, after the torrent's folder: 'catalog/pictures/x.webp' → 'pictures/x.webp'."""
+    return path.replace('\\', '/').split('/', 1)[-1]
+
+
+def _bytes(value) -> bytes:
+    """What libtorrent's bindings give as bytes, or as text (some versions), as bytes."""
+    return value.encode('latin-1') if isinstance(value, str) else bytes(value)
 
 
 def _check(info, *, name: str, size: int) -> None:

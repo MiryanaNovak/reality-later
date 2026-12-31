@@ -147,10 +147,11 @@ def never_public(monkeypatch):
     for them all, so that a public relay's deliveries are only "held". Those that try the public path give
     their Sharing its own (public_publishing=True), with relays on 127.0.0.1."""
     try:
-        from rpapp.publishing import service
+        from rpapp.publishing import service, sharing
     except ImportError:  # (without card sharing's libraries: nothing publishes)
         return
     monkeypatch.setattr(service, 'PUBLIC_PUBLISHING', False)
+    monkeypatch.setattr(sharing, 'PUBLIC_PUBLISHING', False)
 
 
 @pytest.fixture(autouse=True)
