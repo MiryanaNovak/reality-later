@@ -18,6 +18,8 @@ from rpapp.publishing.store import (
     PublisherQuery,
     SharingStore,
     StoreError,
+    fits,
+    mentions,
     normalize_relay_url,
     search_words,
 )
@@ -231,3 +233,60 @@ def test_hidden_tags(store):
     assert [c.entry.title for c in store.cards(CardQuery(filters=shown))] == ['Reika Shichijo']
     assert store.publisher(P1, shown).shown == 1
     assert [r.shown for r in store.publishers(PublisherQuery(filters=shown))] == [1]
+
+
+def test_tags_are_matched_without_their_dashes(store):
+    """'sliceoflife', 'Slice of Life' or 'slice-of-life': one tag, to hide, filter by or search."""
+    held(store, 'example')  # (Hana: romance, slice-of-life)
+    titles = lambda **q: [c.entry.title for c in store.cards(CardQuery(**q))]
+    for hidden in ('sliceoflife', 'Slice of Life', 'SLICE_OF_LIFE'):
+        assert titles(filters=Filters(show_nsfw=True, hidden_tags=(hidden,))) == ['Reika Shichijo'], hidden
+    assert titles(filters=Filters(show_nsfw=True), tags=('sliceoflife',)) == ['Hana']
+    assert titles(filters=Filters(show_nsfw=True), text='sliceoflife') == ['Hana']  # (searched as one word too)
+    assert titles(filters=Filters(show_nsfw=True), text='slice') == ['Hana']
+    assert [r.publisher for r in store.publishers(PublisherQuery(filters=Filters(show_nsfw=True),
+                                                                 tag='SliceOfLife'))] == [P1]
+    assert ('slice-of-life', 1) in store.known_tags() and ('anime', 1) in store.known_tags()
+
+
+def test_words_hidden(store):
+    """Cards whose name or description mentions a word hidden, as whole words, whatever the case and accents."""
+    held(store, 'example')  # (Reika Shichijo; Hana, NSFW)
+    reika = catalog('example').cards[0]
+    shown = lambda *words: [c.entry.title for c in store.cards(CardQuery(filters=Filters(show_nsfw=True,
+                                                                                         hidden_words=words)))]
+    assert shown() == ['Reika Shichijo', 'Hana']
+    assert shown('HANA') == ['Reika Shichijo']
+    assert shown('reika shichijo') == ['Hana'] and shown('shichi') == ['Reika Shichijo', 'Hana']  # (whole words)
+    assert shown('', '  ') == ['Reika Shichijo', 'Hana']
+    hidden = Filters(show_nsfw=True, hidden_words=('hana',))
+    assert store.publisher(P1, hidden).shown == 1
+    assert [r.shown for r in store.publishers(PublisherQuery(filters=hidden))] == [1]
+    assert not fits(catalog('example').cards[1], hidden) and fits(reika, hidden)
+    assert mentions('Ghost', 'Simon Riley, from Call of Duty: MW2.', ['call of duty'])
+    assert not mentions('Ghost', 'A dutiful soldier.', ['duty'])
+    assert mentions('Café', '', ['CAFE'])
+
+
+def test_tags_matched_in_an_earlier_database(tmp_path):
+    """A database of the first version: its tags are given their keys as it's opened."""
+    import sqlite3
+
+    from rpapp.publishing.store import MIGRATIONS
+    made = SharingStore(':memory:')
+    held(made, 'example')
+    rows = {t: made._db.execute(f'SELECT {columns} FROM {t}').fetchall()
+            for t, columns in (('catalogs', '*'), ('cards', '*'), ('card_tags', 'publisher, uuid, tag'))}
+    made.close()
+    path = tmp_path / 'sharing.sqlite3'
+    db = sqlite3.connect(path, isolation_level=None)
+    db.executescript(f'BEGIN; {MIGRATIONS[0]}; PRAGMA user_version = 1; COMMIT;')  # (the first version's)
+    for table, values in rows.items():
+        db.executemany(f'INSERT INTO {table} VALUES ({",".join("?" * len(values[0]))})', [tuple(v) for v in values])
+    db.close()
+
+    store = SharingStore(path)
+    hidden = Filters(show_nsfw=True, hidden_tags=('sliceoflife',))
+    assert [c.entry.title for c in store.cards(CardQuery(filters=hidden))] == ['Reika Shichijo']
+    assert store._db.execute('PRAGMA user_version').fetchone()[0] == len(MIGRATIONS)
+    store.close()

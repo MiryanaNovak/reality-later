@@ -560,6 +560,17 @@ HEAD = f'''
   .wizard-list {{ list-style: disc; padding-left: 1.3em; margin: 0; }}
   .wizard-list li {{ margin: 4px 0; }}
   .publish-card {{ width: min(560px, calc(100vw - 24px)); max-height: 92vh; overflow-y: auto; }}
+  .tag-row-name {{ min-width: 4.5rem; font-size: 0.875rem; color: var(--muted); }}
+  .tags-field-hint {{ font-size: 12px; line-height: 1.25; color: var(--muted); padding: 4px 12px 0; }}
+  .tag-suggestions {{ display: flex; flex-direction: column; border: 1px solid var(--line); border-top: none;
+                      border-radius: 0 0 8px 8px; background: var(--surface); overflow: hidden; }}
+  .tag-suggestions:empty {{ display: none; }}
+  .tag-suggestion {{ padding: 6px 12px; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline;
+                     column-gap: 10px; border-top: 1px solid var(--line); }}
+  .tag-suggestion:first-child {{ border-top: none; }}
+  .tag-suggestion:hover {{ background: var(--tint); }}
+  .tag-suggestion-tag {{ font-weight: 500; }}
+  .tag-suggestion-about {{ font-size: 0.85em; color: var(--muted); }}
   .publish-thumb {{ width: 72px; height: 96px; object-fit: cover; border-radius: 8px; flex: none;
                    background: var(--tint); }}
   /* A line whose text changes in place (a character's "changed since" / "up to date"): the height of a dense

@@ -43,8 +43,8 @@ def test_defaults_file_and_lookup(tmp_path):
         'vectors': {'memories': False, 'lore': False, 'memory': True, 'model': 'all-minilm-l6-v2',
                     'source': 'huggingface',
                     'thresholds': {}, 'max_entries': 3},  # (vector search: off until it's turned on)
-        'sharing': {'show_nsfw': False, 'languages': [], 'hidden_tags': [], 'publisher_name': '', 'share_downloads': True,
-                    'port': None, 'port_mapping': True, 'publishing_accepted': 0},
+        'sharing': {'show_nsfw': False, 'languages': [], 'hidden_tags': [], 'hidden_words': [], 'publisher_name': '',
+                    'share_downloads': True, 'port': None, 'port_mapping': True, 'publishing_accepted': 0},
         'appearance': {'accent': 'jade'},
         'updates': {'notify': True},  # (told when a newer version is out: updates.py)
         'privacy': {'blur_away': True},  # (pictures blurred away from home: privacy.py)

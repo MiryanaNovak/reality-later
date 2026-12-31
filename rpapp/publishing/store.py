@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from .catalog_format import CardEntry, Catalog, CatalogNote
+from .catalog_format import CardEntry, Catalog, CatalogNote, tag_key
 from .nostr import Event, to_npub
 
 MIGRATIONS = [
@@ -166,6 +166,15 @@ MIGRATIONS = [
         name  TEXT PRIMARY KEY,            -- when things were last done: the pointer put, the note sent...
         value TEXT NOT NULL                -- JSON
     );
+    """,
+    # 2: tags matched by their key (catalog_format.tag_key(): 'callofduty' for 'call-of-duty' too)
+    """
+    ALTER TABLE card_tags ADD COLUMN key TEXT NOT NULL DEFAULT '';
+    UPDATE card_tags SET key = tag_key(tag);
+    CREATE INDEX card_tags_by_key ON card_tags (key);
+    ALTER TABLE note_tags ADD COLUMN key TEXT NOT NULL DEFAULT '';
+    UPDATE note_tags SET key = tag_key(tag);
+    CREATE INDEX note_tags_by_key ON note_tags (key);
     """,
 ]
 
@@ -315,10 +324,11 @@ class Source:
 @dataclass(frozen=True, slots=True)
 class Filters:
     """Which cards are shown: NSFW ones or not; those in these languages (and those of no language), or all;
-    not those with a tag hidden."""
+    not those with a tag hidden, nor those that mention words hidden."""
     show_nsfw: bool = False
     languages: tuple[str, ...] = ()
     hidden_tags: tuple[str, ...] = ()
+    hidden_words: tuple[str, ...] = ()   # nor those whose name or description mentions one (as whole words)
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +380,8 @@ class SharingStore:
             self._db.row_factory = sqlite3.Row
             self._db.execute('PRAGMA busy_timeout = 5000')
             self._db.execute('PRAGMA foreign_keys = ON')
+            self._db.create_function('tag_key', 1, tag_key, deterministic=True)
+            self._db.create_function('mentions', 3, _mentions_sql, deterministic=True)
             if self.path != ':memory:':
                 self._db.execute('PRAGMA journal_mode = WAL')
                 self._db.execute('PRAGMA synchronous = NORMAL')
@@ -465,11 +477,11 @@ class SharingStore:
                 'seq, sfw, nsfw, received_at, search) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 (note.publisher_key, note.event_id, note.created_at, note.event.to_json(), note.publisher_name,
                  note.about, note.catalog_key, note.infohash, note.seq, note.sfw, note.nsfw, _now(at),
-                 search_words(' '.join([note.publisher_name, *note.tags]))))
+                 search_words(' '.join([note.publisher_name, *_tag_words(note.tags)]))))
             self._db.executemany('INSERT INTO note_languages VALUES (?, ?, ?)',
                                  [(note.publisher_key, code, count) for code, count in note.languages])
-            self._db.executemany('INSERT INTO note_tags VALUES (?, ?, ?)',
-                                 [(note.publisher_key, tag, i) for i, tag in enumerate(note.tags)])
+            self._db.executemany('INSERT INTO note_tags (publisher, tag, position, key) VALUES (?, ?, ?, ?)',
+                                 [(note.publisher_key, tag, i, tag_key(tag)) for i, tag in enumerate(note.tags)])
             return True
 
     def note(self, publisher: str) -> NoteInfo | None:
@@ -562,7 +574,7 @@ class SharingStore:
                         updated.append(card.uuid)
                         updated_at = at
                 self._insert_card(catalog.publisher_key, card, added_at, updated_at)
-            search = search_words(' '.join([catalog.publisher_name, *(t for t, _ in catalog.tags())]))
+            search = search_words(' '.join([catalog.publisher_name, *_tag_words(t for t, _ in catalog.tags())]))
             self._db.execute('UPDATE catalogs SET seq = ?, infohash = ?, info = ?, name = ?, about = ?, received_at = ?, '
                              'search = ? WHERE publisher = ?',
                              (catalog.seq, infohash, info, catalog.publisher_name, catalog.about, at, search,
@@ -578,8 +590,9 @@ class SharingStore:
             (publisher, c.uuid, c.title, c.published_name, c.published_at, c.rating, c.spec, c.sha256, c.size,
              c.extension, c.infohash, c.description, json.dumps(list(c.tags)), c.language,
              json.dumps(list(c.trackers)), c.picture, added_at, updated_at,
-             search_words(' '.join([c.title, c.published_name, *c.tags]))))
-        self._db.executemany('INSERT INTO card_tags VALUES (?, ?, ?)', [(publisher, c.uuid, t) for t in c.tags])
+             search_words(' '.join([c.title, c.published_name, *_tag_words(c.tags)]))))
+        self._db.executemany('INSERT INTO card_tags (publisher, uuid, tag, key) VALUES (?, ?, ?, ?)',
+                             [(publisher, c.uuid, t, tag_key(t)) for t in c.tags])
 
     def set_checked(self, publisher: str, *, at: int | None = None) -> None:
         """Its DHT pointer was asked for."""
@@ -612,12 +625,14 @@ class SharingStore:
         followed)."""
         f = query.filters
         langs = list(f.languages)
-        hidden = list(f.hidden_tags)
+        hidden = _keys(f.hidden_tags)
         shown_held = (f'(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher'
                       f'{"" if f.show_nsfw else " AND k.rating = ?"}'
                       f'{f" AND (k.language IS NULL OR k.language IN ({_marks(langs)}))" if langs else ""}'
-                      f'{f" AND NOT EXISTS ({_HIDDEN} AND t.tag IN ({_marks(hidden)}))" if hidden else ""})')
-        args_held: list = ([] if f.show_nsfw else ['sfw']) + langs + hidden
+                      f'{f" AND NOT EXISTS ({_HIDDEN} AND t.key IN ({_marks(hidden)}))" if hidden else ""})')
+        if words := _phrases_arg(f.hidden_words):
+            shown_held = shown_held[:-1] + ' AND NOT mentions(k.title, k.description, ?))'
+        args_held: list = ([] if f.show_nsfw else ['sfw']) + langs + hidden + words
         by_rating = 'n.sfw + n.nsfw' if f.show_nsfw else 'n.sfw'
         if langs:
             in_langs = (f'(SELECT COALESCE(SUM(l.count), 0) FROM note_languages l WHERE l.publisher = p.publisher '
@@ -640,9 +655,9 @@ class SharingStore:
             where.append('(instr(COALESCE(c.search, \'\'), ?) > 0 OR instr(COALESCE(n.search, \'\'), ?) > 0)')
             args_where += [' ' + term, ' ' + term]
         if query.tag:
-            where.append('(p.publisher IN (SELECT publisher FROM note_tags WHERE tag = ?) '
-                         'OR p.publisher IN (SELECT publisher FROM card_tags WHERE tag = ?))')
-            args_where += [query.tag, query.tag]
+            where.append('(p.publisher IN (SELECT publisher FROM note_tags WHERE key = ?) '
+                         'OR p.publisher IN (SELECT publisher FROM card_tags WHERE key = ?))')
+            args_where += [tag_key(query.tag)] * 2
         sql = (f'SELECT p.publisher, CASE WHEN c.seq IS NOT NULL THEN {shown_held} ELSE {shown_note} END AS shown, '
                f'{new} AS new, MAX(COALESCE(n.created_at, 0), COALESCE(c.received_at, 0)) AS updated '
                f'FROM (SELECT publisher FROM notes UNION SELECT publisher FROM catalogs) p '
@@ -736,9 +751,12 @@ class SharingStore:
         if f.languages:
             where.append(f'(k.language IS NULL OR k.language IN ({_marks(f.languages)}))')
             args += list(f.languages)
-        if f.hidden_tags:
-            where.append(f'NOT EXISTS ({_HIDDEN} AND t.tag IN ({_marks(f.hidden_tags)}))')
-            args += list(f.hidden_tags)
+        if hidden := _keys(f.hidden_tags):
+            where.append(f'NOT EXISTS ({_HIDDEN} AND t.key IN ({_marks(hidden)}))')
+            args += hidden
+        if words := _phrases_arg(f.hidden_words):
+            where.append('NOT mentions(k.title, k.description, ?)')
+            args += words
         if query.publishers:
             where.append(f'k.publisher IN ({_marks(query.publishers)})')
             args += list(query.publishers)
@@ -749,8 +767,8 @@ class SharingStore:
             args.append(' ' + term)
         for tag in query.tags:
             where.append('EXISTS (SELECT 1 FROM card_tags t WHERE t.publisher = k.publisher AND t.uuid = k.uuid '
-                         'AND t.tag = ?)')
-            args.append(tag)
+                         'AND t.key = ?)')
+            args.append(tag_key(tag))
         if query.language:
             where.append('k.language = ?')
             args.append(query.language)
@@ -779,6 +797,19 @@ class SharingStore:
             for tag in row.entry.tags:
                 counted[tag] = counted.get(tag, 0) + 1
         return sorted(counted.items(), key=lambda item: (-item[1], item[0]))[:limit]
+
+    def known_tags(self, *, limit: int = 5000) -> list[tuple[str, int]]:
+        """The tags on this computer, for completing those typed: of the cards of the catalogs held, and of the
+        notes of publishers whose catalog isn't (not blocked publishers'), with how many cards have each (a note's
+        tag counts once), the most first."""
+        sql = ('SELECT tag, SUM(n) AS n FROM ('
+               'SELECT tag, COUNT(*) AS n FROM card_tags WHERE publisher NOT IN (SELECT publisher FROM blocked) '
+               'GROUP BY tag UNION ALL '
+               'SELECT tag, 1 FROM note_tags WHERE publisher NOT IN (SELECT publisher FROM blocked) '
+               'AND publisher NOT IN (SELECT publisher FROM catalogs WHERE seq IS NOT NULL)) '
+               'GROUP BY tag ORDER BY n DESC, tag LIMIT ?')
+        with self._lock:
+            return [(r[0], r[1]) for r in self._db.execute(sql, (limit,))]
 
     def pictures_in_use(self) -> set[str]:
         """The SHA-256 of the pictures any catalog held names."""
@@ -915,12 +946,31 @@ _CATALOG_COLUMNS = ('publisher, catalog_key, followed, followed_at, opened_at, l
 
 def fits(card: CardEntry, filters: Filters) -> bool:
     """Whether a card is shown: NSFW only if they are; in one of the languages, or of none, if any is chosen;
-    none of its tags hidden."""
+    none of its tags hidden (by tag_key(): hiding 'call-of-duty' hides 'callofduty'); none of the words hidden
+    in its name or description."""
     if card.rating == 'nsfw' and not filters.show_nsfw:
         return False
-    if filters.hidden_tags and set(card.tags) & set(filters.hidden_tags):
+    if filters.hidden_tags and {tag_key(t) for t in card.tags} & set(_keys(filters.hidden_tags)):
+        return False
+    if filters.hidden_words and mentions(card.title, card.description, filters.hidden_words):
         return False
     return not filters.languages or card.language is None or card.language in filters.languages
+
+
+def _keys(tags: Iterable[str]) -> list[str]:
+    """Tags as they're matched (tag_key()), each once, none empty."""
+    return list(dict.fromkeys(k for t in tags if (k := tag_key(t))))
+
+
+def _tag_words(tags: Iterable[str]) -> list[str]:
+    """Tags as they're searched: their words, and the tag without its dashes ('call-of-duty': call, of, duty and
+    callofduty), so that 'callofduty' typed finds it."""
+    out: list[str] = []
+    for tag in tags:
+        out.append(tag)
+        if '-' in tag:
+            out.append(tag.replace('-', ''))
+    return out
 
 
 def _entry(r: sqlite3.Row) -> CardEntry:
@@ -999,3 +1049,20 @@ def search_words(text: str | None) -> str:
 
 def search_terms(text: str | None) -> list[str]:
     return list(dict.fromkeys(search_words(text).split()))
+
+
+def mentions(title: str, description: str, phrases: Iterable[str]) -> bool:
+    """Whether a card's name or description mentions one of the phrases, as whole words, whatever their case
+    and accents: 'call of duty' in 'Ghost (Call of Duty: MW2)', not 'duty' in 'dutyful'."""
+    text = search_words(f'{title}\n{description}')
+    return any(words.strip() and words in text for words in map(search_words, phrases))
+
+
+def _mentions_sql(title: str | None, description: str | None, phrases: str) -> int:
+    return int(mentions(title or '', description or '', json.loads(phrases)))
+
+
+def _phrases_arg(phrases: Iterable[str]) -> list[str]:
+    """The words hidden, as mentions() takes them in SQL (one JSON argument; none: no argument)."""
+    phrases = [p for p in phrases if p.strip()]
+    return [json.dumps(phrases)] if phrases else []

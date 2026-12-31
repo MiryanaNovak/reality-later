@@ -16,7 +16,7 @@ pytest.importorskip('libtorrent', reason='libtorrent (sharing files) is installe
 
 from fake_relay import FakeRelay  # noqa: E402
 
-from rpapp.cards import read_card  # noqa: E402
+from rpapp.cards import card_data, card_png, read_card  # noqa: E402
 from rpapp.characters import CharacterStore, new_character  # noqa: E402
 from rpapp.publishing import catalog_format as cf  # noqa: E402
 from rpapp.publishing import identity, nostr  # noqa: E402
@@ -237,6 +237,57 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     await user.should_see('Published a new version of "Aria the Wanderer"', retries=SLOW)
     [newer] = sharing.store.catalog_cards(me)
     assert newer.uuid == p.uuid and newer.sha256 != p.sha256 and sharing.store.catalog(me).seq > seq
+
+
+async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
+    """Gender and POV a tap each, a franchise typed (a tag of the catalogs here offered, even mistyped), the tags
+    its summary mentions, Original character: all add to its one list of tags, which the taps follow."""
+    store, character = aria(tmp_path)
+    sharing.create_identity()
+    await sharing.publish(PublicationDraft(publisher_name='Marie', card_name='Ghost', card_tags=('call-of-duty',),
+                                           language='en'), card_png(card_data(new_character('Ghost')), None),
+                          card_uuid=str(uuids.uuid4()), new_catalog=True)
+    await open_publishing(user, character)
+    await through_the_wizard(user, make_key=False)
+    await user.should_see(marker='publish-tags-gender')
+    tags = user.find(marker='publish-tags').elements.pop()
+    female = user.find(marker='publish-tag-female').elements.pop()
+    female.selected = True  # (a tap)
+    user.find(marker='publish-tag-any-pov').elements.pop().selected = True
+    await until(lambda: tags.value == ['female', 'any-pov'])
+
+    franchise = user.find(marker='publish-franchise')
+    franchise.trigger('inputValue', 'calofduty')
+    await user.should_see('Did you mean call-of-duty?')
+    await user.should_see('1 card here')
+    user.find(marker='publish-franchise-suggestion-call-of-duty').click()
+    await until(lambda: tags.value == ['female', 'any-pov', 'call-of-duty'])
+    assert franchise.elements.pop().value == []  # (moved to the card's tags)
+    franchise.trigger('focusout')
+    await asyncio.sleep(0.2)
+    assert tags.value == ['female', 'any-pov', 'call-of-duty']  # (nothing half-typed added with it)
+
+    set_value(user, 'publish-description', 'A bard in a dark fantasy, a slow burn.')
+    user.find(marker='publish-description').trigger('blur')
+    await user.should_see(marker='publish-offered-dark-fantasy')
+    user.find(marker='publish-offered-dark-fantasy').click()
+    await until(lambda: 'dark-fantasy' in tags.value)
+    await user.should_not_see(marker='publish-offered-dark-fantasy')  # (taken)
+
+    original = user.find(marker='publish-tag-original').elements.pop()
+    original.selected = True
+    await until(lambda: 'original' in tags.value)
+    tags.set_value([t for t in tags.value if t not in ('original', 'female')])  # (taken away in the list)
+    await until(lambda: not original.selected and not female.selected)
+
+    user.find(marker='publish-publisher').type('Marie')
+    set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
+    user.find(marker='publish-confirm').click()
+    await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
+    published = next(c for c in sharing.store.catalog_cards(sharing.own_key()) if c.title == 'Aria the Wanderer')
+    assert published.tags == ('any-pov', 'call-of-duty', 'dark-fantasy')
+    assert store.get(character.id).tags == ['any-pov', 'call-of-duty', 'dark-fantasy']
 
 
 async def test_another_picture(user, tmp_path, sharing, relay):

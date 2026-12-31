@@ -188,13 +188,16 @@ def vectors(kept_pictures: dict[str, str]) -> dict:
     tolerant['comment'] = 'unknown fields are ignored, at every level'
     tolerant['publisher']['website'] = 'https://example.invalid'
     card = tolerant['cards'][0]
-    card.update(x_rating_reason='none', tags=['Slice of Life', '#Anime', 'anime', '', 'x' * 33, cf.FORMAT],
+    card.update(x_rating_reason='none', tags=['Slice of Life', '#Anime', 'anime', '', 'x' * 33, cf.FORMAT,
+                                              'Call_of_Duty!', 'callofduty', "Director's Cut", '--Sci--Fi--',
+                                              'Fallout 4', 'ゲーム', 'हिंदी कहानी', '!!!'],
                 language='fr-CA', trackers=['ftp://nope', TRACKER, '  ' + TRACKER, 'udp://two.example:80/announce'])
     card['file']['mime'] = 'image/png'
     tolerant['cards'][1].update(language=None, picture=None, description='')
     data = dump(tolerant)
     valid.append({'name': 'tolerant', 'about': 'Unknown fields at every level; tags to normalize (spaces, #, '
-                  'repeated, empty, too long, the marker); a language with a region; trackers to filter; null '
+                  'repeated, empty, too long, the marker, punctuation, apostrophes, the same but for its dashes, '
+                  'other alphabets); a language with a region; trackers to filter; null '
                   'language and picture; an empty description.', 'catalog_json': text(data),
                   'catalog_sig': sign(data), 'check': {'catalog_key': C1.hex, 'publisher_key': P1},
                   'expected': as_expected(cf.check_catalog(data, sign(data).encode(), now=NOW))})

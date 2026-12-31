@@ -28,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from .connections import Connection
 from .storage import JsonStore, StoredModel
@@ -149,6 +149,9 @@ class AppearanceSettings(BaseModel):
     accent: str = 'jade'  # one of ui/theme.py's ACCENTS (an unknown one shows as the default)
 
 
+MAX_HIDDEN = 200  # tags to hide, words to hide
+
+
 class SharingSettings(BaseModel):
     """Which shared cards to show, and how they're shared (see rpapp/publishing/ and ui/sharing_page.py). The relays
     are in the sharing database."""
@@ -158,11 +161,28 @@ class SharingSettings(BaseModel):
     languages: list[str] = Field(default_factory=list)       # Languages I read: cards in others aren't shown (those
     #                                                          of no language are); empty: all of them
     hidden_tags: list[str] = Field(default_factory=list)     # cards with any of these aren't shown
+    hidden_words: list[str] = Field(default_factory=list)    # nor those whose name or summary mentions one
     publisher_name: str = ''                                 # the name cards are published under (the last one)
     share_downloads: bool = True                             # the cards downloaded: shared in turn while the app runs
     port: int | None = Field(None, ge=1024, le=65535)        # BitTorrent's (None: 6881, or the next free one)
     port_mapping: bool = True                                # the router asked to open it (UPnP, NAT-PMP)
     publishing_accepted: int = 0     # the version of the notice before publishing agreed to (ui/sharing_page.py)
+
+    @field_validator('hidden_tags')
+    @classmethod
+    def _tags_written_one_way(cls, tags: list[str]) -> list[str]:
+        from .publishing.catalog_format import normalize_tags
+        return list(normalize_tags(tags, limit=MAX_HIDDEN))
+
+    @field_validator('hidden_words')
+    @classmethod
+    def _words_tidied(cls, words: list[str]) -> list[str]:
+        out: dict[str, str] = {}
+        for text in words:
+            text = ' '.join(text.split())
+            if text and text.casefold() not in out:
+                out[text.casefold()] = text
+        return list(out.values())[:MAX_HIDDEN]
 
 
 class UpdateSettings(BaseModel):

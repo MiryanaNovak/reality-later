@@ -13,7 +13,7 @@ pytest.importorskip('coincurve', reason='coincurve (sharing cards) is installed 
 pytest.importorskip('libtorrent', reason='libtorrent (sharing files) is installed for Python 3.13 and earlier')
 
 from fake_relay import FakeRelay  # noqa: E402
-from test_sharing import Apps, card, draft, noted  # noqa: E402
+from test_sharing import Apps, card, draft, noted, ready  # noqa: E402
 
 from rpapp.characters import CharacterStore  # noqa: E402
 from rpapp.publishing import catalog_format as cf  # noqa: E402
@@ -122,6 +122,10 @@ async def test_a_card_downloaded_and_its_new_version(user, marie, tom, tmp_path)
     await user.open(f'/shared/card/{marie.own_key()}/{aria.entry.uuid}')
     await user.should_see('Add it to your characters', retries=SLOW)
     await user.should_see(marker='card-picture', retries=SLOW)
+    [chip] = user.find(marker='card-tag-fantasy').elements
+    hints = [t.text for t in chip.parent_slot.parent.descendants()
+             if isinstance(t, ui.tooltip) and t.props.get('target') == f'#{chip.html_id}']
+    assert hints == ['Magic, other worlds, mythical creatures']  # (what the app's own tag means)
     user.find(marker='card-add').click()
     await user.should_see('Added as', retries=SLOW)
     characters = CharacterStore(tmp_path / 'tom').list()
@@ -204,6 +208,31 @@ async def test_the_settings_choose_what_shows(user, marie, tom, tmp_path):
     await user.should_see('Hana', retries=SLOW)
     await user.should_not_see('Aria the Wanderer')
     await user.should_see('1 more card hidden by your settings', retries=SLOW)
+
+
+async def test_hidden_tags_and_words(user, marie, tom, tmp_path):
+    """Tags to hide, however they're written (by them, by you); words hidden in a card's name or summary, for the
+    cards not tagged."""
+    await publish(marie, 'Ghost', card_tags=('call-of-duty', 'male'))
+    await publish(marie, 'Price', card_description='A captain, from Call of Duty.', card_tags=())
+    await publish(marie, 'Aria the Wanderer', card_description='A wandering bard.')
+    await tom.refresh_notes()
+    await ready(await tom.follow(marie.own_key()))
+    await user.open('/settings')
+    await user.should_see(marker='sharing-hidden-tags', retries=SLOW)
+    hidden = user.find(marker='sharing-hidden-tags')
+    hidden.trigger('inputValue', 'CallOfDuty')
+    await user.should_see(marker='sharing-hidden-tags-suggestion-call-of-duty')  # (theirs, but for its dashes)
+    hidden.trigger('focusout')  # (kept as typed: it hides theirs all the same)
+    await wait_for(lambda: SettingsStore(tmp_path / 'tom').load().sharing.hidden_tags == ['callofduty'])
+    await wait_for(lambda: tom.filters.hidden_tags == ('callofduty',))
+    set_value(user, 'sharing-hidden-words', ['call of duty'])
+    await wait_for(lambda: tom.filters.hidden_words == ('call of duty',))
+    await user.open('/shared/cards')
+    await user.should_see('Aria the Wanderer', retries=SLOW)
+    await user.should_not_see('Ghost')
+    await user.should_not_see('Price')
+    await user.should_see('1 tag hidden · 1 word hidden')
 
 
 async def test_nobody_shares_their_catalog(user, marie, tom, apps):

@@ -53,7 +53,8 @@ from ..reformat import KINDS, Kind, default_rules, to_reformat
 from ..safe_html import description_html
 from ..storage import JsonStore
 from .collection_page import safe_file_name
-from .form import Form, keep_typed, merged_values, text_stats
+from .form import Form, merged_values, text_stats
+from .tags_field import TagsField
 from .list_view import Link, Row, initials, plural
 from .chat_page import MARKDOWN as CHAT_MARKDOWN
 from .chat_page import message_html
@@ -411,15 +412,13 @@ class CharactersSection(ProfileSection[Character]):
 
     def identity_fields(self, character: Character, form: Form) -> None:
         def put(values: list[str] | None) -> None:
-            character.tags = merged_values([], values or [], ',')  # ("fantasy, elf": two, whichever event came first)
-            if list(tags.value or []) != character.tags:  # as they're kept: lowercase, - for spaces
-                tags.value = list(character.tags)
+            character.tags = merged_values([], values or [], ',')  # ("fantasy, elf": two, whichever event first)
 
-        tags = form.bind(keep_typed(ui.input_chips('Tags', new_value_mode='add-unique'), split=','),
-                         get=lambda: list(character.tags), set=put,
-                         hint=f'Only for you, and in its card: Enter after each, or commas between them. '
-                              f'{MAX_CARD_TAGS} at most, e.g. fantasy, romance, slow-burn.')
-        tags.props('clearable').mark('character-tags')
+        local = self.sharing.local_tags if self.sharing is not None else None
+        field = TagsField('Tags', character.tags, local=local, marker='character-tags',
+                          hint=f'Only for you, and in its card: Enter after each, or commas between them. '
+                               f'{MAX_CARD_TAGS} at most, e.g. fantasy, romance, slow-burn.')
+        form.bind(field.chips, get=lambda: list(character.tags), set=put)
 
     def panels(self, character: Character, form: Form) -> None:
         with self.part('summary', 'Summary', short='A sentence or two, on its card', audience='you',

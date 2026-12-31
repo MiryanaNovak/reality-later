@@ -48,6 +48,7 @@ from fastapi.responses import FileResponse
 from nicegui import app, ui
 
 from ..cards import SafeguardError, check_shared_card, megabytes, png_text_chunks
+from .. import tags as known_tags
 from ..publishing import catalog_format as cf
 from ..publishing import runtime_problem, sentence
 from ..publishing.catalog_format import CardEntry, Rejected
@@ -58,9 +59,10 @@ from ..publishing.sharing import (DEFAULT_RELAYS, RETRY_AFTER, CatalogGet, NoCat
                                   Sharing, SharingError, torrent_problem)
 from ..publishing.store import (CardQuery, CardRow, Delivery, Filters, PublisherQuery, PublisherRow,
                                 normalize_relay_url)
-from ..settings import Settings, SettingsStore
-from .form import Form, keep_typed
+from ..settings import MAX_HIDDEN, Settings, SettingsStore
+from .form import Form
 from .list_view import Link, Row, plural, render_card, render_row
+from .tags_field import TagsField
 from .widgets import Dialog, browser_languages, confirm, file_picker, not_found, page_bar, panel, time_ago
 
 if TYPE_CHECKING:
@@ -172,6 +174,16 @@ def thumbnail_url(data: bytes) -> str | None:
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError, ValueError):
         return None
     return 'data:image/webp;base64,' + base64.b64encode(out.getvalue()).decode()
+
+
+def tag_chip(tag: str, *, marker: str) -> ui.chip:
+    """A card's tag, leading to the publishers who use it; what it means (if it's one of the app's own) on hover
+    or a long press."""
+    chip = ui.chip(f'#{tag}', on_click=lambda: ui.navigate.to(f'/shared?tag={tag}')) \
+        .props('outline dense clickable').mark(marker)
+    if meaning := known_tags.hint(tag):
+        chip.tooltip(meaning)
+    return chip
 
 
 def retry_at(d: Delivery) -> float | None:
@@ -346,7 +358,8 @@ async def changed_since(character: Character, entry: CardEntry, source: Source |
 def filters_of(settings: Settings) -> Filters:
     """Which cards are shown, as Settings › Sharing cards says."""
     s = settings.sharing
-    return Filters(show_nsfw=s.show_nsfw, languages=tuple(s.languages), hidden_tags=tuple(s.hidden_tags))
+    return Filters(show_nsfw=s.show_nsfw, languages=tuple(s.languages), hidden_tags=tuple(s.hidden_tags),
+                   hidden_words=tuple(s.hidden_words))
 
 
 def _serve_picture(name: str) -> FileResponse:
@@ -381,6 +394,12 @@ class SharingSection:
 
     def filters(self) -> Filters:
         return filters_of(self._settings())
+
+    async def local_tags(self) -> list[tuple[str, int]]:
+        """The tags of the catalogs on this computer, with how many cards have each: offered as tags are typed."""
+        if self.sharing is None:
+            return []
+        return await self.sharing.call(self.sharing.store.known_tags)
 
     def picture_url(self, sha256: str | None) -> str:
         """A card's picture, as the browser gets it ('' while it isn't here: still downloading, or none)."""
@@ -646,8 +665,7 @@ class SharingSection:
             if row.tags:
                 with ui.row().classes('gap-1'):
                     for t in row.tags[:30]:
-                        ui.chip(f'#{t}', on_click=lambda t=t: ui.navigate.to(f'/shared?tag={t}')) \
-                            .props('outline dense clickable').mark(f'publisher-tag-{t}')
+                        tag_chip(t, marker=f'publisher-tag-{t}')
             if row.note is not None:
                 counts = f'{plural(row.note.sfw + row.note.nsfw, "card")} ({row.note.sfw} SFW, {row.note.nsfw} NSFW)'
                 if row.note.languages:
@@ -898,8 +916,7 @@ class SharingSection:
             if e.tags:
                 with ui.row().classes('gap-1'):
                     for t in e.tags:
-                        ui.chip(f'#{t}', on_click=lambda t=t: ui.navigate.to(f'/shared?tag={t}')) \
-                            .props('outline dense clickable').mark(f'card-tag-{t}')
+                        tag_chip(t, marker=f'card-tag-{t}')
 
         with panel('Details'):
             with ui.element('div').classes('field-grid text-sm').mark('card-details'):
@@ -1268,6 +1285,97 @@ class SharingSection:
 
     # --- on a character's page --------------------------------------------------------------------
 
+    async def _card_tags(self, initial: list[str], texts: Callable[[], tuple[str, str]], *,
+                         watch: Iterable[ui.element] = ()) -> TagsField:
+        """The tags of a card to publish, asked by category, none required: its gender and POV (the app's own
+        tags, a tap each), its franchise (or Original character) and the character's name (typed, the tags of
+        the catalogs here offered), the tags its name and summary mention (`texts`, again when those in `watch`
+        are left), then all its tags, in the field returned. The rows only add to that field (and take away:
+        a tap again), so a card's tags stay one list, as its catalog holds them."""
+        known = await self.local_tags()
+        initial_keys = {cf.tag_key(t) for t in initial}
+        toggles: dict[str, ui.chip] = {}
+
+        def paint(chip: ui.chip) -> None:  # (filled when chosen: Quasar's own outline wins over any style)
+            if chip.selected:
+                chip.props(remove='outline').props('text-color=white')
+            else:
+                chip.props(remove='text-color').props('outline')
+
+        async def changed(_: list[str]) -> None:
+            for tag, chip in toggles.items():
+                if chip.selected != main.has(tag):
+                    chip.selected = main.has(tag)
+                    paint(chip)
+            offered.refresh()
+
+        def toggled(chip: ui.chip, tag: str) -> None:
+            paint(chip)
+            if chip.selected and not main.has(tag):
+                main.add(tag)
+            elif not chip.selected and main.has(tag):
+                main.remove(tag)
+
+        def toggle(tag: str, label: str, about: str) -> None:
+            chip = ui.chip(label, selectable=True, selected=cf.tag_key(tag) in initial_keys,
+                           on_selection_change=lambda e, t=tag: toggled(e.sender, t)) \
+                .props('dense').classes('tag-toggle').mark(f'publish-tag-{tag}')
+            paint(chip)
+            if about:
+                chip.tooltip(about)
+            toggles[tag] = chip
+
+        def adder(label: str, marker: str, placeholder: str) -> TagsField:
+            async def moved(tags: list[str]) -> None:
+                if tags:
+                    for tag in tags:
+                        main.add(tag)
+                    field.set_value([])
+            field = TagsField(label, local=lambda: known, on_change=moved, marker=marker, placeholder=placeholder,
+                              taken=lambda: main.value)
+            return field
+
+        with ui.column().classes('w-full gap-2 publish-tags').mark('publish-tag-rows'):
+            ui.label('Tags').classes('text-sm muted')
+            ui.label('They let people find your card, and hide it when it isn\'t for them. None is required: '
+                     'add those that fit.').classes('text-sm muted -mt-2')
+            for category_id in ('gender', 'pov'):
+                category = known_tags.category(category_id)
+                with ui.row().classes('w-full items-start no-wrap gap-2').mark(f'publish-tags-{category_id}'):
+                    ui.label(category.name).classes('tag-row-name pt-1')
+                    with ui.row().classes('gap-1 min-w-0'):
+                        for k in category.tags:
+                            toggle(k.tag, k.tag, k.hint)
+            adder('Franchise', 'publish-franchise', 'Its game, show, book…: call of duty')
+            with ui.row().classes('w-full items-center gap-2 -mt-1'):
+                original = known_tags.known('original')
+                toggle('original', 'Original character', original.hint if original else '')
+                ui.label('if it\'s from none').classes('text-sm muted')
+            adder('Character', 'publish-character-name', 'Who it is, if it\'s from one: simon ghost riley')
+
+            @ui.refreshable
+            def offered() -> None:
+                found = known_tags.in_text(*texts(), local=known, taken=main.value)
+                if not found:
+                    return
+                with ui.row().classes('w-full items-center gap-1').mark('publish-tags-offered'):
+                    ui.label('Its name and summary mention:').classes('text-sm muted mr-1')
+                    for s in found:
+                        chip = ui.chip(s.tag, icon='add', on_click=lambda t=s.tag: main.add(t)) \
+                            .props('dense outline clickable').mark(f'publish-offered-{s.tag}')
+                        if s.hint:
+                            chip.tooltip(s.hint)
+
+            offered_here = ui.element('div').classes('w-full')
+            main = TagsField('All its tags', initial, local=lambda: known, on_change=changed, marker='publish-tags',
+                             hint=f'Enter after each, or commas between them: {cf.MAX_CARD_TAGS} at most. The '
+                                  f'character\'s tags too.')
+            with offered_here:
+                offered()
+        for element in watch:
+            element.on('blur', offered.refresh)
+        return main
+
     async def character_note(self, character: Character, *, fingerprint: Callable[[Character], str] | None = None,
                              export: Callable[[Character], bytes] | None = None,
                              publish: Callable[[], object] | None = None) -> None:
@@ -1626,11 +1734,10 @@ class SharingSection:
                 .mark('publish-description')
             ui.label('What people read before downloading it: the character\'s summary (changed here, it\'s changed '
                      'there too).').classes('text-sm muted -mt-3')
-            fields['tags'] = keep_typed(ui.input_chips(
-                'Tags', value=list(character.tags) or (list(last.tags) if last else []), new_value_mode='add-unique'),
-                split=',').props('outlined dense clearable hide-bottom-space').classes('w-full').mark('publish-tags')
-            ui.label(f'Press Enter after each, or separate them with commas: {cf.MAX_CARD_TAGS} at most, e.g. '
-                     f'fantasy, romance, sci-fi. The character\'s tags.').classes('text-sm muted -mt-3')
+            tags = await self._card_tags(list(character.tags) or (list(last.tags) if last else []),
+                                         lambda: (fields['name'].value or '', fields['description'].value or ''),
+                                         watch=(fields['name'], fields['description']))
+            fields['tags'] = tags.chips
             with ui.row().classes('w-full items-center gap-x-6 gap-y-1'):
                 with ui.column().classes('gap-0'):
                     ui.label('Rated').classes('text-sm muted')
@@ -1978,19 +2085,31 @@ class SharingSection:
                            with_input=True) \
             .props('outlined dense use-chips clearable').classes('w-full').mark('sharing-languages')
 
-        async def languages_changed(e) -> None:
-            settings.sharing.languages = list(e.value or [])
+        async def saved() -> None:
             if form.on_change is not None:
                 result = form.on_change()
                 if asyncio.iscoroutine(result):
                     await result
+
+        async def languages_changed(e) -> None:
+            settings.sharing.languages = list(e.value or [])
+            await saved()
             await filters_changed()
         chosen.on_value_change(languages_changed)
         ui.label('Only cards in these languages are shown (and those whose language isn\'t said). None chosen: all of '
                  'them.').classes('text-sm muted -mt-3')
-        form.chips(settings.sharing, 'hidden_tags', 'Tags to hide', split=',',
-                   hint='Cards with any of these tags aren\'t shown. Press Enter after each, or separate them with '
-                        'commas.').mark('sharing-hidden-tags').on_value_change(filters_changed)
+        async def hidden_tags_changed(tags: list[str]) -> None:
+            settings.sharing.hidden_tags = tags
+            await saved()
+            await filters_changed()
+        TagsField('Tags to hide', settings.sharing.hidden_tags, local=self.local_tags, limit=MAX_HIDDEN,
+                  on_change=hidden_tags_changed, marker='sharing-hidden-tags',
+                  hint='Cards with any of these tags aren\'t shown, however their publisher wrote them '
+                       '(call-of-duty, callofduty). Enter after each, or commas between them.')
+        form.chips(settings.sharing, 'hidden_words', 'Hide cards that mention', split=',',
+                   hint='Words or names, such as call of duty: cards whose name or summary has them aren\'t shown, '
+                        'even without the tag. Whole words, whatever their case. Enter after each, or commas '
+                        'between them.').mark('sharing-hidden-words').on_value_change(filters_changed)
         if sharing is None:
             ui.label(f'Sharing cards isn\'t available here. {self.problem or runtime_problem()}') \
                 .classes('muted break-words').mark('sharing-unavailable')
@@ -2109,6 +2228,8 @@ def _filters_text(f: Filters) -> str:
         parts.append('in ' + ', '.join(language_text(c) for c in f.languages))
     if f.hidden_tags:
         parts.append(f'{plural(len(f.hidden_tags), "tag")} hidden')
+    if f.hidden_words:
+        parts.append(f'{plural(len(f.hidden_words), "word")} hidden')
     return ' · '.join(parts) + ' (Settings › Sharing cards)'
 
 

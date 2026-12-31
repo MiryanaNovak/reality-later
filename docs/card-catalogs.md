@@ -242,13 +242,27 @@ to every app. So `catalog.json`, and `catalog.sig`, MUST be:
 
 ### Card tags
 
-As with announcements: publishers write them normalized; readers normalize them again and drop the ones
-that are then empty, too long or repeated, without refusing the catalog:
+Publishers write tags in one form; readers bring every tag to that form again and drop the ones that are
+then empty, too long or repeated, without refusing the catalog. A tag holds letters (of any alphabet, with
+their accents and marks), digits, and single dashes between them:
 
 1. Unicode NFC, then lowercase;
-2. spaces at the ends removed, then a leading `#`; each run of spaces inside replaced with one `-`
-   (`Slice of Life` → `slice-of-life`, `#Anime` → `anime`);
-3. kept if 1–32 characters long, not `ai-roleplay-card-catalog`, and not already there; at most 20.
+2. apostrophes (`'` U+0027, `’` U+2019, `ʼ` U+02BC, `` ` `` U+0060, `´` U+00B4) removed;
+3. each run of other characters that aren't letters, marks or digits (Unicode categories L, M and N) — spaces,
+   `_`, `#`, punctuation, symbols — made one `-`, and none kept at the ends
+   (`Slice of Life` → `slice-of-life`, `#Anime` → `anime`, `Call_of_Duty!` → `call-of-duty`,
+   `Director's Cut` → `directors-cut`);
+4. kept if 1–32 characters long, and not the same as one kept before, nor as `ai-roleplay-card-catalog`, once
+   their dashes are removed; at most 20.
+
+**Matching.** Tags are matched — searched, filtered by, hidden — by their *key*: the tag with its dashes
+removed. `call-of-duty` and `callofduty` are one tag (key `callofduty`); each card still shows its own
+spelling. Two tags of one card with the same key keep the first (step 4).
+
+**Recommended tags.** Tags mean what publishers make them mean, but a shared vocabulary helps people find
+and hide cards. Reality Later ships one: [`rpapp/tags.json`](../rpapp/tags.json), common tags by category
+(gender, POV, genre, setting, tropes, content warnings), each with a one-line hint. An app may offer them as
+tags are typed, and show their hints; the format doesn't require them.
 
 
 ## catalog.sig

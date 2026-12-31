@@ -345,6 +345,24 @@ def test_catalog_json_of_8_mib_at_most():
         cf.check_catalog(b'{}', b'x' * (cf.MAX_SIGNATURES_BYTES + 1))
 
 
+@pytest.mark.parametrize('typed, tag', [
+    ('Call_of_Duty!', 'call-of-duty'), ('call of duty', 'call-of-duty'), ('CallOfDuty', 'callofduty'),
+    ('#Slice of Life', 'slice-of-life'), ("Director's Cut", 'directors-cut'), ('Director\u2019s Cut', 'directors-cut'),
+    ('--Sci--Fi--', 'sci-fi'), ('Fallout 4', 'fallout-4'), ('1920s', '1920s'), ('r&d', 'r-d'),
+    ('Cafe\u0301', 'café'), ('ゲーム', 'ゲーム'), ('हिंदी कहानी', 'हिंदी-कहानी'), ('Ünïcode', 'ünïcode'),
+    ('#', ''), ('  ', ''), ('!?', '')])
+def test_a_tag_written_one_way(typed, tag):
+    assert cf.normalize_tag(typed) == tag
+    assert cf.tag_key(typed) == tag.replace('-', '')
+
+
+def test_tags_the_same_but_for_their_dashes_are_one():
+    assert cf.tag_key('call-of-duty') == cf.tag_key('callofduty') == cf.tag_key('Call of Duty') == 'callofduty'
+    assert cf.normalize_tags(['call-of-duty', 'Call Of Duty', 'callofduty', 'anime', 'x' * 33, '!!']) == \
+        ('call-of-duty', 'anime')
+    assert cf.normalize_tags(['AI Roleplay Card Catalog', 'airoleplaycardcatalog', 'ok']) == ('ok',)  # (the marker)
+
+
 def test_what_building_tidies():
     entry = card(1, title='  Café\r\n', published_name=' Mariée ', description='One.\r\nTwo.\rThree.  ',
                  tags=('Slice of Life', '#Anime', 'anime', cf.FORMAT), language='fr-CA',

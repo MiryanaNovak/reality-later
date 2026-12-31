@@ -900,15 +900,46 @@ def tidy(text: str) -> str:
     return unicodedata.normalize('NFC', text).replace('\r\n', '\n').replace('\r', '\n')
 
 
-def normalize_tags(tags: Iterable[str], *, limit: int = MAX_CARD_TAGS) -> tuple[str, ...]:
-    """Card tags, normalized: lowercase, `-` for spaces, without a leading #; those left empty, too long,
-    repeated or past the limit, and the format's marker, dropped."""
+_APOSTROPHES = frozenset("'\u2019\u02bc`\u00b4")  # (removed: "director's" → "directors")
+
+
+def normalize_tag(tag: str) -> str:
+    """A tag as it's written: letters (of any alphabet, with their accents and marks), digits and single dashes
+    between them. Unicode NFC, lowercase, apostrophes removed, each run of other characters (spaces, _, #,
+    punctuation...) one `-`, none at the ends: 'Call_of_Duty!' → 'call-of-duty', '#Slice of Life' →
+    'slice-of-life'. '' when nothing's left."""
     out: list[str] = []
+    gap = False
+    for c in unicodedata.normalize('NFC', tag).lower():
+        if c in _APOSTROPHES:
+            continue
+        if unicodedata.category(c)[0] in 'LMN':
+            if gap and out:
+                out.append('-')
+            out.append(c)
+            gap = False
+        else:
+            gap = True
+    return ''.join(out)
+
+
+def tag_key(tag: str) -> str:
+    """What tags are matched by (searched, filtered, hidden): the tag normalized, without its dashes, so that
+    'call-of-duty' and 'callofduty' are one tag."""
+    return normalize_tag(tag).replace('-', '')
+
+
+def normalize_tags(tags: Iterable[str], *, limit: int = MAX_CARD_TAGS) -> tuple[str, ...]:
+    """Card tags, normalized (normalize_tag()); those left empty or too long, the same as one before (by
+    tag_key(): 'callofduty' after 'call-of-duty'), the format's marker, and those past the limit, dropped."""
+    out: list[str] = []
+    keys = {tag_key(FORMAT)}
     for tag in tags:
-        tag = unicodedata.normalize('NFC', tag).lower().strip().removeprefix('#')
-        tag = re.sub(r'\s+', '-', tag.strip())
-        if 1 <= len(tag) <= MAX_CARD_TAG and tag != FORMAT and tag not in out:
+        tag = normalize_tag(tag)
+        key = tag.replace('-', '')
+        if 1 <= len(tag) <= MAX_CARD_TAG and key not in keys:
             out.append(tag)
+            keys.add(key)
             if len(out) == limit:
                 break
     return tuple(out)
