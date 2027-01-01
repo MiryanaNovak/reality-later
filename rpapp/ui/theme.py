@@ -574,6 +574,7 @@ HEAD = f'''
   }}
   .creator-card {{ padding: 14px; display: flex; flex-direction: column; gap: 10px; }}
   .character-card {{ overflow: hidden; display: flex; flex-direction: column; }}
+  .card-place {{ display: contents; }}  /* (a card's place in the grid: drawn again alone) */
   .creator-card:hover, .creator-card:focus-visible, .character-card:hover, .character-card:focus-visible {{
     border-color: var(--q-primary); outline: none;
   }}

@@ -636,10 +636,12 @@ async def test_your_publications_say_what_changed(user, tmp_path, sharing, relay
     user.find(marker='character-menu').click()
     await user.should_not_see(marker='menu-publish-again')
 
+    grid = user.find(marker='published-list').elements.pop()
     character = store.get(character.id)
     character.scenario = '{{char}} sings, and now she fights too.'
     store.save(character)  # (edited elsewhere: another tab...)
     await user.should_see(marker='badge-edited-since-published', retries=LOOK)
+    assert user.find(marker='published-list').elements.pop() is grid  # (its card drawn again, not the list)
     user.find(marker='character-menu').click()
     await user.should_see(marker='menu-publish-again')
     user.find(marker='menu-publish-again').click()  # (straight to the form)

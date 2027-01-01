@@ -1389,16 +1389,17 @@ class SharingSection:
             return
         sources = await self._sources(cards)
         known: dict[tuple[str, str], bool] = {}
-        states: dict[str, tuple] = {}
+        states: dict[str, tuple] = {}  # (card UUID → what its card shows that can change: its warning, its edit)
 
-        async def look() -> bool:
-            now = {}
+        async def look() -> set[str]:
+            """What each card shows, again: the UUIDs of those that changed."""
+            different = set()
             for c in cards:
                 level, text = await self._own_state(c)
-                changed = await self._changed_character(c, sources, known)
-                now[c.uuid] = (level, text, changed)
-            different = now != states
-            states.update(now)
+                shown = (text if level == 'problem' else '', await self._changed_character(c, sources, known))
+                if states.get(c.uuid) != shown:
+                    states[c.uuid] = shown
+                    different.add(c.uuid)
             return different
 
         def open_character(character_id: str) -> None:
@@ -1424,30 +1425,34 @@ class SharingSection:
 
         actions = self._tag_actions(lambda t: ui.navigate.to(_address('/following', q=t)))
 
-        @ui.refreshable
-        def listed() -> None:
-            with ui.element('div').classes('character-grid').mark('published-list'):
-                for c in cards:
-                    level, text, changed = states[c.uuid]
-                    menu: list[tuple[str, Callable[[], Any], bool]] = []
-                    if changed is not None:
-                        menu.append(('Publish again', lambda i=changed[0]: publish_again(i), False))
-                    if (found := sources.get(c.uuid)) is not None:
-                        menu.append(('Open the character', lambda i=found[0]: open_character(i), False))
-                    menu.append(('Withdraw', lambda c=c: withdraw(c), True))
-                    character_card(
-                        key=c.uuid, title=c.title, picture=self.picture_url(c.picture), summary=c.description,
-                        tags=c.tags, nsfw=c.rating == 'nsfw', state=None, actions=actions,
-                        badge='Edited since published' if changed is not None else '',
-                        warning=text if level == 'problem' else '', menu=menu,
-                        on_open=lambda c=c: ui.navigate.to(f'/creator/{me.public_key}/{c.uuid}'))
+        def draw(c: CardEntry) -> None:
+            warning, changed = states[c.uuid]
+            menu: list[tuple[str, Callable[[], Any], bool]] = []
+            if changed is not None:
+                menu.append(('Publish again', lambda i=changed[0]: publish_again(i), False))
+            if (found := sources.get(c.uuid)) is not None:
+                menu.append(('Open the character', lambda i=found[0]: open_character(i), False))
+            menu.append(('Withdraw', lambda c=c: withdraw(c), True))
+            character_card(
+                key=c.uuid, title=c.title, picture=self.picture_url(c.picture), summary=c.description,
+                tags=c.tags, nsfw=c.rating == 'nsfw', state=None, actions=actions,
+                badge='Edited since published' if changed is not None else '', warning=warning, menu=menu,
+                on_open=lambda c=c: ui.navigate.to(f'/creator/{me.public_key}/{c.uuid}'))
 
         await look()
-        listed()
+        places: dict[str, ui.element] = {}  # (each card in its own place: drawn again alone, when it changed)
+        with ui.element('div').classes('character-grid').mark('published-list'):
+            for c in cards:
+                with ui.element('div').classes('card-place') as places[c.uuid]:
+                    draw(c)
 
-        async def tick() -> None:
-            if await look():
-                listed.refresh()
+        async def tick() -> None:  # (only the cards that changed: the rest, pictures included, isn't drawn again)
+            changed = await look()
+            for c in cards:
+                if c.uuid in changed:
+                    places[c.uuid].clear()
+                    with places[c.uuid]:
+                        draw(c)
         ui.timer(5, tick)
 
     async def _no_key_yet(self, problem: str) -> None:
@@ -1491,6 +1496,8 @@ class SharingSection:
         name = (info.name if held else '') or settings.sharing.publisher_name
         about = (info.about if held else '') or ''
 
+        after_save: list[Callable[[], Awaitable[None]]] = []
+
         async def save() -> None:
             new_name = (name_field.value or '').strip()
             try:
@@ -1508,7 +1515,8 @@ class SharingSection:
             saved['values'] = (new_name, about_field.value or '')
             save_button.disable()
             ui.notify('Saved: your catalog\'s new version is on its way.')
-            status.refresh()
+            for then in after_save:
+                await then()
 
         def edited() -> None:
             save_button.set_enabled(((name_field.value or '').strip(), about_field.value or '') != saved['values'])
@@ -1540,16 +1548,26 @@ class SharingSection:
                     ui.menu_item('Use another key', lambda: self._another_key()).mark('menu-use-another-key')
             ui.label(plural(published, 'character') + ' published').classes('text-sm').mark('publications-count')
 
-            @ui.refreshable
-            async def status() -> None:
-                if not held:
-                    return
-                icon, color, text = await self._catalog_status()
+            if held:  # (where your catalog stands: looked at again every 10 seconds, changed in place when it did)
+                shown = {'status': await self._catalog_status()}
+                icon, color, text = shown['status']
                 with ui.row().classes('items-start no-wrap gap-2 text-sm').mark('publications-status'):
-                    ui.icon(icon, size='1.3em', color=color)
-                    ui.label(text).classes('break-words' + (' text-negative' if color == 'negative' else ''))
-            await status()
-            ui.timer(10, status.refresh)
+                    status_icon = ui.icon(icon, size='1.3em', color=color)
+                    status_text = ui.label(text).classes('break-words').classes(
+                        'text-negative' if color == 'negative' else '')
+
+                async def look_again() -> None:
+                    now = await self._catalog_status()
+                    if now == shown['status']:
+                        return
+                    shown['status'] = now
+                    icon, color, text = now
+                    status_icon.set_name(icon).set_text_color(color)
+                    status_text.set_text(text)
+                    status_text.classes(add='text-negative' if color == 'negative' else '',
+                                        remove='' if color == 'negative' else 'text-negative')
+                ui.timer(10, look_again)
+                after_save.append(look_again)
             if published:  # (none yet: the empty list below offers it)
                 ui.button('Publish a character', icon='publish', on_click=self.pick_character_dialog) \
                     .classes('self-start').mark('publications-publish')
