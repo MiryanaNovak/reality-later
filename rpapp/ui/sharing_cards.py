@@ -119,9 +119,12 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                    creator: tuple[str, Callable[[], Any]] | None = None, badge: str = '',
                    warning: str = '', menu: Sequence[tuple[str, Callable[[], Any], bool]] = ()) -> ui.element:
     """A character: its picture (square), its name, its creator (a link to their catalog), where it stands for you,
-    its summary (three lines), its tags (the first five). `badge`: New, Updated, Edited since published. `menu`: a
-    ⋮ menu's items (label, handler, danger). (Not its rating: NSFW ones show only to those who chose to see them.)"""
-    with ui.element('div').classes('character-card').props('tabindex=0 role=link').mark(f'character-{key}') as card:
+    its summary, its tags (the first five) at the bottom. As a character's card on the Characters page (theme.py):
+    as wide, its height fixed by the golden ratio, the summary filling the room left, cut with "…" (rpFitCards).
+    `badge`: New, Updated, Edited since published. `menu`: a ⋮ menu's items (label, handler, danger). (Not its
+    rating: NSFW ones show only to those who chose to see them.)"""
+    with ui.element('div').classes('character-card golden').props('tabindex=0 role=link') \
+            .mark(f'character-{key}') as card:
         card.on('click', on_open).on('keydown.enter', on_open)
         with ui.element('div').classes('grid-card-image'):
             if picture:
@@ -129,7 +132,7 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                 image._props.update(src=picture, alt=title, loading='lazy', decoding='async')
             else:
                 ui.label(initials(title)).classes('grid-card-initials')
-        with ui.column().classes('gap-1 p-3 pt-2 min-w-0 w-full'):
+        with ui.column().classes('character-card-text gap-1 p-3 pt-2 min-w-0 w-full'):
             with ui.row().classes('w-full items-start no-wrap gap-1'):
                 name_label = ui.label(title).classes('character-card-name grow')
                 name_label.props['title'] = title  # (in full, when it's cut)
@@ -160,7 +163,8 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                 with ui.row().classes('items-center no-wrap gap-1 text-negative text-xs'):
                     ui.icon('error_outline', size='1.1em')
                     ui.label(warning)
-            if summary.strip():
-                ui.label(' '.join(summary.split())[:600]).classes('character-card-summary')
+            with ui.element('div').classes('grid-card-body character-card-body'):  # (the room left: tags under it)
+                if summary.strip():
+                    ui.label(' '.join(summary.split())[:600]).classes('character-card-summary grid-card-text')
             tag_chips(tags, actions, marker=f'character-{key}')
     return card

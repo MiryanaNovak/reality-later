@@ -273,6 +273,13 @@ async def test_the_filters_choose_what_shows(user, marie, tom, tmp_path):
     await user.should_see('Hana', retries=SLOW)
     with user.scope(marker='creator-characters'):
         await user.should_not_see('NSFW')  # (not said on its card: it shows only to those who chose to see it)
+    # As a card of the Characters page (theme.py): golden, its summary in the room left, cut by rpFitCards
+    grid = user.find(marker='creator-characters').elements.pop()
+    cards = [e for e in grid.descendants() if 'character-card' in e.classes]
+    assert cards and all('golden' in card.classes for card in cards)
+    for card in cards:
+        summaries = [e for e in card.descendants() if 'character-card-summary' in e.classes]
+        assert all(any('grid-card-body' in a.classes for a in summary.ancestors()) for summary in summaries)
     for name in ('Aria the Wanderer', 'Ghost', 'Price'):
         await user.should_not_see(name)
     await user.open('/following')
