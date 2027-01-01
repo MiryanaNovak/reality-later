@@ -114,13 +114,13 @@ NEWER = CharacterState('Newer version', 'update', strong=True)
 YOURS = CharacterState('Yours', 'person')
 
 
-def character_card(*, key: str, title: str, picture: str, summary: str, tags: Sequence[str], nsfw: bool,
+def character_card(*, key: str, title: str, picture: str, summary: str, tags: Sequence[str],
                    state: CharacterState | None, actions: TagActions, on_open: Callable[[], Any],
                    creator: tuple[str, Callable[[], Any]] | None = None, badge: str = '',
                    warning: str = '', menu: Sequence[tuple[str, Callable[[], Any], bool]] = ()) -> ui.element:
     """A character: its picture (square), its name, its creator (a link to their catalog), where it stands for you,
     its summary (three lines), its tags (the first five). `badge`: New, Updated, Edited since published. `menu`: a
-    ⋮ menu's items (label, handler, danger)."""
+    ⋮ menu's items (label, handler, danger). (Not its rating: NSFW ones show only to those who chose to see them.)"""
     with ui.element('div').classes('character-card').props('tabindex=0 role=link').mark(f'character-{key}') as card:
         card.on('click', on_open).on('keydown.enter', on_open)
         with ui.element('div').classes('grid-card-image'):
@@ -147,16 +147,15 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                         .on('keydown.enter', open_creator).on('keydown.enter.stop', js_handler=NO_BUBBLE) \
                         .mark('character-creator'):
                     ui.label(name or 'Unknown creator').classes('truncate')
-            with ui.row().classes('items-center gap-x-2 gap-y-0 text-xs').mark('character-state'):
-                if state is not None:
-                    with ui.row().classes('items-center no-wrap gap-1' + (' text-primary text-weight-medium'
-                                                                          if state.strong else ' muted')):
-                        ui.icon(state.icon, size='1.1em')
-                        ui.label(state.text).mark(f'state-{state.text.rstrip("…").lower().replace(" ", "-")}')
-                if badge:
-                    ui.label(badge).classes('character-badge').mark(f'badge-{badge.lower().replace(" ", "-")}')
-                if nsfw:
-                    ui.label('NSFW').classes('character-badge nsfw')
+            if state is not None or badge:  # (nothing to say: no room taken)
+                with ui.row().classes('items-center gap-x-2 gap-y-0 text-xs').mark('character-state'):
+                    if state is not None:
+                        with ui.row().classes('items-center no-wrap gap-1' + (' text-primary text-weight-medium'
+                                                                              if state.strong else ' muted')):
+                            ui.icon(state.icon, size='1.1em')
+                            ui.label(state.text).mark(f'state-{state.text.rstrip("…").lower().replace(" ", "-")}')
+                    if badge:
+                        ui.label(badge).classes('character-badge').mark(f'badge-{badge.lower().replace(" ", "-")}')
             if warning:
                 with ui.row().classes('items-center no-wrap gap-1 text-negative text-xs'):
                     ui.icon('error_outline', size='1.1em')

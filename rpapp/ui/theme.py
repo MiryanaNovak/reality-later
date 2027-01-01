@@ -597,7 +597,6 @@ HEAD = f'''
     border-radius: 6px; padding: 0 6px; background: var(--tint); color: var(--q-primary); font-weight: 600;
     font-size: .7rem; line-height: 1.5;
   }}
-  .character-badge.nsfw {{ color: var(--muted); }}
   .shared-tag {{ -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; margin: 0; }}
   .shared-tags .q-chip {{ margin: 0; }}
   .tag-menu-hint {{ padding: 10px 16px 6px; max-width: 280px; font-size: .85rem; color: var(--muted); }}

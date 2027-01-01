@@ -169,13 +169,13 @@ async def test_a_character_downloaded_and_its_new_version(user, marie, tom, tmp_
     character = characters[0]
     await user.open('/following')
     await user.should_see(marker='state-added', retries=SLOW)
-    with tom.store._write():  # (had 10 s ago, looked at 5 s ago: not in the second its new version comes)
-        tom.store._db.execute('UPDATE cards SET added_at = added_at - 10, updated_at = updated_at - 10 '
-                              'WHERE publisher = ?', (marie.own_key(),))
-    tom.store.set_seen(marie.own_key(), at=int(time.time()) - 5)
     await user.open(f'/characters/{character.id}')
     await user.should_see('From a shared character by', retries=SLOW)
     await user.should_see(marker='character-shared-card', retries=SLOW)
+    with tom.store._write():  # (had 10 s ago, looked at 5 s ago, once Following has said it was looked at: not in
+        tom.store._db.execute('UPDATE cards SET added_at = added_at - 10, updated_at = updated_at - 10 '
+                              'WHERE publisher = ?', (marie.own_key(),))  # the second its new version comes)
+    tom.store.set_seen(marie.own_key(), at=int(time.time()) - 5)
 
     newer = await marie.publish(draft('Aria the Wanderer', card_description='Now with a lute.'),
                                 card('Aria the Wanderer', scenario='Aria plays.'), card_uuid=aria.entry.uuid)
@@ -271,6 +271,8 @@ async def test_the_filters_choose_what_shows(user, marie, tom, tmp_path):
     user.find(marker='filter-done').click()
     await user.should_see('NSFW shown · French only · 1 tag blocked · 1 term blocked', retries=SLOW)
     await user.should_see('Hana', retries=SLOW)
+    with user.scope(marker='creator-characters'):
+        await user.should_not_see('NSFW')  # (not said on its card: it shows only to those who chose to see it)
     for name in ('Aria the Wanderer', 'Ghost', 'Price'):
         await user.should_not_see(name)
     await user.open('/following')

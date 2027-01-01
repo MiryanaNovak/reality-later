@@ -605,7 +605,7 @@ class SharingSection:
             badge = 'New' if r.added_at > since else 'Updated' if r.updated_at > since else ''
         character_card(
             key=f'{r.publisher}-{r.entry.uuid}', title=r.entry.title, picture=self.picture_url(r.entry.picture),
-            summary=r.entry.description, tags=r.entry.tags, nsfw=r.entry.rating == 'nsfw', state=state,
+            summary=r.entry.description, tags=r.entry.tags, state=state,
             actions=actions, badge=badge,
             on_open=lambda: ui.navigate.to(f'/creator/{r.publisher}/{r.entry.uuid}'),
             creator=(r.publisher_name, lambda: ui.navigate.to(f'/creator/{r.publisher}')) if creator else None)
@@ -1437,7 +1437,7 @@ class SharingSection:
             menu.append(('Withdraw', lambda c=c: withdraw(c), True))
             character_card(
                 key=c.uuid, title=c.title, picture=self.picture_url(c.picture), summary=c.description,
-                tags=c.tags, nsfw=c.rating == 'nsfw', state=None, actions=actions,
+                tags=c.tags, state=None, actions=actions,
                 badge='Edited since published' if changed is not None else '', warning=warning, menu=menu,
                 on_open=lambda c=c: ui.navigate.to(f'/creator/{me.public_key}/{c.uuid}'))
 
