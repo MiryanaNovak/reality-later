@@ -220,3 +220,12 @@ def test_the_starter_set_has_the_descriptions_pictures(tmp_path):
     store.save(character)
     report = freeze(source, tmp_path / 'starter')
     assert (tmp_path / 'starter' / 'characters' / 'images' / name).is_file() and report.pictures == 1
+
+
+def test_card_line():
+    """What a card shows of a summary: its first line with text, spaces tidied."""
+    from rpapp.descriptions import card_line
+    assert card_line('A bard.\nShe sings of old roads.') == 'A bard.'
+    assert card_line('\n  \n  A   bard,  wandering. \r\nMore.') == 'A bard, wandering.'
+    assert card_line('One line only, as long as it is.') == 'One line only, as long as it is.'
+    assert card_line('') == card_line('  \n\n ') == ''

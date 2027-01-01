@@ -177,6 +177,15 @@ def as_plain_text(text: str) -> str:
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
+def card_line(summary: str) -> str:
+    """What a character's card shows of its summary: its first line that has any text (the author chooses: the
+    rest shows on its page), spaces tidied. Cut further on the card if it's still too long (rpFitCards)."""
+    for line in (summary or '').splitlines():
+        if line.strip():
+            return ' '.join(line.split())
+    return ''
+
+
 def first_sentence(notes: str, limit: int = MAX_SUMMARY_BYTES) -> str:
     """A card's summary when it has none of this app's: the first sentence of its creator notes, as plain text
     (headings, which aren't sentences, left out). A first paragraph without a sentence's end is taken whole."""

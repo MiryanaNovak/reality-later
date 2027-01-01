@@ -46,8 +46,8 @@ from ..cards import (IMPORT_MAX_BYTES, Card, card_data, card_png, card_png_size,
                      store_pictures)
 from ..characters import Character, CharacterStore, new_character
 from ..conversations import ConversationStore
-from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, has_pictures, inlining_growth, pictures_in,
-                            utf8_size, with_inlined_pictures, with_picture_urls)
+from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, card_line, has_pictures, inlining_growth,
+                            pictures_in, utf8_size, with_inlined_pictures, with_picture_urls)
 from ..folders import FolderStore
 from ..lorebooks import LoreBook
 from ..personas import Persona
@@ -242,7 +242,7 @@ class CharactersSection(ProfileSection[Character]):
         if count:  # (at the bottom, small, beside New chat: the line under the title left to the summary)
             row.count = Link(str(count), icon='forum', marker='conversations-link', hint=plural(count, 'conversation'),
                              handler=lambda: ui.navigate.to(f'/conversations?character={character.id}'))
-        row.body = character.summary.strip()
+        row.body = card_line(character.summary)  # (its first line: the rest on its page)
         row.golden = True  # (all as high: the summary cut where the card ends)
         row.button = Link('New chat', icon='add_comment', marker='new-chat', icon_only=True,
                           handler=lambda: self.new_chat(character))
@@ -422,7 +422,7 @@ class CharactersSection(ProfileSection[Character]):
         (inert); again as the fields
         change (once they've been still a moment) or the picture does. Under it, the picture's buttons."""
         sharing = self.sharing if self.sharing is not None and self.sharing.sharing is not None else None
-        views = {'list': 'Characters page', 'catalog': 'Catalog'} if sharing is not None else {'list': 'Characters page'}
+        views = {'list': 'Characters page', **({'catalog': 'Catalog'} if sharing is not None else {})}
         chosen = Chosen('rp_card_preview', tuple(views))
         view = chosen.get() if chosen.get() in views else 'list'
         if len(views) > 1:
@@ -540,9 +540,9 @@ class CharactersSection(ProfileSection[Character]):
                     f'input-style="min-height: 4rem; max-height: 12rem; overflow-y: auto"').mark('summary')
         if utf8_size(character.summary) > MAX_SUMMARY_BYTES:  # (from before: said until it's shortened)
             field.error = SUMMARY_TOO_LONG
-        field.props['hint'] = ('Not sent to the AI: a sentence or two on what the character is about, on its card '
-                               '(here, and in your catalog if you publish it). Plain text: formatting and pictures '
-                               'go in the Description.')
+        field.props['hint'] = ('Not sent to the AI: what the character is about. Its first line shows on its card '
+                               '(here, and in your catalog if you publish it); the rest only on its page. Plain '
+                               'text: formatting and pictures go in the Description.')
         count = ui.label(stats(character.summary)).classes('muted text-xs').mark('summary-stats')
         field.on_value_change(lambda e: count.set_text(stats(e.value or '')))
 

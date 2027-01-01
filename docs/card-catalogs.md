@@ -210,7 +210,7 @@ Each card:
 | `spec` | `[a-z0-9_]{1,32}`: `chara_card_v1`, `chara_card_v2`, `chara_card_v3`… | The card's format. |
 | `file` | an object: `sha256` (64 lowercase hex digits), `size` (bytes, 1 to 104,857,600) and `extension` (`png`, `json` or `charx`) | The card file, as in [card-announcements.md](card-announcements.md#the-file-and-its-torrent). |
 | `infohash` | 40 lowercase hex digits | The card file's torrent (v1), made as that document says. |
-| `description` | 32 KiB at most (UTF-8); optional | Plain text. |
+| `description` | 32 KiB at most (UTF-8); optional | Plain text. Its first line is the card's: see below. |
 | `tags` | a list of strings; optional | The card's tags, [normalized](#card-tags), up to 20. |
 | `language` | a two-letter ISO 639-1 code, or `null`; optional | The card's language. Readers reduce a longer tag to its language (`fr-CA` → `fr`), and ignore what isn't one. |
 | `trackers` | a list of strings; optional | Up to 5 announce URLs (`udp://`, `http://`, `https://`, 256 bytes at most each), for the card file's torrent. Readers drop the others. |
@@ -240,6 +240,9 @@ to every app. So `catalog.json`, and `catalog.sig`, MUST be:
   UTF-8).
 - *Spaces* are Unicode's White_Space characters. A name or title of nothing but spaces is *empty*.
 - Apps show descriptions and the about text as plain text, never as HTML or Markdown that loads anything.
+- A card's description starts with its *first line*: up to its first line break, blank lines before it
+  skipped. That's what apps show where cards are listed (cut further if it doesn't fit); the whole
+  description goes where one card is shown. Publishers choose that way what a card says at a glance.
 
 ### Card tags
 

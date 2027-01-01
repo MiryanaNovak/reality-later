@@ -289,17 +289,20 @@ async def test_the_card_preview(page, tmp_path):
     assert 'Not sent to the AI' in [e.text for e in user.find(marker='audience-legend').elements.pop().descendants()
                                     if isinstance(e, ui.label)]
 
-    one(user, 'summary').set_value('Kind, but fierce.')
+    one(user, 'summary').set_value('\nKind, but fierce.\nShe remembers every promise made under her branches.')
     field(user, 'Title').set_value('Seraphina of the Glade')
     await until(lambda: one(user, 'card-preview-list') is not preview)  # (drawn again, once still a moment)
     with user.scope(marker='card-preview-list'):
         await user.should_see('Seraphina of the Glade')
-        await user.should_see('Kind, but fierce.')
+        await user.should_see('Kind, but fierce.')  # (its first line with text: the rest on its page)
+        await user.should_not_see('She remembers')
 
     one(user, 'card-preview-view').set_value('catalog')  # (as others would see it, published)
     await user.should_see(marker='card-preview-catalog')
     with user.scope(marker='card-preview-catalog'):
         await user.should_see('Seraphina of the Glade')
+        await user.should_see('Kind, but fierce.')
+        await user.should_not_see('She remembers')
         await user.should_see('Your creator name')  # (none yet)
         await user.should_see(marker='state-not-added')
         await user.should_see(marker='character-preview-tag-slow-burn')  # (its tags as a catalog has them)

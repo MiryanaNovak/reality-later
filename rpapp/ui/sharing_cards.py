@@ -15,6 +15,7 @@ from typing import Any
 from nicegui import ui
 
 from .. import tags as known_tags
+from ..descriptions import card_line
 from .list_view import NO_BUBBLE, initials, plural
 from .widgets import time_ago
 
@@ -119,10 +120,10 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                    creator: tuple[str, Callable[[], Any]] | None = None, badge: str = '',
                    warning: str = '', menu: Sequence[tuple[str, Callable[[], Any], bool]] = ()) -> ui.element:
     """A character: its picture (square), its name, its creator (a link to their catalog), where it stands for you,
-    its summary, its tags (the first five) at the bottom. As a character's card on the Characters page (theme.py):
-    as wide, its height fixed by the golden ratio, the summary filling the room left, cut with "…" (rpFitCards).
-    `badge`: New, Updated, Edited since published. `menu`: a ⋮ menu's items (label, handler, danger). (Not its
-    rating: NSFW ones show only to those who chose to see them.)"""
+    its summary's first line (the rest: on its page), its tags (the first five) at the bottom. As a character's
+    card on the Characters page (theme.py): as wide, its height fixed by the golden ratio, the summary filling the
+    room left, cut with "…" (rpFitCards). `badge`: New, Updated, Edited since published. `menu`: a ⋮ menu's items
+    (label, handler, danger). (Not its rating: NSFW ones show only to those who chose to see them.)"""
     with ui.element('div').classes('character-card golden').props('tabindex=0 role=link') \
             .mark(f'character-{key}') as card:
         card.on('click', on_open).on('keydown.enter', on_open)
@@ -164,7 +165,7 @@ def character_card(*, key: str, title: str, picture: str, summary: str, tags: Se
                     ui.icon('error_outline', size='1.1em')
                     ui.label(warning)
             with ui.element('div').classes('grid-card-body character-card-body'):  # (the room left: tags under it)
-                if summary.strip():
-                    ui.label(' '.join(summary.split())[:600]).classes('character-card-summary grid-card-text')
+                if line := card_line(summary)[:600]:  # (its first line: the rest on its page)
+                    ui.label(line).classes('character-card-summary grid-card-text')
             tag_chips(tags, actions, marker=f'character-{key}')
     return card

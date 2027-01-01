@@ -2137,7 +2137,8 @@ class SharingSection:
                 .props(f'outlined autogrow maxlength={cf.MAX_DESCRIPTION_BYTES}').classes('w-full') \
                 .mark('publish-description')
             ui.label('What people read before downloading it: the character\'s summary (changed here, it\'s changed '
-                     'there too).').classes('text-sm muted -mt-3')
+                     'there too). Its first line shows on its card; the rest on its page.') \
+                .classes('text-sm muted -mt-3')
             tags = await self._card_tags(list(character.tags) or (list(last.tags) if last else []),
                                          lambda: (fields['name'].value or '', fields['description'].value or ''),
                                          watch=(fields['name'], fields['description']))
