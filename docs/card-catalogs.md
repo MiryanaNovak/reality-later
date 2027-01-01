@@ -83,7 +83,7 @@ The example catalog of [the test vectors](#test-vectors) (its key is a public te
       "tags": ["anime", "university", "roleplay"],
       "language": "en",
       "trackers": ["udp://tracker.opentrackr.org:1337/announce"],
-      "picture": "d6398a07b6b1001c72e60ed943c299726d750eb7021e6d13cc58c00242fbd4df"
+      "picture": "ae4f2d6580c79161161c2ec78be9976ce412f44663fa04baa5fb99242dad899d"
     },
     {
       "uuid": "0b9e1c3a-6f2d-4e8b-9a71-2c5d8e4f6a10",
@@ -109,23 +109,23 @@ The example catalog of [the test vectors](#test-vectors) (its key is a public te
 Its `catalog.sig`:
 
 ```json
-{"catalog":"a06e725b275eaedf04bc0953a7d965ad4fc89df61eb6984bd66b740bc7735131e3cec1391cb3abe22951610bcfd4d6c2c93224b92ecb1729c50c43ff46b20306","link":"168aeb6102a58aa8d04ff7433619288942547efb553c85fd9ea2739d03316ba8e7ca0e91a407544405c2287e341f8883c1f8a9396178f7aacb395be6326eea74"}
+{"catalog":"612da889524fa2b7096ad2480399a2c3932cfa71b8b2e4b0687461a50d8e30d8528e39264c3676439f8af997dd64cc1fa42a548a1cf48a726a687075ab128b09","link":"168aeb6102a58aa8d04ff7433619288942547efb553c85fd9ea2739d03316ba8e7ca0e91a407544405c2287e341f8883c1f8a9396178f7aacb395be6326eea74"}
 ```
 
 Its torrent holds `catalog.json` (1,472 bytes), `catalog.sig` (280 bytes) and Reika's picture,
-`pictures/d6398a07….webp` (274 bytes). Its infohash is `38ed90fea580bd9666c5c47bcf855bb433d02ebd` (v1)
-and `a0c4a9362574526cb8adf8f52d916d794a00fdb079151de36f5ac9be2af8833a` (v2).
+`pictures/ae4f2d65….webp` (232 bytes). Its infohash is `43c0373a4a80269716a8f6726ab76af70a78e782` (v1)
+and `e1f33e7b4b252942a80e29480b878c11c6030d8595754d5b4b754314ca39395a` (v2).
 
-Its DHT pointer's value, bencoded: `d2:ih20:<the 20 bytes of 38ed90fe…>3:seqi1767225600ee`.
+Its DHT pointer's value, bencoded: `d2:ih20:<the 20 bytes of 43c0373a…>3:seqi1767225600ee`.
 
 Its link:
-`magnet:?xs=urn:btpk:5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170&s=7265616c6974792d6c617465722d636174616c6f67&xt=urn:btih:38ed90fea580bd9666c5c47bcf855bb433d02ebd&x.pub=npub16f4pauht8cl89sexg9vn6tgdxdwqpzsfmh0dxzd5s8gl7z3lgtmqhe4253&dn=Marie`
+`magnet:?xs=urn:btpk:5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170&s=7265616c6974792d6c617465722d636174616c6f67&xt=urn:btih:43c0373a4a80269716a8f6726ab76af70a78e782&x.pub=npub16f4pauht8cl89sexg9vn6tgdxdwqpzsfmh0dxzd5s8gl7z3lgtmqhe4253&dn=Marie`
 
 And its note on Nostr:
 
 ```json
 {
-  "id": "8e380a2aa9c4bb979af6c23461ec9e2febfb329f3bf35928f3eea375e34f1a80",
+  "id": "3d7783d222d1d8f5e404504bc0edf0299ab0dc8cad18f9b140a4b0a5a1f6e48a",
   "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
   "created_at": 1767225600,
   "kind": 32003,
@@ -136,9 +136,10 @@ And its note on Nostr:
     ["alt", "Character card catalog: Marie"],
     ["publisher", "Marie"],
     ["catalog", "5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170", "reality-later-catalog"],
-    ["x", "38ed90fea580bd9666c5c47bcf855bb433d02ebd"],
+    ["x", "43c0373a4a80269716a8f6726ab76af70a78e782"],
     ["seq", "1767225600"],
     ["cards", "1", "1"],
+    ["published", "1767225600", "1767139200"],
     ["language", "en", "1"],
     ["language", "fr", "1"],
     ["L", "ISO-639-1"],
@@ -151,7 +152,7 @@ And its note on Nostr:
     ["t", "university"]
   ],
   "content": "Cards I write, mostly slice of life.",
-  "sig": "5a96d9d4e6c679ef56cd88720fe66e6a5e52029314967741662b7143d6f5795d1400f40810b44622e47856ca8d6decb47649607e125ddaa585ab32719a2b8c7f"
+  "sig": "8a5606b5ef7c81ce33d3587b18a4d29a8daecaa10a21922853037249cf538659a7650243d6d1209e7db499e2369981601ea50c07f6ee25c9ebc9106baa8b45b1"
 }
 ```
 
@@ -300,6 +301,9 @@ and a JSON object with `{`, so one can never be taken for the other.
 
 One picture per card at most, chosen by the publisher (by default, the card's own picture). Each is:
 
+- square: apps show cards' pictures square, so publishers keep only the part that's seen (Reality Later:
+  the character's picture as it's framed in the app, or the middle square of another one). Readers accept
+  other shapes, and show their middle square;
 - WebP, 512 pixels at most on its longest side, 96 KiB at most;
 - named `pictures/<sha256>.webp` in the torrent, `<sha256>` being the SHA-256 of its bytes, as the
   card's `picture` field says;
@@ -401,6 +405,7 @@ where their catalog is, and enough to choose publishers before downloading anyth
 | `["x", <infohash>]` | Required: the latest catalog's v1 infohash (40 lowercase hex digits). |
 | `["seq", <seq>]` | Required: the latest catalog's seq (decimal, no leading zero). |
 | `["cards", <sfw>, <nsfw>]` | Required: its SFW and NSFW cards, counted apart (decimal, 0–500 each). |
+| `["published", <sfw>, <nsfw>]` | When its newest SFW card and its newest NSFW card were published: their `published_at` (decimal, 0 when none, at most `seq`). Publishers write it; readers treat a note without it as saying nothing of when (0, 0). Apps sort publishers by it before downloading their catalog. |
 | `["content-warning", "nsfw"]` | NIP-36: when all its cards are NSFW (and there's at least one), so other Nostr apps hide the note. |
 | `["language", <code>, <count>]` | One per language of its cards, with how many cards: the most first, up to 40. |
 | `["L", "ISO-639-1"]`, `["l", <code>, "ISO-639-1"]` | NIP-32: the same languages, without counts, so relays can filter by them. |
@@ -521,7 +526,9 @@ in this order: `malformed`; `too_large` (over 48 KiB or 250 tags); `wrong_kind` 
 `unsupported_schema`; `control_character`; `id_mismatch`; `bad_signature`; `from_the_future`;
 `blocked`; then `missing_tag:<name>` or `duplicate_tag:<name>` for `d`, `publisher`, `catalog`, `x`,
 `seq` and `cards`; then `bad_d` (not `reality-later-catalog`), `empty:publisher`, `too_long:publisher`,
-`bad_catalog_key`, `bad_salt`, `bad_infohash`, `bad_seq`, `bad_cards`, `too_long:about`.
+`bad_catalog_key`, `bad_salt`, `bad_infohash`, `bad_seq`, `bad_cards`, `too_long:about`; then, for the
+optional `published` tag, `duplicate_tag:published` and `bad_published` (not two decimal dates, or one after
+`seq`).
 
 Then, without refusing it: `language` tags that aren't a two-letter code and a count are ignored (the
 first of each code counts, 40 at most); `t` tags are normalized as card tags, 80 at most.

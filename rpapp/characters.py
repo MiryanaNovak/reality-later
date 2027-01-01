@@ -17,7 +17,7 @@
       "tracked": [{"name": "HP", "type": "number", ...}]   <- what its chats' memory keeps about you (fields.py;
     }                                                         none: the defaults)
 
-Title, name, picture, description and lore books come from profiles.py,
+Title, name, picture, description and lorebooks come from profiles.py,
 shared with personas. The summary and the description are only for people,
 never sent to the AI: descriptions.py. Which connection and prompt a chat uses:
 chat_setup.py.

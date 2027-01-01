@@ -391,7 +391,7 @@ def test_the_request():
                            ' },\n'
                            ' "state": {"clothing": null, "condition": null, "carrying": null}}')
     assert material.startswith('# Seraphina and the story\nThe guardian of Mira.\n\n# Mira, played by the user\n'
-                               'A healer.\n\n# Already in the lore books (the entries these messages bring in)\n'
+                               'A healer.\n\n# Already in the lorebooks (the entries these messages bring in)\n'
                                'The ford\nSouth of the glade.\n')
     assert '## Mira\n- Clothing: A grey cloak\n- Condition: A cut on the arm' in material
     assert '- the hooded stranger: Follows Mira.' in material
@@ -985,14 +985,14 @@ async def test_memory_requests_know_what_the_lore_books_say(tmp_path, fake_model
         await send(user, 'Brann helped me cross the river.')
         await memory_settled(conversations, conversation.id, 1)
     [call] = fake_model.memory_calls
-    known = call[1].content.split('# Already in the lore books (the entries these messages bring in)\n')[1] \
+    known = call[1].content.split('# Already in the lorebooks (the entries these messages bring in)\n')[1] \
         .split('# Where things stood')[0]
     assert 'The glade\nThe glade is sacred.' in known                          # always in
     assert 'The ford\nThe ford crosses the river south of the glade.' in known  # a keyword in the last message
     assert 'Kneeling\nSeraphina kneels only to the wounded.' in known           # in the first one (the greeting)
     assert 'Brann\nBrann is Mira\'s cousin, a ferryman.' in known              # the persona's book
     assert 'dragon' not in known and 'Switched off' not in known
-    assert 'characters\' descriptions, lore books or existing memories' in call[0].content
+    assert 'characters\' descriptions, lorebooks or existing memories' in call[0].content
 
 
 async def test_the_memory_page(tmp_path, fake_model):

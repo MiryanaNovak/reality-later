@@ -44,7 +44,7 @@ def note(name: str) -> cf.CatalogNote:
     return cf.check_note(vector(name)['note']['event'], now=NOW)
 
 
-def held(store: SharingStore, name: str, *, at: int = 1000) -> None:
+def held(store: SharingStore, name: str, *, at: int = NOW) -> None:
     c = catalog(name)
     store.open_catalog(c.publisher_key, c.catalog_key, at=at)
     store.save_catalog(c, infohash=vector(name)['torrent']['infohash'], info=b'info', at=at)
@@ -126,6 +126,72 @@ def test_a_new_version_of_a_catalog(store):
     assert store.publisher(P1).new == 0 and store.cards(CardQuery(new_only=True)) == []
     with pytest.raises(ValueError):  # (not a catalog this computer wants: the other publisher's)
         store.save_catalog(catalog('other_publisher'), infohash='0' * 40, info=b'')
+
+
+def test_cards_dated_as_this_computer_had_them(store):
+    """A card's date: no later than when this computer first had that version of it; a new version with the same
+    file keeps its date, whatever its catalog says (a publisher's word only goes so far)."""
+    held(store, 'example', at=NOW)
+    reika, hana = catalog('example').cards
+    assert store.card(P1, reika.uuid).dated_at == reika.published_at  # (before it came)
+    later = NOW + 10
+    store.save_catalog(catalog('new_version'), infohash=vector('new_version')['torrent']['infohash'], info=b'x',
+                       at=later)
+    again = next(c for c in catalog('new_version').cards if c.uuid == reika.uuid)
+    assert again.published_at > reika.published_at and again.sha256 == reika.sha256
+    assert store.card(P1, reika.uuid).dated_at == reika.published_at  # (the same file: not published again)
+    mira = next(c for c in catalog('new_version').cards if c.title == 'Mira')
+    assert store.card(P1, mira.uuid).dated_at == mira.published_at
+    assert [c.entry.title for c in store.cards()][0] == 'Mira'  # (the most recently published first)
+
+    early = SharingStore(':memory:')
+    held(early, 'example', at=1000)  # (this computer had it before the dates its catalog says)
+    assert {c.dated_at for c in early.cards(CardQuery(filters=Filters(show_nsfw=True)))} == {1000}
+    early.close()
+
+
+def test_when_publishers_last_published(store):
+    """Publishers by when they last published: their catalog's dates, else their note's (the SFW date, with
+    NSFW hidden), no later than when this computer first had that catalog version."""
+    store.save_note(note('example'), at=NOW)                # P1: SFW 2026-01-01, NSFW 2025-12-31
+    store.save_note(note('other_publisher'), at=NOW)        # P2: NSFW 2026-04-01 only
+    everyone = PublisherQuery(filters=Filters(show_nsfw=True))
+    assert [(r.publisher, r.latest, r.total) for r in store.publishers(everyone)] == [
+        (P2, 1775001600, 1), (P1, 1767225600, 2)]
+    assert [(r.publisher, r.latest) for r in store.publishers()] == [(P1, 1767225600)]  # (NSFW hidden: P2 gone)
+
+    capped = SharingStore(':memory:')
+    capped.save_note(note('example'), at=1000)  # (had before the date it says)
+    assert capped.publishers()[0].latest == 1000
+    newer = cf.build_note(K1, catalog('example'), note('example').infohash, created_at=NOW, aux=bytes(32))
+    capped.save_note(newer, at=NOW)  # (sent again, the same catalog version: still first had at 1000)
+    assert capped.note(P1).version_seen_at == 1000 and capped.publisher(P1).latest == 1000
+    capped.close()
+
+    held(store, 'new_version')  # (their catalog: its dates)
+    assert store.publisher(P1, Filters(show_nsfw=True)).latest == 1779278400
+    assert store.publisher(P1).total == 2
+
+
+def test_publishers_followed_or_not(store):
+    """Discover: those not followed; Following: those followed, and those the filters hide among them."""
+    store.save_note(note('example'), at=NOW)
+    store.save_note(note('other_publisher'), at=NOW)
+    held(store, 'example')
+    store.follow(P1)
+    shown = Filters(show_nsfw=True)
+    assert [r.publisher for r in store.publishers(PublisherQuery(filters=shown, unfollowed_only=True))] == [P2]
+    assert [r.publisher for r in store.publishers(PublisherQuery(filters=shown, followed_only=True))] == [P1]
+    hiding = Filters(show_nsfw=True, hidden_words=('reika', 'hana'))  # (both their cards)
+    assert store.publishers(PublisherQuery(filters=hiding, followed_only=True)) == []
+    [hidden] = store.publishers(PublisherQuery(filters=hiding, followed_only=True, include_hidden=True))
+    assert (hidden.publisher, hidden.shown, hidden.total) == (P1, 0, 2)
+    all_tags = Filters(show_nsfw=True, hidden_tags=tuple(note('example').tags))
+    assert store.publisher(P1, all_tags).shown == 0  # (their catalog: none of their cards left)
+    store.follow(P1, False)
+    store.forget_catalog(P1)
+    assert [r.publisher for r in store.publishers(PublisherQuery(filters=all_tags))] == [P2]  # (by note: all hidden)
+    assert store.publisher(P1, all_tags).shown == 0
 
 
 def test_catalogs_kept_followed_or_opened(store):
@@ -275,15 +341,16 @@ def test_tags_matched_in_an_earlier_database(tmp_path):
     from rpapp.publishing.store import MIGRATIONS
     made = SharingStore(':memory:')
     held(made, 'example')
-    rows = {t: made._db.execute(f'SELECT {columns} FROM {t}').fetchall()
-            for t, columns in (('catalogs', '*'), ('cards', '*'), ('card_tags', 'publisher, uuid, tag'))}
-    made.close()
     path = tmp_path / 'sharing.sqlite3'
     db = sqlite3.connect(path, isolation_level=None)
     db.executescript(f'BEGIN; {MIGRATIONS[0]}; PRAGMA user_version = 1; COMMIT;')  # (the first version's)
-    for table, values in rows.items():
-        db.executemany(f'INSERT INTO {table} VALUES ({",".join("?" * len(values[0]))})', [tuple(v) for v in values])
+    for table in ('catalogs', 'cards', 'card_tags'):
+        columns = ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})'))  # (the first version's)
+        values = made._db.execute(f'SELECT {columns} FROM {table}').fetchall()
+        db.executemany(f'INSERT INTO {table} ({columns}) VALUES ({",".join("?" * len(values[0]))})',
+                       [tuple(v) for v in values])
     db.close()
+    made.close()
 
     store = SharingStore(path)
     hidden = Filters(show_nsfw=True, hidden_tags=('sliceoflife',))

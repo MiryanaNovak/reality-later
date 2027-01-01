@@ -76,7 +76,7 @@ def test_freeze_takes_the_examples_and_nothing_else(examples, tmp_path):
     (starter / 'README.md').write_text('About the starter set.', encoding='utf-8')
     report = freeze(examples, starter)
 
-    assert report.summary() == '2 prompts, 1 persona, 1 character, 1 lore book, 4 pictures'
+    assert report.summary() == '2 prompts, 1 persona, 1 character, 1 lorebook, 4 pictures'
     assert report.preset == 'Slow burn' and report.warnings == []
     names = set(files(starter))
     assert {n.split('/')[0] for n in names} == {'presets', 'personas', 'characters', 'lorebooks', 'settings.json',
@@ -131,7 +131,7 @@ def test_freeze_warns_about_what_a_new_install_would_miss(examples, tmp_path):
     s.chat.preset = None
     settings.save(s)
     report = freeze(examples, tmp_path / 'starter')
-    assert any('"Captain Hale" uses the lore book "Harbour town"' in w for w in report.warnings)
+    assert any('"Captain Hale" uses the lorebook "Harbour town"' in w for w in report.warnings)
     assert any('No prompt is chosen' in w for w in report.warnings)
     assert not (tmp_path / 'starter' / 'settings.json').exists()
 
@@ -184,7 +184,7 @@ def test_a_new_install_starts_with_the_examples(starter, tmp_path):
     before = files(starter)
     report = seed(data, starter)
 
-    assert report.summary() == '2 prompts, 1 persona, 1 character, 1 lore book, 4 pictures'
+    assert report.summary() == '2 prompts, 1 persona, 1 character, 1 lorebook, 4 pictures'
     assert files(starter) == before  # only read
     [hale] = CharacterStore(data).list()
     assert (data / 'characters' / 'images' / hale.image).is_file()

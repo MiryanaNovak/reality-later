@@ -2,7 +2,7 @@
 
     /personas               the folders (folders_page.py), each folding open onto its personas' cards,
                             then the personas in none; New folder, New, and a search through them all
-    /personas/<persona id>  one persona: picture, identity, description, lore books; each part says
+    /personas/<persona id>  one persona: picture, identity, description, lorebooks; each part says
                             whether the AI gets it
 
 Folders are only for keeping personas in order: the AI never knows of them. A folder's ⋮ menu renames or
@@ -49,7 +49,7 @@ class PersonasSection(ProfileSection[Persona]):
         return ', '.join(part for part in (persona.name, pronouns) if part)
 
     def intro(self, persona: Persona) -> None:
-        audience_legend('Name, Gender, Pronouns, Description, Lore books', 'Title, Picture')
+        audience_legend('Name, Gender, Pronouns, Description, Lorebooks', 'Title, Picture')
 
     def identity_fields(self, persona: Persona, form: Form) -> None:
         with ui.element('div').classes('field-grid'):

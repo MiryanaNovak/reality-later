@@ -22,7 +22,7 @@
 The title is the date and time the chat started, until you rename it (ConversationStore.rename).
 
 The character and persona are referenced by id, with their title remembered,
-like lore books: if one is deleted, the conversation can still say which.
+like lorebooks: if one is deleted, the conversation can still say which.
 
 The persona can be changed while the chat goes on (the chat's ⋮ › Change persona: change_persona): what's
 written stays as it is. While the greeting is the only message, it's written again for the new persona.

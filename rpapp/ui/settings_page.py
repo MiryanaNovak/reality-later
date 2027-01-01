@@ -1,4 +1,4 @@
-"""The Settings page: one folding section per topic (Chat, Lore books, Memory, Vector search, Sharing cards,
+"""The Settings page: one folding section per topic (Chat, Lorebooks, Memory, Vector search, Sharing,
 Appearance, Privacy, Updates, Devices).
 
     /settings
@@ -109,7 +109,7 @@ class SettingsSection:
             self._return_key(settings, form)
 
         lore = settings.lore
-        with folding_panel('Lore books', 'How lore book entries are picked for a reply'):
+        with folding_panel('Lorebooks', 'How lorebook entries are picked for a reply'):
             with ui.element('div').classes('field-grid'):
                 form.number(lore, 'scan_depth', 'Messages to scan', integer=True, min=0, max=1000, optional=False,
                             hint='How many of the last messages are searched for keywords')
@@ -137,7 +137,7 @@ class SettingsSection:
                                  'these, and so on').classes('max-w-xs').mark('recursion-levels')
                 form.switch(lore, 'chained_close', 'Only if close in meaning to the chat').mark('chained-close')
                 ui.label('An entry brought in by another must be as close in meaning to the last messages as one '
-                         'found by meaning alone. Needs vector search for lore books (below).') \
+                         'found by meaning alone. Needs vector search for lorebooks (below).') \
                     .classes('text-sm muted -mt-3 ml-12')
             form.switch(lore, 'whole_words', 'Match whole words')
             ui.label('On: "dragon" finds "dragons" and "dragon\'s", not "dragonfly". End a keyword with * to '
@@ -165,8 +165,8 @@ class SettingsSection:
                 self._vector_search(settings, form)
 
         if self.sharing is not None:
-            with folding_panel('Sharing cards',
-                               'Which shared cards show, your publisher key, the relays, the publishers you blocked'):
+            with folding_panel('Sharing',
+                               'How characters are shared: the connection, the relays, the disk space'):
                 self.sharing.settings_panel(settings, form)
 
         with folding_panel('Appearance', 'Light or dark, text size, accent color'):
@@ -312,18 +312,18 @@ class SettingsSection:
         models = catalog()
         ui.label('An entry then also comes into the prompt when it\'s close in meaning to the last messages, even '
                  'without its keywords: an entry about Brann the ferryman comes back when the chat talks about "the '
-                 'old man at the river crossing". Keywords work as before. For lore books, it also keeps out the '
+                 'old man at the river crossing". Keywords work as before. For lorebooks, it also keeps out the '
                  'entries brought in by others that aren\'t close to the chat, and puts the closest first when they '
-                 'don\'t all fit (Lore books, above). It runs on this computer, with a model you download once.') \
+                 'don\'t all fit (Lorebooks, above). It runs on this computer, with a model you download once.') \
             .classes('text-sm muted -mt-2')
-        form.switch(vs, 'lore', 'For lore books').mark('vectors-lore')
+        form.switch(vs, 'lore', 'For lorebooks').mark('vectors-lore')
         form.switch(vs, 'memory', 'For the memory').mark('vectors-memory')
         ui.label('The past events of a chat\'s memory come back with a reply when they\'re close in meaning to the '
                  'last messages, and the people too, besides those the messages name (Settings › Memory). '
                  'Without vector search, the last few events come instead.').classes('text-sm muted -mt-2')
         choice = form.select(vs, 'model', 'Model', {key: m.label for key, m in models.items()},
                              hint='English-only models don\'t understand chats in other languages. Changing the '
-                                  'model vectorizes the lore books again, before the next replies.') \
+                                  'model vectorizes the lorebooks again, before the next replies.') \
             .mark('vectors-model')
 
         @ui.refreshable
@@ -611,7 +611,7 @@ class SettingsSection:
                  'cheat sheet says what each is); without {{modules}} or {{shape}}, they go at the end. The app '
                  'reads the answer only in that shape: change what it asks for, not its shape.') \
             .classes('text-sm muted mt-2').mark('memory-parts')
-        ui.label('With them, the AI is given the scenario, your persona\'s description, the lore book entries the '
+        ui.label('With them, the AI is given the scenario, your persona\'s description, the lorebook entries the '
                  'messages bring in, the memory so far (the people the messages name, the last events), and the '
                  'messages, each with the day it starts on.').classes('text-sm muted').mark('memory-material')
         form.preview = preview  # (the prefill's: the memory connection's)

@@ -57,7 +57,7 @@ PRONOUNS: dict[str, tuple[str, Pronouns | None]] = {  # key: (label, forms for p
 
 
 class Persona(Profile):
-    """An identity you take on in a chat. Title, name, picture, description and lore books come from Profile."""
+    """An identity you take on in a chat. Title, name, picture, description and lorebooks come from Profile."""
     title: str = 'New persona'
     gender: str = ''
     pronouns: str = ''

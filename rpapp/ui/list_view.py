@@ -24,7 +24,7 @@ as long to draw, for the same look); each ⋮ menu built only as it's opened; an
 the cards off screen left undrawn by the browser (content-visibility, theme.py).
 
 CollectionPage (collection_page.py) builds on this for whole "list of saved
-objects" pages; the lore book page uses it directly for its entries.
+objects" pages; the lorebook page uses it directly for its entries.
 """
 from __future__ import annotations
 

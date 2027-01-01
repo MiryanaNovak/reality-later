@@ -1,6 +1,6 @@
-"""Lore books (SillyTavern "World Info"), in SillyTavern's own JSON format.
+"""Lorebooks (SillyTavern "World Info"), in SillyTavern's own JSON format.
 
-A lore book file looks like this (only `entries` is required):
+A lorebook file looks like this (only `entries` is required):
 
     {
       "name": "Eldoria",                    <- optional; SillyTavern otherwise uses the file name
@@ -209,7 +209,7 @@ def new_lore_book(name: str) -> LoreBook:
 
 
 def lore_book_store(data_dir) -> JsonStore[LoreBook]:
-    """The store for <data_dir>/lorebooks/. Its files are valid SillyTavern lore books too.
+    """The store for <data_dir>/lorebooks/. Its files are valid SillyTavern lorebooks too.
     Deleting a book deletes its vectors (vector search: vector_files.py)."""
     from .vector_files import delete_vectors
     store = JsonStore(Path(data_dir) / 'lorebooks', LoreBook.model_validate)

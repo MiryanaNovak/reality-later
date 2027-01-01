@@ -1,4 +1,4 @@
-"""Characters: the model and the interface. The shared profile parts (picture, lore books)
+"""Characters: the model and the interface. The shared profile parts (picture, lorebooks)
 are tested in depth in test_personas.py; here we check they work for characters too."""
 import asyncio
 import io
@@ -99,13 +99,13 @@ async def test_create_and_edit(setup):
     await user.should_see('52 characters · 0.1 of 32 KB')  # the summary: no tokens, it's never sent
     # Each part says who gets it.
     await user.should_see(marker='audience-legend')
-    await user.should_see('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lore books')
+    await user.should_see('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lorebooks')
     await user.should_see('Title, Picture, Tags, Summary, Description')
     assert len(user.find(marker='audience-ai').elements) == 6   # intro, Scenario, First and example, Tracked, Lore
     assert len(user.find(marker='audience-you').elements) == 3  # intro, Summary, Description
     await user.should_see('The AI never sees it.')
     message_box(user, 0).set_value('*She smiles.* "You\'re awake."')
-    by_label(user, ui.select)['Add a lore book'].set_value(eldoria.id)
+    by_label(user, ui.select)['Add a lorebook'].set_value(eldoria.id)
     await user.should_see(marker=f'lorebook-{eldoria.id}')
 
     saved = store.load(character.id)
@@ -178,7 +178,7 @@ async def test_picture_and_missing_lore_book(setup):
     lore.delete(book.id)
 
     await user.open(f'/characters/{character.id}/edit')
-    await user.should_see('Lore book "Ashfall Isles" is missing')
+    await user.should_see('Lorebook "Ashfall Isles" is missing')
     picker = user.find(marker='picture-upload').elements.pop()
     await picker.handle_uploads([SmallFileUpload(name='wren.png', content_type='image/png', _data=png())])
     await until(lambda: store.load(character.id).image != '')
@@ -186,4 +186,4 @@ async def test_picture_and_missing_lore_book(setup):
     assert (await user.http_client.get(f'/media/characters/{image}')).status_code == 200
 
     await user.open('/characters')
-    await user.should_see('1 lore book missing')
+    await user.should_see('1 lorebook missing')

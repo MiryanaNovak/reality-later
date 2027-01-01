@@ -1,4 +1,4 @@
-"""The starter set: example prompts, personas, characters and lore books, for a new install.
+"""The starter set: example prompts, personas, characters and lorebooks, for a new install.
 
     rpapp/starter/
         presets/<id>.json        the files exactly as in a data folder (see storage.py)
@@ -53,7 +53,7 @@ KINDS: dict[str, tuple[type[BaseModel], bool]] = {
 STORES: dict[str, Callable[[Path], JsonStore]] = {
     'presets': preset_store, 'personas': PersonaStore, 'characters': CharacterStore, 'lorebooks': lore_book_store,
 }
-NOUNS = {'presets': 'prompt', 'personas': 'persona', 'characters': 'character', 'lorebooks': 'lore book'}
+NOUNS = {'presets': 'prompt', 'personas': 'persona', 'characters': 'character', 'lorebooks': 'lorebook'}
 # What counts as "something saved already" in a data folder
 DATA_FOLDERS = (*KINDS, 'connections', 'conversations')
 SETTINGS = 'settings.json'
@@ -176,7 +176,7 @@ def freeze(source: str | Path, starter: str | Path = STARTER_DIR) -> Report:
         for item in found[folder]:
             for ref in item.lorebooks:
                 if ref.id not in books:
-                    report.warnings.append(f'"{item.label}" uses the lore book "{ref.name}", which isn\'t there.')
+                    report.warnings.append(f'"{item.label}" uses the lorebook "{ref.name}", which isn\'t there.')
 
     (starter / SETTINGS).unlink(missing_ok=True)
     settings_file = source / SETTINGS

@@ -57,7 +57,8 @@ def entry_from(expected: dict) -> CardEntry:
 def note_expected(n: cf.CatalogNote) -> dict:
     return {'publisher_key': n.publisher_key, 'created_at': n.created_at, 'publisher_name': n.publisher_name,
             'about': n.about, 'catalog_key': n.catalog_key, 'infohash': n.infohash, 'seq': n.seq, 'sfw': n.sfw,
-            'nsfw': n.nsfw, 'languages': [list(x) for x in n.languages], 'tags': list(n.tags)}
+            'nsfw': n.nsfw, 'published': [n.published_sfw, n.published_nsfw],
+            'languages': [list(x) for x in n.languages], 'tags': list(n.tags)}
 
 
 def picture_files(item: dict) -> dict[str, bytes]:

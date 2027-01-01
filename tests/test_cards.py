@@ -142,7 +142,7 @@ def test_a_large_card():
 @pytest.mark.parametrize('name, content, message', [
     ('notes.txt', b'Just some text.', 'it\'s not a PNG picture, a JSON file or a CharX file'),
     ('photo.png', png_card(), 'This picture has no character card in it.'),
-    ('world.json', json.dumps({'entries': {'0': {'key': ['x']}}}).encode(), 'This is a lore book'),
+    ('world.json', json.dumps({'entries': {'0': {'key': ['x']}}}).encode(), 'This is a lorebook'),
     ('list.json', b'[1, 2]', 'it\'s not a PNG picture'),
     ('other.json', b'{"hello": "world"}', 'it has no character in it'),
     ('empty.charx', b'PK\x03\x04garbage', 'This CharX file is damaged'),
@@ -201,7 +201,7 @@ async def test_importing_from_the_characters_page(tmp_path):
         picker = user.find(ui.upload).elements.pop()
         await picker.handle_uploads([SmallFileUpload(name='seraphina.png', content_type='image/png',
                                                      _data=png_card(('ccv3', v3(character_book=BOOK))))])
-        await user.should_see('Imported "Seraphina" (V3 card), with its lore book "Eldoria".')
+        await user.should_see('Imported "Seraphina" (V3 card), with its lorebook "Eldoria".')
         await user.should_not_see('was not changed')
         await user.should_see('Character. Changes save automatically.')  # (its editor, opened)
         [character] = CharacterStore(tmp_path).list()

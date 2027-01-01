@@ -15,7 +15,7 @@
     /characters/<id>/edit       its editor (the cards' ⋮ › Edit, New, Duplicate): picture, title, name and
                                 tags; then, each folding away (open or not as last left on this device), its
                                 summary, description, scenario, first messages, example dialogues, what the
-                                memory keeps about you (tracked_editor.py), lore books, and the connection
+                                memory keeps about you (tracked_editor.py), lorebooks, and the connection
                                 and prompt its chats use (chat_settings.py); each part says
                                 whether the AI gets it. Its ⋮ menu: Publish to shared cards (sharing_page.py),
                                 when sharing cards can run here
@@ -79,7 +79,7 @@ DESCRIPTION_MARKDOWN = ['break-on-newline', 'fenced-code-blocks', 'tables', 'str
 # Links in a description open in a new tab (the app stays where it is)
 NEW_TAB = ('(e) => { const a = e.target.closest("a[href]"); if (a) { e.preventDefault(); '
            'window.open(a.href, "_blank", "noopener,noreferrer"); } }')
-SUMMARY_TOO_LONG = (f'Too long: {MAX_SUMMARY_BYTES // 1024} KB at most, as shared cards hold (about '
+SUMMARY_TOO_LONG = (f'Too long: {MAX_SUMMARY_BYTES // 1024} KB at most, as shared characters hold (about '
                     f'{MAX_SUMMARY_BYTES // 1000},000 letters; fewer in scripts like Chinese or Japanese). Shorten '
                     f'it, or move the rest to the Description.')
 
@@ -147,12 +147,12 @@ class CharactersSection(ProfileSection[Character]):
         self.store.save(imported.character)
         said = f'Imported "{imported.character.title}" ({card.version} card)'
         if imported.book is not None:
-            said += (f', linked to your lore book "{imported.book.name}", which has the same entries'
-                     if imported.book_reused else f', with its lore book "{imported.book.name}"')
+            said += (f', linked to your lorebook "{imported.book.name}", which has the same entries'
+                     if imported.book_reused else f', with its lorebook "{imported.book.name}"')
         return imported.character, said + '.'
 
     def export_card(self, character: Character) -> tuple[bytes, str, str]:
-        """The character as a V2 character card in a PNG, with their picture, lore books, and their description's
+        """The character as a V2 character card in a PNG, with their picture, lorebooks, and their description's
         and greetings' pictures written into it (see cards.py)."""
         content = card_png(self._card(character), self._picture(character), initials=initials(character.title))
         return content, f'{safe_file_name(character.title)}.png', 'image/png'
@@ -192,7 +192,7 @@ class CharactersSection(ProfileSection[Character]):
     def item_menu(self, character: Character) -> MenuItems:
         if self.sharing is None or self.sharing.sharing is None:
             return ()
-        return [('Publish to shared cards', lambda: self.publish(character), False)]
+        return [('Publish', lambda: self.publish(character), False)]
 
     def import_shared(self, file_name: str, content: bytes, languages: Iterable[str]) -> tuple[str, str, str]:
         """A shared card downloaded (publishing/sharing.py's importer): added as a new character, like Import;
@@ -208,7 +208,7 @@ class CharactersSection(ProfileSection[Character]):
                                           framed=lambda c: self._picture_file(c.image) if c.image else None)
 
     def card_fingerprint(self, character: Character) -> str:
-        """What its card holds, as a fingerprint: the card's data (its lore books in it) and its picture (by
+        """What its card holds, as a fingerprint: the card's data (its lorebooks in it) and its picture (by
         its file's name, made from its content). Kept when it's published (sharing_page.py), to tell whether
         it changed since: unlike the card's file, it doesn't change when the app's libraries draw or compress
         the PNG differently."""
@@ -337,7 +337,7 @@ class CharactersSection(ProfileSection[Character]):
     # -- its editor --------------------------------------------------------------------------------------
 
     def intro(self, character: Character) -> None:
-        audience_legend('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lore books',
+        audience_legend('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lorebooks',
                         'Title, Picture, Tags, Summary, Description')
         self._size_warning(character)
         self._shared_note(character)
@@ -583,7 +583,7 @@ class CharactersSection(ProfileSection[Character]):
             checked['as'], checked['busy'] = now, True
             try:
                 size, pictures = await asyncio.to_thread(self._sizes, character)
-            except Exception:  # (a damaged lore book, the disk...: publishing says, if it fails)
+            except Exception:  # (a damaged lorebook, the disk...: publishing says, if it fails)
                 log.exception('The size of %s\'s card can\'t be told', character.id)
                 return
             finally:
@@ -593,7 +593,7 @@ class CharactersSection(ProfileSection[Character]):
             text.text = (f'Too big to be published: its card would be {megabytes(size)}, and a shared card\'s is '
                          f'{megabytes(MAX_FILE_BYTES)} at most. ' +
                          ('Its description\'s pictures take the most room: remove some.' if pictures * 2 > size else
-                          'Shorten its texts or its lore books.'))
+                          'Shorten its texts or its lorebooks.'))
             box.set_visibility(size > MAX_FILE_BYTES)
 
         ui.timer(2.0, check)

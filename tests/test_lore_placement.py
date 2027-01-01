@@ -1,5 +1,5 @@
 """Where lore entries go in the prompt (prompts.py): in an order that doesn't change from one reply to the next
-(those always included first), and, with Settings › Lore books › "Lore and memories that come and go" set to "just
+(those always included first), and, with Settings › Lorebooks › "Lore and memories that come and go" set to "just
 before the last message", those that come and go leave the chat before them as it was (cached). (The memory isn't
 sent with replies yet: memory.py.)"""
 from nicegui import ui

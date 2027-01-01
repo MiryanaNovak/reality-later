@@ -136,7 +136,7 @@
    },
    "note": {
     "event": {
-     "id": "3de02b6e4a009b1a00f82a528c60941314712a60c2e03e5e8276b913e9b65e26",
+     "id": "3d7783d222d1d8f5e404504bc0edf0299ab0dc8cad18f9b140a4b0a5a1f6e48a",
      "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
      "created_at": 1767225600,
      "kind": 32003,
@@ -178,6 +178,11 @@
        "cards",
        "1",
        "1"
+      ],
+      [
+       "published",
+       "1767225600",
+       "1767139200"
       ],
       [
        "language",
@@ -225,7 +230,7 @@
       ]
      ],
      "content": "Cards I write, mostly slice of life.",
-     "sig": "55e154dee67bea64710765f92c1fc0b2ad640d962cf69bedfb65b5126b508c9de5d95eef906b30aa7f8eb6013599414439eeff9f14be957e68ac2866a7b3fe70"
+     "sig": "8a5606b5ef7c81ce33d3587b18a4d29a8daecaa10a21922853037249cf538659a7650243d6d1209e7db499e2369981601ea50c07f6ee25c9ebc9106baa8b45b1"
     },
     "expected": {
      "publisher_key": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
@@ -237,6 +242,10 @@
      "seq": 1767225600,
      "sfw": 1,
      "nsfw": 1,
+     "published": [
+      1767225600,
+      1767139200
+     ],
      "languages": [
       [
        "en",
@@ -353,7 +362,7 @@
    },
    "note": {
     "event": {
-     "id": "da74bcc4f2634ce8ebfdd70de193555ddefd7d42c7b2e2474679beff2f95a40d",
+     "id": "ea97755e856c28b737c7f9fc106ecc22ac3a4d3f28686cdab8bf215df156c0a0",
      "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
      "created_at": 1779364800,
      "kind": 32003,
@@ -397,6 +406,11 @@
        "0"
       ],
       [
+       "published",
+       "1779278400",
+       "0"
+      ],
+      [
        "language",
        "en",
        "1"
@@ -432,7 +446,7 @@
       ]
      ],
      "content": "Cards I write, mostly slice of life.",
-     "sig": "423d0815941c6cb020945764c2449805f09f68a9aaacaa9576b3966aa0fd6c103ea5658faf98a7ff94ed6d45a2f35cb124c898bbf118af6d61dcd29b7a1aa1ba"
+     "sig": "09718abdf9f8f1b4a2d9cab74b2af8f5ac19da0ae2c4fb78e3ffa7dca41c810a0daacde5940abd54fdaa578c1c1130276e88f14ad4d13277984c89599c13c9cb"
     },
     "expected": {
      "publisher_key": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
@@ -444,6 +458,10 @@
      "seq": 1779278400,
      "sfw": 2,
      "nsfw": 0,
+     "published": [
+      1779278400,
+      0
+     ],
      "languages": [
       [
        "en",
@@ -521,7 +539,7 @@
    },
    "note": {
     "event": {
-     "id": "5e0ebaeb7443e892d5a46632ba394c70d4a0a59ebdbaeca9a9fb59b23e0ae484",
+     "id": "af48dbc9aed9112bc2afec1a8198cfd9d4305b1b2fca89bb589528737885c4fe",
      "pubkey": "5bcb7616a592987b4ef99a5e853c05357b99ca484b72200437ad65121f071251",
      "created_at": 1775001600,
      "kind": 32003,
@@ -565,12 +583,17 @@
        "1"
       ],
       [
+       "published",
+       "0",
+       "1775001600"
+      ],
+      [
        "content-warning",
        "nsfw"
       ]
      ],
      "content": "",
-     "sig": "ed09a680de8616b18703a85d549edae16123c80d8e73fec93e077f5368794df8787134b61accd510d09b774fccf463dae11fa8854bca3233c5a2085750f8bc08"
+     "sig": "852e495d2aea511dca3088906eb5f2954a0d1b69e9e97012c8f671482cae034322c1ed2d3c7da7e743e64a82c1468ebdd6b2c0b6266d2d4ec7a5b25e507ea0af"
     },
     "expected": {
      "publisher_key": "5bcb7616a592987b4ef99a5e853c05357b99ca484b72200437ad65121f071251",
@@ -582,6 +605,10 @@
      "seq": 1775001600,
      "sfw": 0,
      "nsfw": 1,
+     "published": [
+      0,
+      1775001600
+     ],
      "languages": [],
      "tags": []
     }
@@ -630,7 +657,7 @@
    },
    "note": {
     "event": {
-     "id": "b81e6b10d29ff6d91b07b4fb18c38b7f93e8dd8b2dbe8851a6e7514280e4f521",
+     "id": "1aa76024f24efd5fb179b98aa3aa8c2c0be5a86e50290d9d7c790f718d41050f",
      "pubkey": "5bcb7616a592987b4ef99a5e853c05357b99ca484b72200437ad65121f071251",
      "created_at": 1775088000,
      "kind": 32003,
@@ -672,10 +699,15 @@
        "cards",
        "0",
        "0"
+      ],
+      [
+       "published",
+       "0",
+       "0"
       ]
      ],
      "content": "",
-     "sig": "1cb63b06fde3be8fb17569072d04ef8e173ee8f106e1b7685432c39ef0c477d4201607ae2417282d910acca645733abffe635394d098b08a7b1f11b39735411b"
+     "sig": "0600a3b53f71c35b241a45203347dfb6c4a5c20e2709c6663502a07aa188c09c6bcc99bb51781fe95a8440aa9294a6b97b1296dc5c76a66065980090b1105bcd"
     },
     "expected": {
      "publisher_key": "5bcb7616a592987b4ef99a5e853c05357b99ca484b72200437ad65121f071251",
@@ -687,6 +719,10 @@
      "seq": 1775088000,
      "sfw": 0,
      "nsfw": 0,
+     "published": [
+      0,
+      0
+     ],
      "languages": [],
      "tags": []
     }
@@ -1730,7 +1766,7 @@
    "name": "malformed",
    "about": "created_at as a string.",
    "event": {
-    "id": "3de02b6e4a009b1a00f82a528c60941314712a60c2e03e5e8276b913e9b65e26",
+    "id": "3d7783d222d1d8f5e404504bc0edf0299ab0dc8cad18f9b140a4b0a5a1f6e48a",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": "1767225600",
     "kind": 32003,
@@ -1772,6 +1808,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -1819,7 +1860,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "55e154dee67bea64710765f92c1fc0b2ad640d962cf69bedfb65b5126b508c9de5d95eef906b30aa7f8eb6013599414439eeff9f14be957e68ac2866a7b3fe70"
+    "sig": "8a5606b5ef7c81ce33d3587b18a4d29a8daecaa10a21922853037249cf538659a7650243d6d1209e7db499e2369981601ea50c07f6ee25c9ebc9106baa8b45b1"
    },
    "error": "malformed"
   },
@@ -1827,7 +1868,7 @@
    "name": "too_many_tags",
    "about": "251 tags.",
    "event": {
-    "id": "aee1627ce85b43e97510ec9d6e90df32dcdf8c15aa2d721971f8fbe98232558c",
+    "id": "733c47f0c112693027408988331a4f83c4332d4fa873b79572de78430ceabd4c",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -1869,6 +1910,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -2837,14 +2883,10 @@
      [
       "t",
       "x230"
-     ],
-     [
-      "t",
-      "x231"
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "df7934cbfa91153f13e187e04cc4fdba2d49711c46824a6ddfec748b1062d7b5cc692c3d1d6c903cf4b77abe7ef78438069f346f11da7dc4102b0dfaf1768662"
+    "sig": "76f182573b4609e367a74e90e064815bde5469556309c4a81f8ee3d14fb5c3d46150eb856125dc0e297e9b9cee5baa0c7ee147035363a2110bbb66891cbedc24"
    },
    "error": "too_large"
   },
@@ -2852,7 +2894,7 @@
    "name": "wrong_kind",
    "about": "Kind 30003 (a NIP-51 set).",
    "event": {
-    "id": "c2019b8b6b801b6fe9d29a63c39f4b3dd5cac80c0be9abbe44df83722de3189e",
+    "id": "fab887295cf9448b9a4759230010d7abcddd8f3a8dfe14f1b926e01a4c47fc86",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 30003,
@@ -2896,6 +2938,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -2941,7 +2988,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "5a1f6a5aef8c3d6b23a9e3961d569a53a00738ad5496e04ba9b2416b15bb29e8a03ae7ad412c407e39057458c0d07f990844bbf63df2091657416c5d5ec57627"
+    "sig": "de5a92ea024a52600d77ed83bb01b34b726e6b9c6aa3c5b01721f0f01c1040b53f6a96874c1f36f752eb5117cd2bc502144e520f66fe3efeaedeaf8512683b71"
    },
    "error": "wrong_kind"
   },
@@ -2949,7 +2996,7 @@
    "name": "no_marker",
    "about": "No [\"t\", \"ai-roleplay-card-catalog\"].",
    "event": {
-    "id": "c917ad1f64965c77f36b11ab551d0850855fb23e6d13fb51e77d4cd682a25046",
+    "id": "a4dc89d3fc4bb4f8b9d6ae1a448ba8438900a6f927c070421a53cee933da1bdc",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -2987,6 +3034,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3034,7 +3086,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "0089772a3fe91222d1c569ae6b63dfada326bc508e807b0fe631a54f0df3bae3e0b7e670579a5c876836041ef98f16d41c440a8ccec1f449de75d2124cd2df5c"
+    "sig": "e58b938c1ed0a97ffbacfe32974d9f872cb5f43b7907f2168cb48b4c0c02ef5186b21d78be3561f0dabc62006302fba3606f4eea18151948a744cf4380f48a6f"
    },
    "error": "not_a_catalog"
   },
@@ -3042,7 +3094,7 @@
    "name": "no_schema",
    "about": "No schema tag.",
    "event": {
-    "id": "13cea2ee0e09380912ca7c08378f21b452d35d9aae068ea4004660a733ea91f6",
+    "id": "c00cc4169763f16bcdbe033dc333a8d481d3c9aed4e91c502946cae911daace7",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3080,6 +3132,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3127,7 +3184,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "0da997e2f9e5f6cfaf04524c52605077abdae2115fbafdcb01e7cd9f533eabebf2a825f78b30799c98072cc4e876ab7dfa424b6652fd9ea1567754d96798e108"
+    "sig": "e25ae3b4cf030daab805289e4e22e7f9270e4fedad4d97eddedd49c75afec5b440beae5931a44136ed96078e7fd852178325adca11fc312c40134b1edec8cba6"
    },
    "error": "missing_tag:schema"
   },
@@ -3135,7 +3192,7 @@
    "name": "two_schemas",
    "about": "Two schema tags.",
    "event": {
-    "id": "007adaed051c40cebc6336cb3e2836caf43d07f0098674fb3e7f96311550a247",
+    "id": "615786d0dd4eb63a0338b22883dd7c8df3b129419028fa449fa1be382a92b646",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3177,6 +3234,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3228,7 +3290,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "31a0f496e55ee81b6bef8b5d1de274d5d21e69a504744ad2402350fb094f7c25b89b751baca8f40bd4793d1f3c266b62f1ef57b35d21bf2bc5cd263ef8da24da"
+    "sig": "05336a0a840d0b1db18cdf504624e403b8c150537a4666784baca09a4c7b1205db97c7066d06711bbefd3d32f04a02755274ae6131fb84f3bec83c90204b2f98"
    },
    "error": "duplicate_tag:schema"
   },
@@ -3236,7 +3298,7 @@
    "name": "schema_2",
    "about": "Schema 2.",
    "event": {
-    "id": "9a313ac9a430d853663560bf96093d04a7deab85b77a881dd87547a2bff1acd8",
+    "id": "f90a9859f096e37cb36c0c97c618e4b53921aa1ba23704d56ee585f790566afe",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3280,6 +3342,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -3325,7 +3392,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "33ec843527bd42c025c060db620526044a8a57b0eecd4c771b0c9c9c3268e6a762454e2896db05a73ff397fea5574ceeac965a70057a11ea71d84c90c77cac3d"
+    "sig": "77f6e461f5f78291ca2cb9dfdb893ed166096adac8ee8b517d2920f2384b46da486ea68b72e23204ffb517d44b48011437e7f80b4b71b3b16aef242d7a544758"
    },
    "error": "unsupported_schema"
   },
@@ -3333,7 +3400,7 @@
    "name": "control_character",
    "about": "A publisher name with a bell character.",
    "event": {
-    "id": "dc5e8073ef795fad6a26228f1a357c60d82f75f6cf8de046531166b7daec8f6b",
+    "id": "994d056181a4bcb1197e977d803b1ccfa779e550ed7091035afa40813be6aa6f",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3377,6 +3444,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -3422,7 +3494,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "a18ac7b19c1708023e42a3a14471e62dafae88249400c56c0d6a582c51b15dec3655413037bb7e1912107913e5fd7c74fe0ec006261282d2fe3d9eb043c1e097"
+    "sig": "8706597c7795cd50edd42fda535832fbdc3fb2cd04c2ae2eaf0f487615d8d81c7f1e9f1c7dd60a8eef56fe53acaaf18c63dc6cc01da30a57236a1cf46193a2bc"
    },
    "error": "control_character"
   },
@@ -3430,7 +3502,7 @@
    "name": "id_mismatch",
    "about": "The content changed after signing.",
    "event": {
-    "id": "3de02b6e4a009b1a00f82a528c60941314712a60c2e03e5e8276b913e9b65e26",
+    "id": "3d7783d222d1d8f5e404504bc0edf0299ab0dc8cad18f9b140a4b0a5a1f6e48a",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3472,6 +3544,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3519,7 +3596,7 @@
      ]
     ],
     "content": "Changed.",
-    "sig": "55e154dee67bea64710765f92c1fc0b2ad640d962cf69bedfb65b5126b508c9de5d95eef906b30aa7f8eb6013599414439eeff9f14be957e68ac2866a7b3fe70"
+    "sig": "8a5606b5ef7c81ce33d3587b18a4d29a8daecaa10a21922853037249cf538659a7650243d6d1209e7db499e2369981601ea50c07f6ee25c9ebc9106baa8b45b1"
    },
    "error": "id_mismatch"
   },
@@ -3527,7 +3604,7 @@
    "name": "bad_signature",
    "about": "Signed by another key.",
    "event": {
-    "id": "3de02b6e4a009b1a00f82a528c60941314712a60c2e03e5e8276b913e9b65e26",
+    "id": "3d7783d222d1d8f5e404504bc0edf0299ab0dc8cad18f9b140a4b0a5a1f6e48a",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3569,6 +3646,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3616,7 +3698,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "f12d40d4278041b5747a2937d77e2a0c76e94cea3ce2d25c0fadcfa9d372559565983cad4650d745369861d0c99765f1eca1441cab7056c2df48942ac3124db8"
+    "sig": "e35b1d15ca1e14ed162a36134bdf7da27e7c2a49da71a85bc8b24e18b9bc7b44041a0adedfbf6dc3231afd0413d9b35cf238b70fefca9ec6e6380dee9d857ecf"
    },
    "error": "bad_signature"
   },
@@ -3624,7 +3706,7 @@
    "name": "from_the_future",
    "about": "Dated 15 minutes and 1 second after \"now\".",
    "event": {
-    "id": "ba4cd60f96698ab273d5127b63451b97f30006aeb942ab77b616890cc74048c6",
+    "id": "a18117dedbd82529522e5d26f4c13870b033dd6a13db189177f50125c4c5bdc2",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1780272901,
     "kind": 32003,
@@ -3668,6 +3750,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -3713,7 +3800,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "3f05ce8b9420967a7055116984da3736412c0d5cac15759fb8f854abf2a7722d2dafa56b0378da123b2f6b5921440dd615bd03619e5d85dde850c3837232f6f2"
+    "sig": "674c9d30536d30e55f13fcf8a023a5045f0577d5eb326da6e2cf5e57cdceed831f1ab75fc983042f2bcdd764b824fdf91fd8e3515b5673c3a9c1ae9a9ff0ea31"
    },
    "error": "from_the_future"
   },
@@ -3721,7 +3808,7 @@
    "name": "no_d",
    "about": "No d tag.",
    "event": {
-    "id": "a71dd33badd7acd8f89f9c9920308504326e21289d2cf7843a680dbec221f1d4",
+    "id": "8b707203a8af7bb8f9df0d9abf5a572171c6844a98f0572d1c5cc2d41d15d931",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3761,6 +3848,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -3806,7 +3898,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "ad60a72fdd36887bd8283d5fed760d3426258bbba137e1d3e342ea1e9479062366f46ee8c18e0e15b0940a11314eae759ac57209e11b66e83a9d8a0c3d70af45"
+    "sig": "c15e88cb968bff873ed0cd7c5b0df24e99693b0af9c2aa08607aeb77c46b83579b2a1a5e99ca8bd5cc6b0fa35da7b1c1d37bf30cbe08ce5ad58b8cc0d57c34c6"
    },
    "error": "missing_tag:d"
   },
@@ -3814,7 +3906,7 @@
    "name": "two_x",
    "about": "Two x tags.",
    "event": {
-    "id": "9e1fc59af8aa7d20e1ad054062daab3bf87db10674a06142ac3240ee98a73bf9",
+    "id": "6e974f8827bf87b91884f216ed306a7882b9551bcb3d7fcf5f0ede7d836b7e6c",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3856,6 +3948,11 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3907,7 +4004,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "9ac3495a2ff0107f2c73e3813e2e974f8c04c9e0932a8e345bca7aa4cf850f415e308435473b689601dbecf832de7c69ae39c08cd09da1a97e093e6132b90ebd"
+    "sig": "916c4722ea59a34aa9d0ad1e54612c8304b6f1d6d670b1bad36d3fc5d58d1056f81e2977ed7a334e92734b2777dd7f1e8f2828b6ce8a80dc586a05a1bd45fb22"
    },
    "error": "duplicate_tag:x"
   },
@@ -3915,7 +4012,7 @@
    "name": "no_cards",
    "about": "No cards tag.",
    "event": {
-    "id": "19856bd71cd830d40dc2762ced92479433cd9a10142bec5b3d04d736c0dc3120",
+    "id": "7eb487dc3b7bfb02549df9a86fcbc76dfabbf8b4cf1c199e83e6b137cdeae228",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -3952,6 +4049,11 @@
      [
       "seq",
       "1767225600"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
      ],
      [
       "language",
@@ -3999,7 +4101,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "bcd4f3cdc157bc54cf7ad52d8fad69d975ade0f3775b3314995d5af7bd6f58284dd5e4e51f570d67c720a5651b574d7d0d65efcec1d79a753499539bccb21b82"
+    "sig": "bc7de27ff239f5fd6a21149204495dec2b29a8eb7135aba399d557b4b2e3d1468e3ceaabbf2b5dc9fa226f90f84db4d8b06959e28379b960a4720767986770d0"
    },
    "error": "missing_tag:cards"
   },
@@ -4007,7 +4109,7 @@
    "name": "other_d",
    "about": "Another d tag: not this publisher's catalog note.",
    "event": {
-    "id": "6a7768a85886aaac44a03d1b3326a6c56c054b58de49a82525570c5a1fc6003e",
+    "id": "241145030a2e8f229f1a3e2551638a20786684ed9373ee4bbf629ab2bcc330f0",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4051,6 +4153,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4096,7 +4203,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "1e317074e0930ec83dcabf605ac02e73a93f4619c5e44b50865a635c5211534e69e401fde7ca504c6c4fe7be9125d4e2e086cce5f001bab8a7f31902c248206c"
+    "sig": "dfe6385c55fb4fd86f7a7b1f7c1bcb92b242a470f0f438f2759b281c44784ee99f1ccbdc33b846b3ac70c32e51003faab0fae4e0db61b2be1564ef2013af6b09"
    },
    "error": "bad_d"
   },
@@ -4104,7 +4211,7 @@
    "name": "publisher_empty",
    "about": "An empty publisher name.",
    "event": {
-    "id": "4e7348f045c57f0fe850e78b1980361a173e390a922e30b3793b766c50b95520",
+    "id": "0be4e50b88a197456feb094a791aba6b8c0e51263eb7c400f799eb382c9e435b",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4148,6 +4255,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4193,7 +4305,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "75ffe6d2723148b74cfb163d150d96c3705f320a113d1e3c264d8b41e23a1b36a350ad6f49aee9188e4e7105e9386b667a11c935e79105b56c6a80d5aa9c0795"
+    "sig": "127048dc845583226489a4c7438ba7fc39b178a5db2cdb408198aa64b346f0eb9c803721b82da73d96b02703c28d6bce9f2af6672d753d45d725e515c05dc37c"
    },
    "error": "empty:publisher"
   },
@@ -4201,7 +4313,7 @@
    "name": "publisher_101",
    "about": "A publisher name of 101 characters.",
    "event": {
-    "id": "6ce0e32bf975a07c0218de3542eadd2de6fd27a9efa1b10806392d9627c59c4b",
+    "id": "1a8eee2230a19da21303c1184253c5464826069e8ab546f3459e019ff3f85ce4",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4245,6 +4357,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4290,7 +4407,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "bc779ad7133f7bc2332517aa041760ad4a9f625aa4a7aa693499c18d8e9336f7a9a273c6673f2f499d37bf17f737e230c7dd8d80b81ae6aa470e32daf8944e05"
+    "sig": "a5bf8ee65a939c1480aa0670526efcba23d7e1e79a0329a2a0a1abbd3659b88138c717f5899cd0a0d66ae3be9a6733347af4b4a3e558892580c5359185a0d28c"
    },
    "error": "too_long:publisher"
   },
@@ -4298,7 +4415,7 @@
    "name": "catalog_key_short",
    "about": "A catalog key of 63 hex digits.",
    "event": {
-    "id": "b2a515252d3b7581422a2beafc24d499b5f45b1bd3d76a0a3e436398e6d0f45d",
+    "id": "f36a13b13dd1db696ae4f95cd347853342093468864de076de5d905f23eb8393",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4342,6 +4459,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4387,7 +4509,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "4794b48286661360a71a713d757a5e4994dc0b7fff7f7df47c66f0ddc9514076b355ff67eaa5aab615e7400217f6667305f6cabaa41865dc3b9899b12d4dd0cb"
+    "sig": "52bd3b502704545502a00f0c98e4678c968e2cf65ebfcf7a25d327e2cc8fa92c2fa8afd896175fca95a1045664f02e5f034920d5a60fa51828f0945a55fe2c7d"
    },
    "error": "bad_catalog_key"
   },
@@ -4395,7 +4517,7 @@
    "name": "no_salt",
    "about": "The catalog tag without its salt.",
    "event": {
-    "id": "17c0a0fc17bc33a594b7d0151168cf64ab023476c3a80de547ba5b0dae3428ce",
+    "id": "b8ae10c5e5a1520be38626f46050da7947575fd6e1121ac41635572e39a769f2",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4438,6 +4560,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4483,7 +4610,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "92a62f37b97c226d5cafca017549d6c5c92446de3de1b1d91c8efe4a0ee82282eb014954180f5ce5e19088ff4b354d0d8e01ff2f282c95c38bfe2d78556da6de"
+    "sig": "e49191c045662949d765f8fc779642dd17cf8c42483f33996e2374b8cff621fd962ac317cb586a657d7ad09b6bf85e144af8909d0f5c542a2e3d89dfa82e0e85"
    },
    "error": "bad_salt"
   },
@@ -4491,7 +4618,7 @@
    "name": "other_salt",
    "about": "Another salt.",
    "event": {
-    "id": "c11159aba38cb82bf2c1cbd2eea294834c511fbe88159458e476142eb660a27e",
+    "id": "172d51a2fe6f243c116e1bcb3292abe4706da89e6ff4c380e3dc3ba34d6742ce",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4535,6 +4662,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4580,7 +4712,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "c1e439e2a0987bfe40f44297a46754bc7cda0e541ef853adbc2b73af1f1be7ebeb40d1a4753243fd5c89d71530282af1660c56e0a9530a4c7d3c73f7793ded8d"
+    "sig": "6b4d3bb70ecc61cc4dd1ced5c3f79da5f9eba9a07fc233be5f297ca484aec391487d2fec875a9c4f9c4eb88f457588cfd23107917fe75cc4c7652fa33acf4a6e"
    },
    "error": "bad_salt"
   },
@@ -4588,7 +4720,7 @@
    "name": "infohash_uppercase",
    "about": "The infohash in uppercase.",
    "event": {
-    "id": "d93f69f664f9193416d6f9a82d49dc441746433a34ed36733bceeb127090752a",
+    "id": "c50e1803d1ef83dbee7010f5b894cd9aef0456dc9d8061f2f2f3de5971e79459",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4632,6 +4764,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4677,7 +4814,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "10ac9ae82e1f150d183cffd93e733d2a0f011ddc036207f7985683fa3fa505b2a546bc2b746445c05db9584eeffa111b42f2c1816d7392db26aec3b52ac97c62"
+    "sig": "735ecfff2e354d688d7244699b4d22e7f44a03b07ce8170b95d8d74cdbda0cb4dd6a67a8774c40f278d4e9d1fa116b5c77ada448b7dd11c87961a973f6c7bd21"
    },
    "error": "bad_infohash"
   },
@@ -4685,7 +4822,7 @@
    "name": "seq_leading_zero",
    "about": "seq \"01767225600\".",
    "event": {
-    "id": "1838786996c20e39d4646b48b7b6aba92f81bdd4ae8d7881156dee71ae141872",
+    "id": "101a31b397bca727c13f44261d9ba2af8827552ca6fa1f4c53242dde7580db75",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4729,6 +4866,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4774,7 +4916,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "da30a9e1639e1c82e30ed690e6dfe3fa62d950610ab22f64eec6551352d34a01bf9749ad5b2578a34a9592d98ce5e4101841fc96f24a77002d50c6f98034b27c"
+    "sig": "3b7038a9c9cdc8138329f69c471ca13727cf6de88d71554a3b42e4aa43b6617c39c98c5e65171fb7cf96e1ee58902e1b67aa8618bc08517fca2cda57d3216240"
    },
    "error": "bad_seq"
   },
@@ -4782,7 +4924,7 @@
    "name": "cards_one_count",
    "about": "The cards tag with one count.",
    "event": {
-    "id": "7f9c855e9d935c3cb80159c6ecce45705a6b49f89e93d11e80a136568a552cdc",
+    "id": "3742794b88af91df6b5c76c66756829f724fd21bbf2cf97fc980b1bba3c666b5",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4825,6 +4967,11 @@
       "1"
      ],
      [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
       "language",
       "en",
       "1"
@@ -4870,7 +5017,7 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "5d22eec7a8600d3dd63151f861b72295a3f1cf5ad0d0e6c5b305f20b61810954969c111eea1cda38c17a7c36b5a7ba473924862f278accbf08d52552fcc372a6"
+    "sig": "9b08b15adfce273f99f1a3a162de131094b97994d4c2ffd4068bfa62886ced578d96c51fc192aa8115d839b2c19b6f283347e98792ca39fcc6570b3a59410e66"
    },
    "error": "bad_cards"
   },
@@ -4878,7 +5025,7 @@
    "name": "cards_501",
    "about": "501 SFW cards.",
    "event": {
-    "id": "3437e4533ead74322dabac778f92feb19726f1d60dc84e92045e56ab3f70f4a9",
+    "id": "e0445ceb50ce16a1ee43a7f98447715ceb313da038f28229312d105b21b5b9ae",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -4919,6 +5066,322 @@
      [
       "cards",
       "501",
+      "0"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
+      "language",
+      "en",
+      "1"
+     ],
+     [
+      "language",
+      "fr",
+      "1"
+     ],
+     [
+      "L",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "en",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "fr",
+      "ISO-639-1"
+     ],
+     [
+      "t",
+      "anime"
+     ],
+     [
+      "t",
+      "roleplay"
+     ],
+     [
+      "t",
+      "romance"
+     ],
+     [
+      "t",
+      "slice-of-life"
+     ],
+     [
+      "t",
+      "university"
+     ]
+    ],
+    "content": "Cards I write, mostly slice of life.",
+    "sig": "440a1d4e1b08b276d5981e2d18f28ee70746b828c79a03c91463b40e4ced2cb167e6d42cc0cbd08277149d72ed09c237fc9bb05d117ebb7fc31ee84c1e7c451d"
+   },
+   "error": "bad_cards"
+  },
+  {
+   "name": "about_too_long",
+   "about": "An about text of 2,049 bytes.",
+   "event": {
+    "id": "285369484b20e71f254dd1de8c4be05360f6bdcac1a310cd8dd9a45ad0d3b0a8",
+    "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
+    "created_at": 1767225600,
+    "kind": 32003,
+    "tags": [
+     [
+      "d",
+      "reality-later-catalog"
+     ],
+     [
+      "t",
+      "ai-roleplay-card-catalog"
+     ],
+     [
+      "schema",
+      "1"
+     ],
+     [
+      "alt",
+      "Character card catalog: Marie"
+     ],
+     [
+      "publisher",
+      "Marie"
+     ],
+     [
+      "catalog",
+      "5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170",
+      "reality-later-catalog"
+     ],
+     [
+      "x",
+      "43c0373a4a80269716a8f6726ab76af70a78e782"
+     ],
+     [
+      "seq",
+      "1767225600"
+     ],
+     [
+      "cards",
+      "1",
+      "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
+      "language",
+      "en",
+      "1"
+     ],
+     [
+      "language",
+      "fr",
+      "1"
+     ],
+     [
+      "L",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "en",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "fr",
+      "ISO-639-1"
+     ],
+     [
+      "t",
+      "anime"
+     ],
+     [
+      "t",
+      "roleplay"
+     ],
+     [
+      "t",
+      "romance"
+     ],
+     [
+      "t",
+      "slice-of-life"
+     ],
+     [
+      "t",
+      "university"
+     ]
+    ],
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "sig": "33f9e01ba77c2f14d707bc12a705ed9ce0c6e407218e101293a6afa1d86ce5cf57287ce2fc36dc11e20ae0c0e2093b07f4b7f8e083db824993d971d57cf6e3e6"
+   },
+   "error": "too_long:about"
+  },
+  {
+   "name": "two_published",
+   "about": "Two published tags.",
+   "event": {
+    "id": "69c2f048857e6497b011b73d08741913936711bebaf6c0cd67cffb414662edce",
+    "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
+    "created_at": 1767225600,
+    "kind": 32003,
+    "tags": [
+     [
+      "d",
+      "reality-later-catalog"
+     ],
+     [
+      "t",
+      "ai-roleplay-card-catalog"
+     ],
+     [
+      "schema",
+      "1"
+     ],
+     [
+      "alt",
+      "Character card catalog: Marie"
+     ],
+     [
+      "publisher",
+      "Marie"
+     ],
+     [
+      "catalog",
+      "5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170",
+      "reality-later-catalog"
+     ],
+     [
+      "x",
+      "43c0373a4a80269716a8f6726ab76af70a78e782"
+     ],
+     [
+      "seq",
+      "1767225600"
+     ],
+     [
+      "cards",
+      "1",
+      "1"
+     ],
+     [
+      "published",
+      "1767225600",
+      "1767139200"
+     ],
+     [
+      "language",
+      "en",
+      "1"
+     ],
+     [
+      "language",
+      "fr",
+      "1"
+     ],
+     [
+      "L",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "en",
+      "ISO-639-1"
+     ],
+     [
+      "l",
+      "fr",
+      "ISO-639-1"
+     ],
+     [
+      "t",
+      "anime"
+     ],
+     [
+      "t",
+      "roleplay"
+     ],
+     [
+      "t",
+      "romance"
+     ],
+     [
+      "t",
+      "slice-of-life"
+     ],
+     [
+      "t",
+      "university"
+     ],
+     [
+      "published",
+      "0",
+      "0"
+     ]
+    ],
+    "content": "Cards I write, mostly slice of life.",
+    "sig": "1abffd898dbd247aa98d0cbcdb170ed8973a8db6c470b7157efca20765588aaecc39ac7f10a49b8075077f43d3109612bb9e705f7887d967b26592bccc64bfe7"
+   },
+   "error": "duplicate_tag:published"
+  },
+  {
+   "name": "published_after_seq",
+   "about": "A newest SFW card published after the catalog's seq.",
+   "event": {
+    "id": "7af2f042b5ce766e15f158f976bb58d968148a76498d2746c6334a41a1ce3c94",
+    "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
+    "created_at": 1767225600,
+    "kind": 32003,
+    "tags": [
+     [
+      "d",
+      "reality-later-catalog"
+     ],
+     [
+      "t",
+      "ai-roleplay-card-catalog"
+     ],
+     [
+      "schema",
+      "1"
+     ],
+     [
+      "alt",
+      "Character card catalog: Marie"
+     ],
+     [
+      "publisher",
+      "Marie"
+     ],
+     [
+      "catalog",
+      "5113239f32cf987712176a2a173d812752556eda531799c8d0eb5f9c024d6170",
+      "reality-later-catalog"
+     ],
+     [
+      "x",
+      "43c0373a4a80269716a8f6726ab76af70a78e782"
+     ],
+     [
+      "seq",
+      "1767225600"
+     ],
+     [
+      "cards",
+      "1",
+      "1"
+     ],
+     [
+      "published",
+      "1767225601",
       "0"
      ],
      [
@@ -4967,15 +5430,15 @@
      ]
     ],
     "content": "Cards I write, mostly slice of life.",
-    "sig": "0a71a17b09a78e8dfdb17770510cfc6c1e18f600bdb29239af356f359ce8214972bc26724a7fd07df056c36a6ca823a59588b71f12553c77286db5b1fa775690"
+    "sig": "bd4954a829468062cab5d0196ab82356571b52a8455629732f2ecff4305a5a4d30ee570bca0e84f5004d5f88e4f7722aae5bc09ac47da4df480e40cca5b549bd"
    },
-   "error": "bad_cards"
+   "error": "bad_published"
   },
   {
-   "name": "about_too_long",
-   "about": "An about text of 2,049 bytes.",
+   "name": "published_one_date",
+   "about": "The published tag with one date.",
    "event": {
-    "id": "23a3ad433dff6e2e2d1632d07e23bc453617d36615c1fbe5f22782545284d651",
+    "id": "d155412043b3620950a4e40b2620332002742bc66f41399bab4ce94740196092",
     "pubkey": "d26a1ef2eb3e3e72c32641593d2d0d335c008a09ddded309b481d1ff0a3f42f6",
     "created_at": 1767225600,
     "kind": 32003,
@@ -5017,6 +5480,10 @@
       "cards",
       "1",
       "1"
+     ],
+     [
+      "published",
+      "1767225600"
      ],
      [
       "language",
@@ -5063,10 +5530,10 @@
       "university"
      ]
     ],
-    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    "sig": "a8d29acafb3d1d0272668970ccb3168f043b14d7f62eafd89f77525775f5ce7ba0234d08b5d1063c426411b1b7881964e72c0dff2019e9b5e4ee6a36de7f81da"
+    "content": "Cards I write, mostly slice of life.",
+    "sig": "f73dc30b198aeb420ee66e597c8585d07a60770539156557f7da499443e1ea1645003aacbcd2bf4b770bd67c8347880d11b4920a0e772e84fe0a99762bb11077"
    },
-   "error": "too_long:about"
+   "error": "bad_published"
   }
  ],
  "links": [

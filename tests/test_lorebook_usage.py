@@ -1,4 +1,4 @@
-"""Where lore books are used: the list's note, the delete warning, the book page's sections."""
+"""Where lorebooks are used: the list's note, the delete warning, the book page's sections."""
 import pytest
 from nicegui import ui
 from nicegui.testing import user_simulation
@@ -93,4 +93,4 @@ async def test_book_page_lists_characters_and_personas(setup):
 
     await user.open(f'/lorebooks/{unused.id}')
     with user.scope(marker='used-by-personas'):
-        await user.should_see("No persona uses this lore book. You can add it from a persona's page.")
+        await user.should_see("No persona uses this lorebook. You can add it from a persona's page.")

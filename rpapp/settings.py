@@ -20,7 +20,7 @@
 
 Settings are grouped by topic, one sub-object per section of the Settings
 page. The chat connection is referenced by id with its name
-remembered, like lore books: if it's deleted, the page can say which one.
+remembered, like lorebooks: if it's deleted, the page can say which one.
 """
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class ChatSettings(BaseModel):
 
 
 class LoreSettings(BaseModel):
-    """How lore book entries are picked; entries can override the first three."""
+    """How lorebook entries are picked; entries can override the first three."""
     model_config = ConfigDict(extra='ignore', validate_assignment=True)
 
     scan_depth: int = Field(2, ge=0, le=1000)      # how many of the last messages are scanned for keywords
@@ -153,20 +153,21 @@ MAX_HIDDEN = 200  # tags to hide, words to hide
 
 
 class SharingSettings(BaseModel):
-    """Which shared cards to show, and how they're shared (see rpapp/publishing/ and ui/sharing_page.py). The relays
-    are in the sharing database."""
+    """Which shared characters to show (the sharing pages' filters), and how they're shared (see rpapp/publishing/
+    and ui/sharing_page.py). The relays are in the sharing database."""
     model_config = ConfigDict(extra='ignore', validate_assignment=True)
 
-    show_nsfw: bool = False                                  # cards their publisher rated NSFW
-    languages: list[str] = Field(default_factory=list)       # Languages I read: cards in others aren't shown (those
+    show_nsfw: bool = False                                  # characters their creator rated NSFW
+    languages: list[str] = Field(default_factory=list)       # Shown languages: characters in others aren't shown (those
     #                                                          of no language are); empty: all of them
-    hidden_tags: list[str] = Field(default_factory=list)     # cards with any of these aren't shown
-    hidden_words: list[str] = Field(default_factory=list)    # nor those whose name or summary mentions one
-    publisher_name: str = ''                                 # the name cards are published under (the last one)
-    share_downloads: bool = True                             # the cards downloaded: shared in turn while the app runs
+    hidden_tags: list[str] = Field(default_factory=list)     # blocked tags: characters with any aren't shown
+    hidden_words: list[str] = Field(default_factory=list)    # blocked terms: nor those whose name or summary has one
+    publisher_name: str = ''                                 # your creator name (the last one)
+    share_downloads: bool = True                             # the characters downloaded: shared in turn while the app runs
     port: int | None = Field(None, ge=1024, le=65535)        # BitTorrent's (None: 6881, or the next free one)
     port_mapping: bool = True                                # the router asked to open it (UPnP, NAT-PMP)
     publishing_accepted: int = 0     # the version of the notice before publishing agreed to (ui/sharing_page.py)
+    following_view: Literal['characters', 'creators'] = 'characters'  # Following shows, the last chosen
 
     @field_validator('hidden_tags')
     @classmethod

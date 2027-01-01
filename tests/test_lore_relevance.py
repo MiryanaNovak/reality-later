@@ -38,7 +38,7 @@ def test_one_level_by_default():
     assert picked(result) == [('Council', 0, 'used'), ('Seravold', 1, 'used')]
     assert result.activations[1].reason == 'keyword "seravold" in entry "Council"'
     assert result.notes == ['1 more entry is named in entries brought in by others: chaining stops after 1 level '
-                            '(Settings › Lore books).']
+                            '(Settings › Lorebooks).']
 
     used, result = run(academy(), 'The council meets tonight.', settings=LoreSettings(recursion_levels=3))
     assert picked(result) == [('Council', 0, 'used'), ('Seravold', 1, 'used'), ('Lucian', 2, 'used'),

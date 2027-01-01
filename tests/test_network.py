@@ -1,4 +1,4 @@
-"""How others reach this computer (rpapp/publishing/seeder.py's network(), Settings › Sharing cards): the
+"""How others reach this computer (rpapp/publishing/seeder.py's network(), Settings › Sharing): the
 BitTorrent port, the router's answer, connections from the internet."""
 import asyncio
 import socket

@@ -497,7 +497,7 @@ class Replies:
             return Settings()  # the Settings page says the file is broken
 
     def books_for(self, conversation: Conversation) -> tuple[list[LoreBook], list[str]]:
-        """The lore books in play in the conversation, and the names of missing ones (see lore_books_for)."""
+        """The lorebooks in play in the conversation, and the names of missing ones (see lore_books_for)."""
         character = self.characters.get(conversation.character.id)
         persona = self.personas.get(conversation.persona.id)
         return lore_books_for(character, persona, self.lore_books)
@@ -798,7 +798,7 @@ class Replies:
     async def _known_lore(self, books: list[LoreBook], messages: list[ChatMessage], *, settings: Settings,
                           names: dict[str, str], character: Character | None, persona: Persona | None,
                           connection: Connection, params: GenerationParams) -> list[tuple[str, str]]:
-        """The lore book entries these messages bring in, as a chat reply would get them, all of them scanned:
+        """The lorebook entries these messages bring in, as a chat reply would get them, all of them scanned:
         (title, text). In the same share of the memory connection's space as lore in a chat."""
         if not books:
             return []

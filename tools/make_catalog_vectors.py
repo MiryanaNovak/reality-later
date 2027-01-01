@@ -90,7 +90,8 @@ def entry_expected(e: cf.CardEntry) -> dict:
 def note_expected(n: cf.CatalogNote) -> dict:
     return {'publisher_key': n.publisher_key, 'created_at': n.created_at, 'publisher_name': n.publisher_name,
             'about': n.about, 'catalog_key': n.catalog_key, 'infohash': n.infohash, 'seq': n.seq, 'sfw': n.sfw,
-            'nsfw': n.nsfw, 'languages': [list(x) for x in n.languages], 'tags': list(n.tags)}
+            'nsfw': n.nsfw, 'published': [n.published_sfw, n.published_nsfw],
+            'languages': [list(x) for x in n.languages], 'tags': list(n.tags)}
 
 
 def link_expected(link: cf.CatalogLink) -> dict:
@@ -440,6 +441,12 @@ def invalid_notes(event: dict) -> list[dict]:
     add('cards_one_count', 'The cards tag with one count.', 'bad_cards', resigned(replaced('cards', ['cards', '1'])))
     add('cards_501', '501 SFW cards.', 'bad_cards', resigned(replaced('cards', ['cards', '501', '0'])))
     add('about_too_long', 'An about text of 2,049 bytes.', 'too_long:about', resigned(content='x' * 2049))
+    add('two_published', 'Two published tags.', 'duplicate_tag:published',
+        resigned(event['tags'] + [['published', '0', '0']]))
+    add('published_after_seq', 'A newest SFW card published after the catalog\'s seq.', 'bad_published',
+        resigned(replaced('published', ['published', str(FIRST + 1), '0'])))
+    add('published_one_date', 'The published tag with one date.', 'bad_published',
+        resigned(replaced('published', ['published', str(FIRST)])))
     return out
 
 

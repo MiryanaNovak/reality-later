@@ -176,6 +176,17 @@ MIGRATIONS = [
     UPDATE note_tags SET key = tag_key(tag);
     CREATE INDEX note_tags_by_key ON note_tags (key);
     """,
+    # 3: when publishers last published, as this computer dates it (a card's date no later than when it first had
+    # that version of it; a new version with the same file keeps the last date: its publisher's word only goes so
+    # far), and what their note says of it (no later than when this computer first had that catalog version)
+    """
+    ALTER TABLE cards ADD COLUMN dated_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE cards SET dated_at = MIN(published_at, updated_at);
+    ALTER TABLE notes ADD COLUMN published_sfw INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE notes ADD COLUMN published_nsfw INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE notes ADD COLUMN version_seen_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE notes SET version_seen_at = received_at;
+    """,
 ]
 
 KEEP_OPENED = 7 * 24 * 3600  # seconds: a catalog opened, not followed, is kept that long since last opened
@@ -243,6 +254,9 @@ class NoteInfo:
     tags: tuple[str, ...]
     received_at: int
     event: Event = field(repr=False, compare=False)
+    published_sfw: int = 0        # when its newest SFW card was published, as the note says (0: none, not said)
+    published_nsfw: int = 0
+    version_seen_at: int = 0      # when this computer first had a note of this catalog version (its infohash)
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,6 +294,9 @@ class PublisherRow:
     tags: tuple[str, ...]         # the catalog's, if held, else the note's (the most used first)
     note: NoteInfo | None
     catalog: CatalogInfo | None
+    total: int = 0                # all their cards, whatever the filters: the catalog held's, else the note's
+    latest: int = 0               # when they last published a card that fits the filters, as this computer
+    #                               dates it (their catalog's dated_at, else their note's dates: 0, not known)
 
     @property
     def npub(self) -> str:
@@ -297,6 +314,7 @@ class CardRow:
     added_at: int
     updated_at: int
     publisher_name: str           # the catalog's (their current name)
+    dated_at: int = 0             # when it was published, as this computer dates it (what it's sorted by)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +355,8 @@ class PublisherQuery:
     text: str = ''                # words of their name or tags (from the start of words)
     tag: str = ''                 # one of their tags
     followed_only: bool = False
+    unfollowed_only: bool = False # (Discover)
+    include_hidden: bool = False  # those the filters leave no card of too (followed ones: not out of sight for good)
     exclude: tuple[str, ...] = () # (this computer's own keys)
     limit: int = 100
     offset: int = 0
@@ -467,17 +487,20 @@ class SharingStore:
         with self._write():
             if self._db.execute('SELECT 1 FROM blocked WHERE publisher = ?', (note.publisher_key,)).fetchone():
                 return False
-            row = self._db.execute('SELECT created_at, event_id FROM notes WHERE publisher = ?',
-                                   (note.publisher_key,)).fetchone()
+            row = self._db.execute('SELECT created_at, event_id, infohash, version_seen_at FROM notes '
+                                   'WHERE publisher = ?', (note.publisher_key,)).fetchone()
             if row is not None and (row['created_at'], _neg(row['event_id'])) >= (note.created_at, _neg(note.event_id)):
                 return False
+            seen = row['version_seen_at'] if row is not None and row['infohash'] == note.infohash else _now(at)
             self._db.execute('DELETE FROM notes WHERE publisher = ?', (note.publisher_key,))
             self._db.execute(
                 'INSERT INTO notes (publisher, event_id, created_at, event_json, name, about, catalog_key, infohash, '
-                'seq, sfw, nsfw, received_at, search) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'seq, sfw, nsfw, received_at, search, published_sfw, published_nsfw, version_seen_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 (note.publisher_key, note.event_id, note.created_at, note.event.to_json(), note.publisher_name,
                  note.about, note.catalog_key, note.infohash, note.seq, note.sfw, note.nsfw, _now(at),
-                 search_words(' '.join([note.publisher_name, *_tag_words(note.tags)]))))
+                 search_words(' '.join([note.publisher_name, *_tag_words(note.tags)])), note.published_sfw,
+                 note.published_nsfw, seen))
             self._db.executemany('INSERT INTO note_languages VALUES (?, ?, ?)',
                                  [(note.publisher_key, code, count) for code, count in note.languages])
             self._db.executemany('INSERT INTO note_tags (publisher, tag, position, key) VALUES (?, ?, ?, ?)',
@@ -504,7 +527,9 @@ class SharingStore:
         return NoteInfo(publisher=row['publisher'], event_id=row['event_id'], created_at=row['created_at'],
                         name=row['name'], about=row['about'], catalog_key=row['catalog_key'], infohash=row['infohash'],
                         seq=row['seq'], sfw=row['sfw'], nsfw=row['nsfw'], languages=languages, tags=tags,
-                        received_at=row['received_at'], event=Event.from_json(row['event_json']))
+                        received_at=row['received_at'], event=Event.from_json(row['event_json']),
+                        published_sfw=row['published_sfw'], published_nsfw=row['published_nsfw'],
+                        version_seen_at=row['version_seen_at'])
 
     # --- catalogs -----------------------------------------------------------------------------------
 
@@ -559,12 +584,14 @@ class SharingStore:
                                    (catalog.publisher_key,)).fetchone()
             if row is None or row[0] != catalog.catalog_key:
                 raise ValueError('That catalog isn\'t one this computer wants.')
-            old = {r['uuid']: (r['sha256'], r['added_at'], r['updated_at']) for r in self._db.execute(
-                'SELECT uuid, sha256, added_at, updated_at FROM cards WHERE publisher = ?', (catalog.publisher_key,))}
+            old = {r['uuid']: (r['sha256'], r['added_at'], r['updated_at'], r['dated_at']) for r in self._db.execute(
+                'SELECT uuid, sha256, added_at, updated_at, dated_at FROM cards WHERE publisher = ?',
+                (catalog.publisher_key,))}
             self._db.execute('DELETE FROM cards WHERE publisher = ?', (catalog.publisher_key,))
             added, updated = [], []
             for card in catalog.cards:
                 was = old.get(card.uuid)
+                dated_at = min(card.published_at, at)  # (no later than when this computer first had it)
                 if was is None:
                     added.append(card.uuid)
                     added_at = updated_at = at
@@ -573,7 +600,9 @@ class SharingStore:
                     if was[0] != card.sha256:
                         updated.append(card.uuid)
                         updated_at = at
-                self._insert_card(catalog.publisher_key, card, added_at, updated_at)
+                    else:  # (the same file: not published again, whatever its date says)
+                        dated_at = was[3]
+                self._insert_card(catalog.publisher_key, card, added_at, updated_at, dated_at)
             search = search_words(' '.join([catalog.publisher_name, *_tag_words(t for t, _ in catalog.tags())]))
             self._db.execute('UPDATE catalogs SET seq = ?, infohash = ?, info = ?, name = ?, about = ?, received_at = ?, '
                              'search = ? WHERE publisher = ?',
@@ -582,15 +611,15 @@ class SharingStore:
         withdrawn = tuple(sorted(set(old) - {c.uuid for c in catalog.cards}))
         return SavedCatalog(tuple(added), tuple(updated), withdrawn)
 
-    def _insert_card(self, publisher: str, c: CardEntry, added_at: int, updated_at: int) -> None:
+    def _insert_card(self, publisher: str, c: CardEntry, added_at: int, updated_at: int, dated_at: int) -> None:
         self._db.execute(
             'INSERT INTO cards (publisher, uuid, title, published_name, published_at, rating, spec, sha256, size, '
-            'extension, infohash, description, tags, language, trackers, picture, added_at, updated_at, search) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'extension, infohash, description, tags, language, trackers, picture, added_at, updated_at, search, '
+            'dated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (publisher, c.uuid, c.title, c.published_name, c.published_at, c.rating, c.spec, c.sha256, c.size,
              c.extension, c.infohash, c.description, json.dumps(list(c.tags)), c.language,
              json.dumps(list(c.trackers)), c.picture, added_at, updated_at,
-             search_words(' '.join([c.title, c.published_name, *_tag_words(c.tags)]))))
+             search_words(' '.join([c.title, c.published_name, *_tag_words(c.tags)])), dated_at))
         self._db.executemany('INSERT INTO card_tags (publisher, uuid, tag, key) VALUES (?, ?, ?, ?)',
                              [(publisher, c.uuid, t, tag_key(t)) for t in c.tags])
 
@@ -620,53 +649,15 @@ class SharingStore:
     # --- publishers and cards, as the pages list them -------------------------------------------------
 
     def publishers(self, query: PublisherQuery = ALL_PUBLISHERS) -> list[PublisherRow]:
-        """Publishers known by their note or their catalog (not blocked; not `exclude`), the most recently
-        updated first, with how many of their cards fit the filters: those with none left out (unless
-        followed)."""
-        f = query.filters
-        langs = list(f.languages)
-        hidden = _keys(f.hidden_tags)
-        shown_held = (f'(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher'
-                      f'{"" if f.show_nsfw else " AND k.rating = ?"}'
-                      f'{f" AND (k.language IS NULL OR k.language IN ({_marks(langs)}))" if langs else ""}'
-                      f'{f" AND NOT EXISTS ({_HIDDEN} AND t.key IN ({_marks(hidden)}))" if hidden else ""})')
-        if words := _phrases_arg(f.hidden_words):
-            shown_held = shown_held[:-1] + ' AND NOT mentions(k.title, k.description, ?))'
-        args_held: list = ([] if f.show_nsfw else ['sfw']) + langs + hidden + words
-        by_rating = 'n.sfw + n.nsfw' if f.show_nsfw else 'n.sfw'
-        if langs:
-            in_langs = (f'(SELECT COALESCE(SUM(l.count), 0) FROM note_languages l WHERE l.publisher = p.publisher '
-                        f'AND l.language IN ({_marks(langs)}))')
-            unknown = ('MAX(0, n.sfw + n.nsfw - (SELECT COALESCE(SUM(l.count), 0) FROM note_languages l '
-                       'WHERE l.publisher = p.publisher))')
-            shown_note = f'MIN({by_rating}, {in_langs} + {unknown})'
-            args_note: list = langs
-        else:
-            shown_note, args_note = by_rating, []
-        new = ('(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher AND c.followed = 1 '
-               'AND k.added_at > COALESCE(c.seen_at, c.followed_at, 0))')
-        where, args_where = ['p.publisher NOT IN (SELECT publisher FROM blocked)'], []
-        if query.exclude:
-            where.append(f'p.publisher NOT IN ({_marks(query.exclude)})')
-            args_where += list(query.exclude)
-        if query.followed_only:
-            where.append('c.followed = 1')
-        for term in search_terms(query.text):
-            where.append('(instr(COALESCE(c.search, \'\'), ?) > 0 OR instr(COALESCE(n.search, \'\'), ?) > 0)')
-            args_where += [' ' + term, ' ' + term]
-        if query.tag:
-            where.append('(p.publisher IN (SELECT publisher FROM note_tags WHERE key = ?) '
-                         'OR p.publisher IN (SELECT publisher FROM card_tags WHERE key = ?))')
-            args_where += [tag_key(query.tag)] * 2
-        sql = (f'SELECT p.publisher, CASE WHEN c.seq IS NOT NULL THEN {shown_held} ELSE {shown_note} END AS shown, '
-               f'{new} AS new, MAX(COALESCE(n.created_at, 0), COALESCE(c.received_at, 0)) AS updated '
-               f'FROM (SELECT publisher FROM notes UNION SELECT publisher FROM catalogs) p '
-               f'LEFT JOIN notes n ON n.publisher = p.publisher LEFT JOIN catalogs c ON c.publisher = p.publisher '
-               f'WHERE {" AND ".join(where)} AND (shown > 0 OR c.followed = 1) '
-               f'ORDER BY updated DESC, p.publisher LIMIT ? OFFSET ?')
+        """Publishers known by their note or their catalog (not blocked; not `exclude`), those who last
+        published first (latest), with how many of their cards fit the filters: those with none left out
+        (unless include_hidden; and followed ones not known yet, by note or catalog). By their catalog, if held
+        (exactly); else by what their note says: NSFW hidden, at least one SFW card; languages chosen, at least
+        one card in one of them (or of none said); tags hidden, at least one tag that isn't."""
+        sql, args = self._publishers_sql(query)
         with self._lock:
-            rows = self._db.execute(sql, [*args_held, *args_note, *args_where, min(query.limit, MAX_PAGE),
-                                          query.offset]).fetchall()
+            rows = self._db.execute(f'{sql} ORDER BY latest DESC, p.publisher LIMIT ? OFFSET ?',
+                                    [*args, min(query.limit, MAX_PAGE), query.offset]).fetchall()
             keys = [r['publisher'] for r in rows]
             notes = self.notes(keys)
             out = []
@@ -678,9 +669,75 @@ class SharingStore:
                 about = (catalog.about if held else None) or (note.about if note else '')
                 tags = self._catalog_tags(r['publisher']) if held or note is None else note.tags
                 out.append(PublisherRow(publisher=r['publisher'], name=name, about=about or '', shown=r['shown'],
-                                        new=r['new'], tags=tags, note=note, catalog=catalog))
+                                        new=r['new'], tags=tags, note=note, catalog=catalog, total=r['total'],
+                                        latest=r['latest']))
             return out
 
+    def count_publishers(self, query: PublisherQuery = ALL_PUBLISHERS) -> int:
+        """How many publishers publishers() finds, all pages."""
+        sql, args = self._publishers_sql(query)
+        with self._lock:
+            return self._db.execute(f'SELECT COUNT(*) FROM ({sql})', args).fetchone()[0]
+
+    def _publishers_sql(self, query: PublisherQuery) -> tuple[str, list]:
+        f = query.filters
+        langs = list(f.languages)
+        hidden = _keys(f.hidden_tags)
+        words = _phrases_arg(f.hidden_words)
+        fits_held = (f'{"" if f.show_nsfw else " AND k.rating = ?"}'
+                     f'{f" AND (k.language IS NULL OR k.language IN ({_marks(langs)}))" if langs else ""}'
+                     f'{f" AND NOT EXISTS ({_HIDDEN} AND t.key IN ({_marks(hidden)}))" if hidden else ""}'
+                     f'{" AND NOT mentions(k.title, k.description, ?)" if words else ""}')
+        args_fits: list = ([] if f.show_nsfw else ['sfw']) + langs + hidden + words
+        shown_held = f'(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher{fits_held})'
+        latest_held = (f'COALESCE(NULLIF((SELECT COALESCE(MAX(k.dated_at), 0) FROM cards k '
+                       f'WHERE k.publisher = p.publisher{fits_held}), 0), '
+                       f'(SELECT COALESCE(MAX(k.dated_at), 0) FROM cards k WHERE k.publisher = p.publisher))')
+        by_rating = 'n.sfw + n.nsfw' if f.show_nsfw else 'n.sfw'
+        if langs:
+            in_langs = (f'(SELECT COALESCE(SUM(l.count), 0) FROM note_languages l WHERE l.publisher = p.publisher '
+                        f'AND l.language IN ({_marks(langs)}))')
+            unknown = ('MAX(0, n.sfw + n.nsfw - (SELECT COALESCE(SUM(l.count), 0) FROM note_languages l '
+                       'WHERE l.publisher = p.publisher))')
+            shown_note = f'MIN({by_rating}, {in_langs} + {unknown})'
+            args_note: list = list(langs)
+        else:
+            shown_note, args_note = by_rating, []
+        if hidden:  # (their tags all hidden: none of their cards can show)
+            shown_note = (f'CASE WHEN NOT EXISTS (SELECT 1 FROM note_tags t WHERE t.publisher = p.publisher) '
+                          f'OR EXISTS (SELECT 1 FROM note_tags t WHERE t.publisher = p.publisher '
+                          f'AND t.key NOT IN ({_marks(hidden)})) THEN {shown_note} ELSE 0 END')
+            args_note = hidden + args_note
+        latest_note = ('MIN(MAX(n.published_sfw, n.published_nsfw), n.version_seen_at)' if f.show_nsfw
+                       else 'MIN(n.published_sfw, n.version_seen_at)')
+        new = ('(SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher AND c.followed = 1 '
+               'AND k.added_at > COALESCE(c.seen_at, c.followed_at, 0))')
+        where, args_where = ['p.publisher NOT IN (SELECT publisher FROM blocked)'], []
+        if query.exclude:
+            where.append(f'p.publisher NOT IN ({_marks(query.exclude)})')
+            args_where += list(query.exclude)
+        if query.followed_only:
+            where.append('c.followed = 1')
+        if query.unfollowed_only:
+            where.append('COALESCE(c.followed, 0) = 0')
+        for term in search_terms(query.text):
+            where.append('(instr(COALESCE(c.search, \'\'), ?) > 0 OR instr(COALESCE(n.search, \'\'), ?) > 0)')
+            args_where += [' ' + term, ' ' + term]
+        if query.tag:
+            where.append('(p.publisher IN (SELECT publisher FROM note_tags WHERE key = ?) '
+                         'OR p.publisher IN (SELECT publisher FROM card_tags WHERE key = ?))')
+            args_where += [tag_key(query.tag)] * 2
+        if not query.include_hidden:
+            where.append('(shown > 0 OR (c.followed = 1 AND c.seq IS NULL AND n.publisher IS NULL))')
+        sql = (f'SELECT p.publisher, '
+               f'CASE WHEN c.seq IS NOT NULL THEN {shown_held} ELSE COALESCE({shown_note}, 0) END AS shown, '
+               f'CASE WHEN c.seq IS NOT NULL THEN {latest_held} ELSE COALESCE({latest_note}, 0) END AS latest, '
+               f'CASE WHEN c.seq IS NOT NULL THEN (SELECT COUNT(*) FROM cards k WHERE k.publisher = p.publisher) '
+               f'ELSE COALESCE(n.sfw + n.nsfw, 0) END AS total, {new} AS new '
+               f'FROM (SELECT publisher FROM notes UNION SELECT publisher FROM catalogs) p '
+               f'LEFT JOIN notes n ON n.publisher = p.publisher LEFT JOIN catalogs c ON c.publisher = p.publisher '
+               f'WHERE {" AND ".join(where)}')
+        return sql, [*args_fits, *args_note, *args_fits, *args_where]
     def publisher(self, publisher: str, filters: Filters = NO_FILTERS) -> PublisherRow | None:
         """One publisher, as publishers() lists them (even with no card that fits the filters)."""
         with self._lock:
@@ -695,16 +752,27 @@ class SharingStore:
             if catalog is not None and catalog.followed:
                 new = self._db.execute('SELECT COUNT(*) FROM cards WHERE publisher = ? AND added_at > ?',
                                        (publisher, catalog.seen_at or catalog.followed_at or 0)).fetchone()[0]
+            if held:
+                dated = self._db.execute('SELECT * FROM cards WHERE publisher = ?', (publisher,)).fetchall()
+                total = len(dated)
+                latest = max((r['dated_at'] for r in dated if fits(_entry(r), filters)), default=0) or \
+                    max((r['dated_at'] for r in dated), default=0)
+            else:
+                total = note.sfw + note.nsfw if note else 0
+                latest = _note_latest(note, filters) if note else 0
             return PublisherRow(publisher=publisher, name=name or '', about=((catalog.about if held else None)
                                                                              or (note.about if note else '') or ''),
                                 shown=shown, new=new,
                                 tags=self._catalog_tags(publisher) if held or note is None else note.tags,
-                                note=note, catalog=catalog)
+                                note=note, catalog=catalog, total=total, latest=latest)
 
     def _shown(self, publisher: str, f: Filters, note: NoteInfo | None, catalog: CatalogInfo | None) -> int:
         if catalog is not None and catalog.held:
             return sum(1 for c in self._cards_of(publisher) if fits(c, f))
         if note is None:
+            return 0
+        hidden = set(_keys(f.hidden_tags))
+        if hidden and note.tags and all(tag_key(t) in hidden for t in note.tags):
             return 0
         by_rating = note.sfw + (note.nsfw if f.show_nsfw else 0)
         if not f.languages:
@@ -722,15 +790,23 @@ class SharingStore:
         return [_entry(r) for r in self._db.execute('SELECT * FROM cards WHERE publisher = ?', (publisher,))]
 
     def cards(self, query: CardQuery = ALL_CARDS) -> list[CardRow]:
-        """Cards of the catalogs held (not blocked), by the query's filters, the most recently published
-        first."""
+        """Cards of the catalogs held (not blocked), by the query's filters, the most recently published first
+        (as this computer dates them: dated_at)."""
         where, args = self._cards_where(query)
         sql = (f'SELECT k.*, c.name AS catalog_name FROM cards k JOIN catalogs c ON c.publisher = k.publisher '
-               f'WHERE {" AND ".join(where)} ORDER BY k.published_at DESC, k.publisher, k.uuid LIMIT ? OFFSET ?')
+               f'WHERE {" AND ".join(where)} ORDER BY k.dated_at DESC, k.publisher, k.uuid LIMIT ? OFFSET ?')
         with self._lock:
             rows = self._db.execute(sql, [*args, min(query.limit, MAX_PAGE), query.offset]).fetchall()
             return [CardRow(publisher=r['publisher'], entry=_entry(r), added_at=r['added_at'],
-                            updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '') for r in rows]
+                            updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '',
+                            dated_at=r['dated_at']) for r in rows]
+
+    def count_cards(self, query: CardQuery = ALL_CARDS) -> int:
+        """How many cards cards() finds, all pages."""
+        where, args = self._cards_where(query)
+        with self._lock:
+            return self._db.execute(f'SELECT COUNT(*) FROM cards k JOIN catalogs c ON c.publisher = k.publisher '
+                                    f'WHERE {" AND ".join(where)}', args).fetchone()[0]
 
     def card_languages(self, query: CardQuery = ALL_CARDS) -> list[str]:
         """The languages of the cards the query finds (its own language aside), the most cards first: those a
@@ -782,7 +858,8 @@ class SharingStore:
                                  'ON c.publisher = k.publisher WHERE k.publisher = ? AND k.uuid = ?',
                                  (publisher, uuid)).fetchone()
             return CardRow(publisher=r['publisher'], entry=_entry(r), added_at=r['added_at'],
-                           updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '') if r else None
+                           updated_at=r['updated_at'], publisher_name=r['catalog_name'] or '',
+                           dated_at=r['dated_at']) if r else None
 
     def catalog_cards(self, publisher: str) -> list[CardEntry]:
         """All the cards of a catalog held, as they are in it."""
@@ -955,6 +1032,13 @@ def fits(card: CardEntry, filters: Filters) -> bool:
     if filters.hidden_words and mentions(card.title, card.description, filters.hidden_words):
         return False
     return not filters.languages or card.language is None or card.language in filters.languages
+
+
+def _note_latest(note: NoteInfo, f: Filters) -> int:
+    """When a publisher last published, as their note says (the SFW date only, with NSFW hidden), and no later
+    than when this computer first had a note of that catalog version."""
+    said = max(note.published_sfw, note.published_nsfw) if f.show_nsfw else note.published_sfw
+    return min(said, note.version_seen_at)
 
 
 def _keys(tags: Iterable[str]) -> list[str]:

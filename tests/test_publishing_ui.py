@@ -77,18 +77,20 @@ def aria(tmp_path):
     return store, character
 
 
-# --- the publisher key, in Settings ---------------------------------------------------------------------
+# --- the creator key, in My publications ----------------------------------------------------------------
 
 async def test_making_and_backing_up_the_key(user, tmp_path):
-    await user.open('/settings')
-    await user.should_see(marker='sharing-make-key')
-    user.find(marker='sharing-make-key').click()
-    await user.should_see('Your publisher key is made')
+    await user.open('/publications')
+    await user.should_see(marker='publications-make-key')
+    await user.should_not_see(marker='publications-profile')
+    user.find(marker='publications-make-key').click()
+    await user.should_see('Your creator key is made')
+    await user.should_see(marker='publications-profile', retries=SLOW)
     me = identity.load_identity(identity.key_path(tmp_path))  # (with the HTTPS key, in certificates/)
-    await user.should_see(me.npub)
 
-    user.find(marker='sharing-backup-key').click()
+    user.find(marker='publications-show-key').click()
     await user.should_see(marker='key-backup')
+    await user.should_see(me.npub)  # (its public half, said too)
     assert value_of(user, 'key-backup-nsec') == me.nsec()
     user.find(marker='key-backup-file').click()
     assert (await user.download.next()).content == f'{me.nsec()}\n'.encode()
@@ -99,9 +101,10 @@ async def test_making_and_backing_up_the_key(user, tmp_path):
 
 async def test_using_another_key(user, tmp_path, sharing):
     first = sharing.create_identity()
-    await user.open('/settings')
-    await user.should_see(first.npub)
-    user.find(marker='sharing-replace-key').click()
+    await user.open('/publications')
+    await user.should_see(marker='publications-profile')
+    user.find(marker='publications-menu').click()
+    user.find(marker='menu-use-another-key').click()
     await user.should_see(marker='key-warning')
     user.find(marker='key-import-input').type(first.npub)  # (the public half: not a backup)
     user.find(marker='key-import').click()
@@ -110,30 +113,36 @@ async def test_using_another_key(user, tmp_path, sharing):
     other = nostr.new_secret()
     user.find(marker='key-import-input').clear().type(nostr.to_nsec(other))
     user.find(marker='key-import').click()
-    await user.should_see('Your publisher key is now')
+    await user.should_see('Your creator key is now')
     assert sharing.identity().secret == other
+    await user.should_see(marker='publications-profile', retries=SLOW)
+    user.find(marker='publications-show-key').click()
     await user.should_see(nostr.to_npub(nostr.public_key(other)))
+    with user.scope(marker='key-backup'):
+        user.find(kind=ui.button, content='Done').click()
+    await user.should_not_see(marker='key-backup')
     kept = [p for p in (tmp_path / 'certificates').iterdir() if p.name.startswith('nostr-key.replaced-')]
     assert len(kept) == 1 and identity.load_identity(kept[0]) == first  # (the one replaced, kept)
 
-    user.find(marker='sharing-replace-key').click()
+    user.find(marker='publications-menu').click()
+    user.find(marker='menu-use-another-key').click()
     await user.should_see(marker='key-make-new')
     user.find(marker='key-make-new').click()
-    await user.should_see('Your publisher key is now')
+    await user.should_see('Your creator key is now')
     assert sharing.identity().secret not in (first.secret, other)
 
 
 async def test_a_damaged_key(user, tmp_path, sharing):
     sharing.key_file.parent.mkdir(parents=True)
     sharing.key_file.write_text('not a key', encoding='utf-8')
-    await user.open('/settings')
-    await user.should_see(marker='sharing-key-problem')
-    user.find(marker='sharing-restore-key').click()
+    await user.open('/publications')
+    await user.should_see(marker='publications-key-problem')
+    user.find(marker='publications-restore-key').click()
     await user.should_see(marker='key-dialog')
     secret = nostr.new_secret()
     user.find(marker='key-import-input').type(nostr.to_nsec(secret))
     user.find(marker='key-import').click()
-    await user.should_see('Your publisher key is now')
+    await user.should_see('Your creator key is now')
     assert sharing.identity().secret == secret
     assert [p.read_text(encoding='utf-8') for p in (tmp_path / 'certificates').iterdir()
             if p.name.startswith('nostr-key.replaced-')] == ['not a key']  # (set aside, not lost)
@@ -149,7 +158,7 @@ def accept_notice(tmp_path):
 
 async def open_publishing(user, character):
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
+    user.find(marker='menu-publish').click()
     await user.should_see(marker='publish-dialog')
 
 
@@ -173,13 +182,13 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     store, character = aria(tmp_path)
     await open_publishing(user, character)
     await through_the_wizard(user)  # (the first time: what it means, the key made, how it's shared)
-    await user.should_see('Step 4 of 4: Your card')
+    await user.should_see('Step 4 of 4: Your character')
     assert value_of(user, 'publish-name') == 'Aria the Wanderer'
     assert value_of(user, 'publish-description') == 'A wandering bard.'
     await user.should_not_see('Everything in the card becomes public')  # (said by the wizard's first step)
 
     user.find(marker='publish-confirm').click()
-    await user.should_see('Give your publisher name')
+    await user.should_see('Give your creator name')
     user.find(marker='publish-publisher').type('Marie')
     user.find(marker='publish-confirm').click()
     await user.should_see('Rate it: SFW or NSFW.')
@@ -201,7 +210,7 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     await user.should_see('Shared from this computer while the app runs', retries=SLOW)
     await user.should_see('by you', retries=SLOW)
     await user.should_see(marker='card-picture', retries=SLOW)  # (the character's own, made small)
-    await user.should_not_see(marker='menu-block-this-publisher')
+    await user.should_not_see(marker='menu-block-this-creator')
 
     saved = store.get(character.id)
     assert saved.shared_uuid  # (given, and kept: publishing it again makes a new version)
@@ -231,7 +240,7 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     saved.scenario = '{{char}} sings, and fights.'
     store.save(saved)
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
+    user.find(marker='menu-publish').click()
     await user.should_see(marker='publish-new-version')
     user.find(marker='publish-confirm').click()
     await user.should_see('Published a new version of "Aria the Wanderer"', retries=SLOW)
@@ -259,7 +268,7 @@ async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
     franchise = user.find(marker='publish-franchise')
     franchise.trigger('inputValue', 'calofduty')
     await user.should_see('Did you mean call-of-duty?')
-    await user.should_see('1 card here')
+    await user.should_see('1 character here')
     user.find(marker='publish-franchise-suggestion-call-of-duty').click()
     await until(lambda: tags.value == ['female', 'any-pov', 'call-of-duty'])
     assert franchise.elements.pop().value == []  # (moved to the card's tags)
@@ -371,7 +380,7 @@ async def test_beyond_the_safeguards_said_first(user, tmp_path, sharing, relay, 
     store, character = aria(tmp_path)
     monkeypatch.setattr(cf, 'MAX_FILE_BYTES', 2_000)  # (its picture alone is bigger)
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
+    user.find(marker='menu-publish').click()
     await user.should_see(marker='publish-beyond-safeguards', retries=SLOW)
     await user.should_see('"Aria the Wanderer" can\'t be published')
     await user.should_see('Its card is too big to share: its file is')
@@ -387,9 +396,9 @@ async def test_beyond_the_safeguards_said_first(user, tmp_path, sharing, relay, 
     store.save(character)
     monkeypatch.setattr(cf, 'MAX_FILE_BYTES', 50_000)
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
-    await user.should_see('Most of it is its texts and lore books', retries=SLOW)
-    await user.should_see('shorten them, or take a lore book off the character.')
+    user.find(marker='menu-publish').click()
+    await user.should_see('Most of it is its texts and lorebooks', retries=SLOW)
+    await user.should_see('shorten them, or take a lorebook off the character.')
     assert relay.events == {} and sharing.store.catalogs() == ()  # (nothing published)
 
 
@@ -398,7 +407,7 @@ async def test_what_the_format_refuses(user, tmp_path, sharing):
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
+    user.find(marker='menu-publish').click()
     await user.should_see(marker='publish-name')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'nsfw')
@@ -417,7 +426,7 @@ async def test_the_card_starts_from_the_characters_summary_and_tags(user, tmp_pa
     character.tags = ['fantasy', 'Music']
     store.save(character)
     await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish-to-shared-cards').click()
+    user.find(marker='menu-publish').click()
     await user.should_see(marker='publish-name')
     assert value_of(user, 'publish-description') == 'A wandering bard.'
     assert value_of(user, 'publish-tags') == ['fantasy', 'music']
@@ -453,7 +462,7 @@ async def test_cancelling_changes_nothing(user, tmp_path, sharing):
     await open_publishing(user, character)  # (not through yet: again, the key there already)
     await user.should_see(marker='wizard-notice')
     user.find(marker='wizard-agree').click()
-    await user.should_see('Your publisher key. Its public half, which identifies you:')
+    await user.should_see('Your creator key. Its public half, which identifies you:')
     await user.should_see(sharing.identity().npub)
 
 
@@ -502,7 +511,7 @@ async def test_a_damaged_key_when_publishing(user, tmp_path, sharing):
     accept_notice(tmp_path)  # (through before: the key's step only)
     store, character = aria(tmp_path)
     await open_publishing(user, character)
-    await user.should_see('Step 1 of 2: Your publisher key')
+    await user.should_see('Step 1 of 2: Your creator key')
     await user.should_see(marker='wizard-key-problem')
     secret = nostr.new_secret()
     user.find(marker='wizard-import-input').type(nostr.to_nsec(secret))
@@ -511,7 +520,7 @@ async def test_a_damaged_key_when_publishing(user, tmp_path, sharing):
     assert sharing.identity().secret == secret
     set_value(user, 'wizard-saved', True)
     user.find(marker='wizard-key-next').click()
-    await user.should_see('Step 2 of 2: Your card')  # (the port's step: seen already)
+    await user.should_see('Step 2 of 2: Your character')  # (the port's step: seen already)
 
 
 async def test_the_port_kept_once_through(user, tmp_path, sharing):
@@ -546,12 +555,12 @@ async def test_the_key_gone_since(user, tmp_path, sharing):
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
     await open_publishing(user, character)
-    await user.should_see('Step 1 of 2: Your publisher key')
+    await user.should_see('Step 1 of 2: Your creator key')
     user.find(marker='wizard-make-key').click()
     await user.should_see(marker='wizard-saved')
     set_value(user, 'wizard-saved', True)
     user.find(marker='wizard-key-next').click()
-    await user.should_see('Step 2 of 2: Your card')
+    await user.should_see('Step 2 of 2: Your character')
 
 
 # --- the character's page: published by you, changed since ---------------------------------------------
@@ -593,7 +602,7 @@ async def test_published_by_you_and_changed_since(user, tmp_path, sharing, relay
 
     scenario_field(user).set_value('{{char}} sings, and now she fights too.')  # (edited here)
     await user.should_see(marker='character-changed', retries=SLOW)
-    await user.should_see('Changed since: the shared card isn\'t up to date.', retries=SLOW)
+    await user.should_see('Edited since published: the published character isn\'t up to date.', retries=SLOW)
     scenario_field(user).set_value('{{char}} sings of old roads.')  # (as it was: up to date again)
     await user.should_see(marker='character-up-to-date', retries=SLOW)
 
@@ -621,24 +630,32 @@ async def test_your_publications_say_what_changed(user, tmp_path, sharing, relay
     await user.should_see(marker='own-sharing', retries=SLOW)
     event_id = store.get(character.id).shared_uuid  # (its row's, in the list)
 
-    await user.open('/published')
-    await user.should_see(marker=f'row-{event_id}', retries=SLOW)
-    await user.should_not_see(marker=f'published-changed-{event_id}')
+    await user.open('/publications')
+    await user.should_see(marker=f'character-{event_id}', retries=SLOW)
+    await user.should_not_see(marker='badge-edited-since-published')
+    user.find(marker='character-menu').click()
+    await user.should_not_see(marker='menu-publish-again')
 
     character = store.get(character.id)
     character.scenario = '{{char}} sings, and now she fights too.'
     store.save(character)  # (edited elsewhere: another tab...)
-    await user.should_see(marker=f'published-changed-{event_id}', retries=LOOK)
-    await user.should_see('Aria the Wanderer changed since: publish it again')
+    await user.should_see(marker='badge-edited-since-published', retries=LOOK)
+    user.find(marker='character-menu').click()
+    await user.should_see(marker='menu-publish-again')
+    user.find(marker='menu-publish-again').click()  # (straight to the form)
+    await user.should_see(marker='publish-new-version', retries=SLOW)
+    user.find(marker='wizard-cancel').click()
+    await user.should_not_see(marker='publish-dialog')
 
-    user.find(marker=f'published-changed-{event_id}').click()  # (to its page: "Publish it again" there)
+    user.find(marker='character-menu').click()
+    user.find(marker='menu-open-the-character').click()  # (to its page: "Publish it again" there too)
     await user.should_see(marker='character-changed', retries=SLOW)
 
     character.scenario = '{{char}} sings of old roads.'  # (as it was: up to date again)
     store.save(character)
-    await user.open('/published')
-    await user.should_see(marker=f'row-{event_id}', retries=SLOW)
-    await user.should_not_see(marker=f'published-changed-{event_id}')
+    await user.open('/publications')
+    await user.should_see(marker=f'character-{event_id}', retries=SLOW)
+    await user.should_not_see(marker='badge-edited-since-published')
 
 
 async def test_published_before_fingerprints(user, tmp_path, sharing):
@@ -656,16 +673,16 @@ async def test_published_before_fingerprints(user, tmp_path, sharing):
     event_id = published.entry.uuid
     await user.open(f'/characters/{character.id}/edit')
     await user.should_see(marker='character-up-to-date', retries=SLOW)
-    await user.open('/published')
-    await user.should_see(marker=f'row-{event_id}', retries=SLOW)
-    await user.should_not_see(marker=f'published-changed-{event_id}')
+    await user.open('/publications')
+    await user.should_see(marker=f'character-{event_id}', retries=SLOW)
+    await user.should_not_see(marker='badge-edited-since-published')
 
     character.summary = 'Changed outside the page.'
     store.save(character)
     await user.open(f'/characters/{character.id}/edit')
     await user.should_see(marker='character-changed', retries=SLOW)
-    await user.open('/published')
-    await user.should_see(marker=f'published-changed-{event_id}', retries=SLOW)
+    await user.open('/publications')
+    await user.should_see(marker='badge-edited-since-published', retries=SLOW)
 
 
 async def test_the_note_doesnt_jump(user, tmp_path, sharing, monkeypatch):
@@ -724,10 +741,10 @@ async def test_no_character_here(user, tmp_path, sharing):
     gone = await sharing.publish(PublicationDraft(publisher_name='Marie', card_name='Aria'), small_card(),
                                  card_uuid=character.shared_uuid, source=(character.id, 'its fingerprint then'))
     store.delete(character.id)
-    await user.open('/published')
+    await user.open('/publications')
     for p in (elsewhere.entry, gone.entry):
-        await user.should_see(marker=f'row-{p.uuid}', retries=SLOW)
-        await user.should_not_see(marker=f'published-changed-{p.uuid}')
+        await user.should_see(marker=f'character-{p.uuid}', retries=SLOW)
+    await user.should_not_see(marker='badge-edited-since-published')
 
 
 async def test_withdrawn_since(user, tmp_path, sharing):
@@ -753,7 +770,7 @@ async def test_no_publishing_where_sharing_cant_run(tmp_path, monkeypatch):
     async with user_simulation(build_root(tmp_path)) as user:
         await user.open(f'/characters/{character.id}/edit')
         await user.should_see(marker='menu-export')
-        await user.should_not_see(marker='menu-publish-to-shared-cards')
+        await user.should_not_see(marker='menu-publish')
 
 
 def test_a_copy_is_another_card(tmp_path):
@@ -765,7 +782,7 @@ def test_a_copy_is_another_card(tmp_path):
     assert store.get(character.id).shared_uuid == character.shared_uuid
 
 
-# --- your catalog, and the page of a card of yours -------------------------------------------------------
+# --- My publications, and the page of a character of yours ----------------------------------------------
 
 async def publish(sharing, title='Aria the Wanderer', content=b'', *, uuid=None):
     from rpapp.cards import card_data, card_png
@@ -775,26 +792,64 @@ async def publish(sharing, title='Aria the Wanderer', content=b'', *, uuid=None)
                                  card_uuid=uuid or str(uuids.uuid4()))
 
 
-async def test_your_catalog(user, sharing, relay):
+async def test_your_catalog(user, sharing, relay, tmp_path):
     sharing.create_identity()
     published = await publish(sharing)
-    await user.open('/published')
-    await user.should_see(marker='published-catalog', retries=SLOW)
-    await user.should_see('1 card', retries=SLOW)
-    link = value_of(user, 'published-link')
-    assert cf.parse_link(link).publisher_key == sharing.identity().public_key  # (to give out)
-    await user.should_see(marker=f'row-{published.entry.uuid}', retries=SLOW)
-    await user.should_see('Its note on the relays: arrived on 1 relay', retries=SLOW)
+    await user.open('/publications')
+    await user.should_see(marker='publications-profile', retries=SLOW)
+    await user.should_see('1 character published', retries=SLOW)
+    assert value_of(user, 'publications-name') == 'Marie'
+    await user.should_see(marker=f'character-{published.entry.uuid}', retries=SLOW)
+    await user.should_see('Your catalog is online · on its relay', retries=SLOW)
+    link = await sharing.link()
+    copy = user.find(marker='publications-copy-link').elements.pop()
+    assert any(link in (listener.js_handler or '') for listener in copy._event_listeners.values())  # (to give out)
+    assert cf.parse_link(link).publisher_key == sharing.identity().public_key
 
-    user.find(marker='published-edit').click()
-    await user.should_see(marker='profile-dialog')
-    user.find(marker='profile-name').clear().type('Marie L.')
-    user.find(marker='profile-about').type('I write bards.')
-    user.find(marker='profile-save').click()
-    await user.should_not_see(marker='profile-dialog', retries=SLOW)
-    await user.should_see(marker='published-about', retries=SLOW)
+    save = user.find(marker='publications-save').elements.pop()
+    assert not save.enabled  # (nothing edited)
+    user.find(marker='publications-name').clear().type('Marie L.')
+    user.find(marker='publications-about').type('I write bards.')
+    assert save.enabled
+    user.find(marker='publications-save').click()
+    await user.should_see('Saved: your catalog\'s new version is on its way.', retries=SLOW)
+    assert not save.enabled
     info = sharing.store.catalog(sharing.identity().public_key)
     assert (info.name, info.about) == ('Marie L.', 'I write bards.')
+    assert SettingsStore(tmp_path).load().sharing.publisher_name == 'Marie L.'  # (next time's)
+
+
+async def test_publish_a_character_from_my_publications(user, tmp_path, sharing, relay):
+    """My publications › Publish a character: one of yours chosen (searched), its publishing popup; then the
+    list, with it (the page stays), and it's marked published when choosing again."""
+    sharing.create_identity()
+    accept_notice(tmp_path)
+    store, character = aria(tmp_path)
+    await user.open('/publications')
+    await user.should_see(marker='published-no-cards', retries=SLOW)
+    await user.should_not_see(marker='publications-publish')  # (offered once: by the empty list)
+    user.find(marker='published-no-cards-publish-a-character').click()
+    await user.should_see(marker='pick-dialog')
+    await user.should_see(marker=f'pick-{character.id}')
+    user.find(marker='pick-search').type('nobody')
+    await user.should_see(marker='pick-empty')
+    user.find(marker='pick-search').clear().type('aria')
+    await user.should_see(marker=f'pick-{character.id}')
+    user.find(marker=f'pick-{character.id}').click()
+    await user.should_see(marker='publish-name')
+    user.find(marker='publish-publisher').type('Marie')
+    set_value(user, 'publish-rating', 'sfw')
+    set_value(user, 'publish-language', 'en')
+    user.find(marker='publish-confirm').click()
+    await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
+    uuid = store.get(character.id).shared_uuid
+    await user.should_see(marker=f'character-{uuid}', retries=SLOW)  # (still My publications: the list, with it)
+    await user.should_see('1 character published')
+
+    user.find(marker='publications-publish').click()
+    await user.should_see(marker='pick-dialog')
+    with user.scope(marker=f'pick-{character.id}'):
+        await user.should_see('Published')
 
 
 async def test_a_relay_added_in_settings(user, sharing, relay):
@@ -815,7 +870,7 @@ async def test_withdrawing(user, sharing, relay, tmp_path):
     sharing.create_identity()
     published = await publish(sharing)
     me = sharing.identity().public_key
-    await user.open(f'/shared/card/{me}/{published.entry.uuid}')
+    await user.open(f'/creator/{me}/{published.entry.uuid}')
     await user.should_see(marker='own-withdraw', retries=SLOW)
     user.find(marker='own-withdraw').click()
     await user.should_see(marker='confirm-dialog')
@@ -837,8 +892,8 @@ async def test_someone_elses_card_has_no_panel(user, sharing, relay):
     sharing.store.open_catalog(catalog.publisher_key, catalog.catalog_key)
     sharing.store.save_catalog(catalog, infohash='ef' * 20, info=b'')
     sharing.create_identity()
-    await user.open(f'/shared/card/{catalog.publisher_key}/{entry.uuid}')
+    await user.open(f'/creator/{catalog.publisher_key}/{entry.uuid}')
     await user.should_see('by Juno', retries=SLOW)
     await user.should_not_see(marker='own-card')
     await user.should_see(marker='card-get')
-    await user.should_see(marker='menu-block-this-publisher')
+    await user.should_see(marker='menu-block-this-creator')

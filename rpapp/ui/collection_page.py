@@ -1,4 +1,4 @@
-"""The standard page for a list of saved objects (connections, lore books, ...).
+"""The standard page for a list of saved objects (connections, lorebooks, ...).
 
 Describe the kind of object once with a Collection, and you get:
   - the list page (New, Import, and per item Edit, Duplicate, Export, Delete), as a list or a grid,
@@ -7,7 +7,7 @@ Describe the kind of object once with a Collection, and you get:
 Import and Export can be switched off per collection.
 
     LORE_BOOKS = Collection(
-        title='Lore books', noun='lore book', path='/lorebooks', store=store,
+        title='Lorebooks', noun='lorebook', path='/lorebooks', store=store,
         row=lambda b: Row(title=b.name, subtitle=f'{len(b.entries)} entries', icon='menu_book'),
         create=lambda name, kind: new_lore_book(name),
     )
@@ -36,8 +36,8 @@ T = TypeVar('T', bound=StoredModel)
 
 @dataclass
 class Collection(Generic[T]):
-    title: str                                  # page title, e.g. 'Lore books'
-    noun: str                                   # one item in lower case, e.g. 'lore book'
+    title: str                                  # page title, e.g. 'Lorebooks'
+    noun: str                                   # one item in lower case, e.g. 'lorebook'
     path: str                                   # list page path; an item opens at <path>/<id>
     store: JsonStore[T]
     row: Callable[[T], Row]                     # how an item appears in the list

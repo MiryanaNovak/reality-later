@@ -7,29 +7,32 @@ title and name, from ProfileSection (see characters_page.py).
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import inspect
+import re
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from nicegui import app, ui
 
 from .. import APP_NAME
 from ..access import Access
+from ..characters import CharacterStore
 from ..config import Config
 from ..connections import connection_store
 from ..conversations import ConversationStore
 from ..home import HomeStore
-from ..characters import CharacterStore
-from ..lorebooks import lore_book_store
 from ..launcher import ServerInfo
 from ..local_models import RUNTIME as local_models
+from ..lorebooks import lore_book_store
 from ..personas import PersonaStore
 from ..presets import preset_store, set_up_presets
 from ..publishing import runtime_problem as sharing_problem
 from ..replies import Replies
+from ..settings import SettingsStore, SharingSettings
 from ..updates import Updates
 from ..vectors import Vectorizer
-from ..settings import SettingsStore, SharingSettings
 from . import appearance, media, privacy, theme
 from .characters_page import CharactersSection
 from .chat_settings import ChatChoices
@@ -51,20 +54,21 @@ from .widgets import bar_slot, clearing_bar
 if TYPE_CHECKING:
     from ..publishing.sharing import Sharing
 
-# Menu entries: (path, label, icon). Icons: https://fonts.google.com/icons
+# Menu entries, in groups (a thin divider between them): (path, label, icon). Icons: https://fonts.google.com/icons
 SECTIONS = [
-    ('/', 'Home', 'home'),
-    ('/conversations', 'Conversations', 'forum'),
-    ('/characters', 'Characters', 'theater_comedy'),
-    ('/shared', 'Shared cards', 'travel_explore'),
-    ('/published', 'Your publications', 'cloud_upload'),
-    ('/personas', 'Personas', 'face'),
-    ('/lorebooks', 'Lore books', 'auto_stories'),
-    ('/prompts', 'Prompts', 'description'),
-    ('/connections', 'Connections', 'cable'),
-    ('/settings', 'Settings', 'settings'),
+    [('/', 'Home', 'home')],
+    [('/conversations', 'Conversations', 'forum'),
+     ('/characters', 'Characters', 'theater_comedy'),
+     ('/personas', 'Personas', 'face'),
+     ('/lorebooks', 'Lorebooks', 'auto_stories')],
+    [('/discover', 'Discover', 'travel_explore'),
+     ('/following', 'Following', 'bookmarks'),
+     ('/publications', 'My publications', 'cloud_upload')],
+    [('/connections', 'Connections', 'cable'),
+     ('/prompts', 'Prompts', 'description'),
+     ('/settings', 'Settings', 'settings')],
 ]
-COMPUTER = ('/computer', 'This computer', 'computer')  # only on the computer the app runs on
+COMPUTER = ('/computer', 'This computer', 'computer')  # only on the computer the app runs on: the last group's last
 
 
 def build_root(data_dir: str | Path, *, access: Access | None = None,
@@ -102,8 +106,11 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     characters.store.elsewhere = conversation_store.pictures_used  # (a greeting's, in the chats it started)
     characters.store.sweep_pictures()  # (those descriptions stopped showing, since the app last started)
     shared.characters = characters.store
-    shared.card_fingerprint = characters.card_fingerprint  # (Your publications: whether a card's character
+    shared.card_fingerprint = characters.card_fingerprint  # (My publications: whether a card's character
     shared.card_export = lambda c: characters.export_card(c)[0]  # changed since it was published)
+    shared.publish_character = characters.publish  # (My publications › Publish a character)
+    shared.character_picture = lambda c: characters.image_url(c.image) \
+        if c.image and characters.store.images.path(c.image) else ''
     if shared.sharing is not None:  # (shared cards downloaded become characters, as the Import button does)
         shared.sharing.importer = characters.import_shared
         try:
@@ -173,12 +180,16 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
 
         with ui.left_drawer().classes('app-drawer pt-3').props('width=240') as drawer:
             nav_items: dict[str, ui.item] = {}
-            for path, label, icon in SECTIONS + ([COMPUTER] if on_this_computer() else []):
-                with ui.item(on_click=lambda p=path: go(p)).classes('nav-item').mark(f'nav-{slug(label)}') as item:
-                    with ui.item_section().props('avatar').classes('min-w-0 pr-4'):
-                        ui.icon(icon, size='sm')
-                    ui.item_section(label)
-                nav_items[path] = item
+            groups = [*SECTIONS[:-1], SECTIONS[-1] + ([COMPUTER] if on_this_computer() else [])]
+            for i, group in enumerate(groups):
+                if i:
+                    ui.separator().classes('nav-divider')
+                for path, label, icon in group:
+                    with ui.item(on_click=lambda p=path: go(p)).classes('nav-item').mark(f'nav-{slug(label)}') as item:
+                        with ui.item_section().props('avatar').classes('min-w-0 pr-4'):
+                            ui.icon(icon, size='sm')
+                        ui.item_section(label)
+                    nav_items[path] = item
             menu_links()  # (the user manual, GitHub, contact, the version: at the bottom, or after the entries)
 
         def go(path: str) -> None:
@@ -210,11 +221,18 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
             '/characters': characters.list_page,
             '/characters/{item_id}': characters.view_page,
             '/characters/{item_id}/edit': characters.edit_page,
-            '/shared': shared.list_page,
-            '/shared/cards': shared.cards_page,
-            '/shared/publisher/{key}': shared.publisher_page,
-            '/shared/card/{key}/{uuid}': shared.card_page,
-            '/published': shared.published_page,
+            '/discover': shared.discover_page,
+            '/following': shared.following_page,
+            '/creator/{key}': shared.creator_page,
+            '/creator/{key}/{uuid}': shared.character_page,
+            '/publications': shared.publications_page,
+            '/blocked': shared.blocked_page,
+            # (the sharing pages' routes before: the pages they became, at their new address)
+            '/shared': moved('/discover', shared.discover_page),
+            '/shared/cards': moved('/following', shared.following_page),
+            '/shared/publisher/{key}': moved('/creator/{key}', shared.creator_page),
+            '/shared/card/{key}/{uuid}': moved('/creator/{key}/{uuid}', shared.character_page),
+            '/published': moved('/publications', shared.publications_page),
             '/conversations': conversations.list_page,
             '/conversations/{conversation_id}': conversations.chat_page,
             '/conversations/{conversation_id}/memories': conversations.memories_page,
@@ -227,6 +245,21 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
             ui.sub_pages({path: clearing_bar(page) for path, page in pages.items()}).classes('w-full')
 
     return root
+
+
+def moved(path: str, page: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """A route that was: the page it became, its address put right (`path`, its {parameters} filled in; a search,
+    ?q=, kept)."""
+    async def built(**params: str) -> None:
+        q = params.pop('q', '')
+        ui.navigate.history.replace(path.format(**params) + (f'?{urlencode({"q": q})}' if q else ''))
+        await page(**params, **({'q': q} if q else {}))
+    names = [n[1:-1] for n in re.findall(r'\{\w+\}', path)]
+    built.__signature__ = inspect.Signature(  # (what the router passes: the path's parameters, and q)
+        [inspect.Parameter(n, inspect.Parameter.KEYWORD_ONLY) for n in names] +
+        ([inspect.Parameter('q', inspect.Parameter.KEYWORD_ONLY, default='')] if 'q' in inspect.signature(page).parameters
+         else []))
+    return built
 
 
 def _sharing(data_dir: str | Path, settings: SettingsStore, relays: Iterable[str] | None, *,

@@ -163,7 +163,7 @@ async def test_new_chat(page):
 
 
 async def test_links_to_a_character(page, tmp_path):
-    """From a lore book (who uses it): its editor, where lore books are linked. (The chat settings' "Their page",
+    """From a lorebook (who uses it): its editor, where lorebooks are linked. (The chat settings' "Their page",
     to its editor too: test_chat_settings_ui.py; a shared card's, to its page: test_downloading_ui.py.)"""
     user, characters, conversations, sera, hale, _ = page
     book = new_lore_book('Eldoria')

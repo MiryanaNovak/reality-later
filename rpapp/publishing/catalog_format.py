@@ -214,6 +214,12 @@ class Catalog:
         nsfw = sum(c.rating == 'nsfw' for c in self.cards)
         return len(self.cards) - nsfw, nsfw
 
+    @property
+    def published(self) -> tuple[int, int]:
+        """When its newest SFW card and its newest NSFW card were published (0: none)."""
+        return (max((c.published_at for c in self.cards if c.rating == 'sfw'), default=0),
+                max((c.published_at for c in self.cards if c.rating == 'nsfw'), default=0))
+
     def languages(self) -> list[tuple[str, int]]:
         """Its cards' languages, with how many cards each: the most first (then by code)."""
         counted = Counter(c.language for c in self.cards if c.language)
@@ -734,6 +740,8 @@ class CatalogNote:
     languages: tuple[tuple[str, int], ...]   # (code, cards), the most first
     tags: tuple[str, ...]                    # its cards' tags, the most used first
     event: Event
+    published_sfw: int = 0                   # when its newest SFW card was published (0: none, or not said)
+    published_nsfw: int = 0                  # ... its newest NSFW card
 
 
 def build_note(nostr_secret: bytes, catalog: Catalog, infohash: str, *, created_at: int | None = None,
@@ -747,7 +755,7 @@ def build_note(nostr_secret: bytes, catalog: Catalog, infohash: str, *, created_
         ['d', SALT], ['t', FORMAT], ['schema', str(SCHEMA)],
         ['alt', f'Character card catalog: {catalog.publisher_name}'], ['publisher', catalog.publisher_name],
         ['catalog', catalog.catalog_key, SALT], ['x', infohash], ['seq', str(catalog.seq)],
-        ['cards', str(sfw), str(nsfw)],
+        ['cards', str(sfw), str(nsfw)], ['published', *(str(t) for t in catalog.published)],
     ]
     if nsfw and not sfw:
         tags.append(['content-warning', 'nsfw'])
@@ -822,6 +830,12 @@ def check_note(data: Any, *, now: int | None = None, blocked: Container[str] = (
         raise Rejected('bad_cards', ' '.join(one['cards'][:2]))
     if len(event.content.encode('utf-8')) > MAX_ABOUT_BYTES:
         raise Rejected('too_long:about')
+    published = event.tag_values('published')  # (optional: a note without it says nothing of when)
+    if len(published) > 1:
+        raise Rejected('duplicate_tag:published')
+    dates = (published[0] + ('', ''))[:2] if published else ('0', '0')
+    if not all(_DECIMAL.fullmatch(v) and int(v) <= int(one['seq'][0]) for v in dates):
+        raise Rejected('bad_published', ' '.join(dates))
 
     languages: dict[str, int] = {}
     for value in event.tag_values('language'):
@@ -833,7 +847,8 @@ def check_note(data: Any, *, now: int | None = None, blocked: Container[str] = (
         event_id=event.id, publisher_key=event.pubkey, created_at=event.created_at, publisher_name=name,
         about=event.content, catalog_key=one['catalog'][0], infohash=one['x'][0], seq=int(one['seq'][0]),
         sfw=int(one['cards'][0]), nsfw=int(one['cards'][1]),
-        languages=tuple(sorted(languages.items(), key=lambda item: (-item[1], item[0]))), tags=tags, event=event)
+        languages=tuple(sorted(languages.items(), key=lambda item: (-item[1], item[0]))), tags=tags, event=event,
+        published_sfw=int(dates[0]), published_nsfw=int(dates[1]))
 
 
 def note_filter(**more: Any) -> dict:

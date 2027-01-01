@@ -274,6 +274,22 @@ def back_to_chat(conversations: Any, chat: str) -> str:
     return ''
 
 
+def current_path() -> str:
+    """The address of the page shown ('' where pages aren't sub pages: some tests)."""
+    router = getattr(ui.context.client, 'sub_pages_router', None)
+    return router.current_path if router is not None else ''
+
+
+def rebuild_page() -> None:
+    """The page shown, built again (ui.navigate.to its own address doesn't: sub pages don't rebuild the page
+    they show)."""
+    from nicegui.elements.sub_pages import SubPages
+    for element in ui.context.client.layout.descendants():
+        if isinstance(element, SubPages):
+            element.refresh()
+            return
+
+
 # The dialogs that close when the page changes (close_when_leaving), and the page each client is on
 _leaving: weakref.WeakKeyDictionary[Client, weakref.WeakSet[ui.dialog]] = weakref.WeakKeyDictionary()
 

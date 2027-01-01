@@ -1,13 +1,13 @@
 """What personas and characters have in common.
 
 A Profile has a title (only shown in this app), a name (used in chats), a
-picture, a description and links to lore books. Persona and Character extend
+picture, a description and links to lorebooks. Persona and Character extend
 it with their own fields; ProfileStore saves them with their pictures:
 
     data/<folder>/<id>.json
     data/<folder>/images/<picture>.webp
 
-A lore book is referenced by its id, and its name is remembered too: if the
+A lorebook is referenced by its id, and its name is remembered too: if the
 book is deleted later, the profile can still say which one is missing.
 
 A picture file goes when no profile uses it any more (pictures(): a
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 
 class LoreBookRef(BaseModel):
-    """A link to a lore book: its id, plus its name as it was last seen."""
+    """A link to a lorebook: its id, plus its name as it was last seen."""
     id: str
     name: str
 
@@ -192,11 +192,11 @@ class ProfileStore(JsonStore[P]):
         return len(unused)
 
     def using_lorebook(self, book_id: str) -> list[P]:
-        """The profiles that link to this lore book, sorted by title."""
+        """The profiles that link to this lorebook, sorted by title."""
         return [p for p in self.list() if any(ref.id == book_id for ref in p.lorebooks)]
 
     def lorebook_usage(self) -> Counter[str]:
-        """How many profiles link to each lore book: {book id: count}."""
+        """How many profiles link to each lorebook: {book id: count}."""
         return Counter(ref.id for p in self.list() for ref in {r.id: r for r in p.lorebooks}.values())
 
     def delete(self, item_id: str) -> None:

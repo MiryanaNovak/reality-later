@@ -594,7 +594,7 @@ them with generic descriptions.
 - Record only information established by the messages. Preserve uncertainty: suspected, reported or alleged facts \
 must not become confirmed facts. Never guess or invent.
 - For EVENTS and PEOPLE, omit facts already established in the scenario, {{user}}'s description, characters' \
-descriptions, lore books or existing memories. Record new developments involving those facts.
+descriptions, lorebooks or existing memories. Record new developments involving those facts.
 - Express times relative to the numbered days ("on day 3", "by day 8", "two weeks before day 1"), never as "today", \
 "tomorrow" or "two weeks ago".
 - Categories are independent. Information may appear in multiple categories when it satisfies their respective \
@@ -688,7 +688,7 @@ STATE
 Record {{user}}'s state as of the end of these messages.
 
 - Compare each field exclusively against its previous value in "Where things stood".
-- Ignore whether the information also appears in the persona, scenario, lore books or other memories.
+- Ignore whether the information also appears in the persona, scenario, lorebooks or other memories.
 - An unknown value becoming known counts as a change.
 - If the messages establish a new or different value, provide the complete new value. Otherwise return null.
 - Never infer a change from the absence of information.
@@ -976,7 +976,7 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
 
     `lines`: the messages to read, as "Name (day N): text" (the AI's as Narrator's); `days`: those they're on;
     `scenario` and `persona`: the character's scenario (all the AI is told about them) and your persona's
-    description; `lore`: the lore book entries the messages bring in, (title, text); `modules`: the memory
+    description; `lore`: the lorebook entries the messages bring in, (title, text); `modules`: the memory
     instructions of the chat's prompt modules on, (name, text), after the fixed ones (their comments out, their
     conditions taken for the memory connection's `facts`: conditions.py, a mistake raising ConditionError).
     `instructions`: yours (memory_instructions()). `prefill` (Settings › Memory; empty, spaces or comments: none):
@@ -1004,7 +1004,7 @@ def memory_request(*, char: str, user: str, scenario: str, persona: str, memory:
         '(none of those known so far is named in these messages)' if memory.people else '(none yet)')
     material = MATERIAL.format(
         char=char, user=user, scenario=filled(scenario) or '(no scenario)', persona=filled(persona) or '(no description)',
-        lore=f'\n# Already in the lore books (the entries these messages bring in)\n{known}\n' if known else '',
+        lore=f'\n# Already in the lorebooks (the entries these messages bring in)\n{known}\n' if known else '',
         state='\n'.join(f'- {f.name}: {shown_value(memory.state.get(f.key))}' for f in fields),
         met='\n'.join(f'- {m.name}: {m.who}' for m in memory.met) or '(no one yet)',
         plotlines='\n'.join(f'[id {p.id}] {p.title}: {p.status}' + (f' (involves {", ".join(p.involves)})'

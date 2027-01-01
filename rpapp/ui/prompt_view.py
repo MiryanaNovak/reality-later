@@ -42,7 +42,7 @@ SHARES: dict[str, str] = {
     'memories': 'Memory',
     'summaries': 'Summaries',  # (the older messages in short: Settings › Compaction)
     'messages': 'Messages',
-    'lore-chat': 'Lore among the messages',  # (at a depth, or just before the last message: Settings › Lore books)
+    'lore-chat': 'Lore among the messages',  # (at a depth, or just before the last message: Settings › Lorebooks)
     'memories-chat': 'Memories among the messages',
     'final': 'Final instructions',
     'final-modules': 'Final instructions of modules',
@@ -214,7 +214,7 @@ def _summary(prompt: Prompt, message: ChatMessage | None, time: Callable[[dateti
             ui.label('Too long even with only the last message: the model may refuse it. Shorten the '
                      'instructions or descriptions, or lower the lore budget.').classes('text-sm text-negative')
         for name in r.missing_books:
-            ui.label(f'Lore book "{name}" is missing: it was deleted, or its file was renamed.') \
+            ui.label(f'Lorebook "{name}" is missing: it was deleted, or its file was renamed.') \
                 .classes('text-sm text-negative')
         for problem in r.text_problems:  # (a mistake in a condition: replies aren't sent, conditions.py)
             ui.label(f'Not sent: {problem}').classes('text-sm text-negative').mark('text-problem')
@@ -344,7 +344,7 @@ def _sections(prompt: Prompt, shares: list[Share], sections: dict[str, _Section]
         elif share.key == 'lore' and r is not None:
             used = sum(u.status == 'used' for u in r.lore)
             among = used - len(share.parts)  # (the others: among the messages)
-            caption = 'No lore books in this chat' if not r.books else 'No entry came in' if not used else \
+            caption = 'No lorebooks in this chat' if not r.books else 'No entry came in' if not used else \
                 f'{plural(len(share.parts), "entry")}, {amount(share)}' if share.parts else \
                 f'None here: {among} among the messages'
             draw = lambda s=share, n=among: _lore(r, s, among=n)  # noqa: E731
@@ -428,7 +428,7 @@ def _entry(texts: dict[str, list[tuple[int, PromptPart]]], source: str, reason: 
 
 
 LATE = ('Those that come and go are placed just before the last message, so that the chat before it stays the '
-        'same from one reply to the next (Settings › Lore books).')
+        'same from one reply to the next (Settings › Lorebooks).')
 
 
 def _lore(r: PromptReport, share: Share, *, among: int = 0) -> None:
@@ -438,12 +438,12 @@ def _lore(r: PromptReport, share: Share, *, among: int = 0) -> None:
     if r.books:
         ui.label(f'From {", ".join(r.books)}. Budget {r.lore_budget:,} tokens.').classes('text-sm muted')
     else:
-        ui.label('Neither the character nor the persona has lore books.').classes('text-sm muted')
+        ui.label('Neither the character nor the persona has lorebooks.').classes('text-sm muted')
     if r.books and not r.lore:
         ui.label('No entry triggered: none of their keywords is in the last messages.').classes('text-sm muted')
     elif r.lore:
         first = 'the highest Order first' if r.lore_priority == 'order' else 'the most related to the chat first'
-        ui.label(f'In the order they went in for the budget: {first} (Settings › Lore books).') \
+        ui.label(f'In the order they went in for the budget: {first} (Settings › Lorebooks).') \
             .classes('text-sm muted').mark('lore-priority-note')
     _among(among, 'entry', 'entries', 'Lore among the messages')
     for use in r.lore:

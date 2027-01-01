@@ -18,7 +18,7 @@ A prompt is a list of labelled parts, made by blocks in this order (LAYOUT):
     history       the chat; the oldest messages are left out when it    user / assistant
                   doesn't fit. Lore entries placed "at a depth" go in
                   among the messages, that many messages from the end.
-                  With Settings › Lore books › "Lore and memories that
+                  With Settings › Lorebooks › "Lore and memories that
                   come and go" set to "just before the last message",
                   those (all but the ones always included, and those at
                   a depth) leave the lore and memory blocks for there.
@@ -250,9 +250,9 @@ class PromptReport(BaseModel):
     reserved: int = 0            # the room kept for lore and memories, used or not (see the notes at the top)
     lore_budget: int = 0
     lore_tokens: int = 0
-    lore_priority: str = 'relevance'  # who went first when they didn't all fit (Settings › Lore books)
-    lore_placement: str = 'background'  # where lore and memories that come and go went (Settings › Lore books)
-    books: list[str] = Field(default_factory=list)          # names of the lore books in play
+    lore_priority: str = 'relevance'  # who went first when they didn't all fit (Settings › Lorebooks)
+    lore_placement: str = 'background'  # where lore and memories that come and go went (Settings › Lorebooks)
+    books: list[str] = Field(default_factory=list)          # names of the lorebooks in play
     missing_books: list[str] = Field(default_factory=list)  # remembered names of deleted ones
     lore: list[LoreUse] = Field(default_factory=list)
     lore_notes: list[str] = Field(default_factory=list)     # book features not applied yet
@@ -343,7 +343,7 @@ def build_prompt(conversation: Conversation, *, character: Character | None, per
     """The prompt for the model's next reply in this conversation.
 
     `character` and `persona` can be None if they were deleted: their remembered titles stand in for
-    their names. `books` are the lore books in play (see lore_books_for), `preset` the prompt the chat uses, with the instructions (None: none chosen, or deleted); `preset_ref`, which
+    their names. `books` are the lorebooks in play (see lore_books_for), `preset` the prompt the chat uses, with the instructions (None: none chosen, or deleted); `preset_ref`, which
     one was chosen (chat_setup.py: the chat's own, its character's or Settings'), to say when it's missing
     (Settings' when not given).
     `extend`: to extend the last message, a reply of the AI, rather than reply to it (see the notes at the top).
@@ -844,7 +844,7 @@ def _lore_label(a: Activation) -> str:
 
 
 def _lore_use(a: Activation, *, examples: bool = False, late: bool = False) -> LoreUse:
-    """`late`: placed just before the last message (Settings › Lore books)."""
+    """`late`: placed just before the last message (Settings › Lorebooks)."""
     entry = a.entry
     if late:
         placement = 'just before the last message'
@@ -868,7 +868,7 @@ def _lore_use(a: Activation, *, examples: bool = False, late: bool = False) -> L
 
 def lore_books_for(character: Character | None, persona: Persona | None,
                    store: JsonStore[LoreBook]) -> tuple[list[LoreBook], list[str]]:
-    """The lore books in play (the character's, then the persona's, each once), and the names of missing ones."""
+    """The lorebooks in play (the character's, then the persona's, each once), and the names of missing ones."""
     refs = [*(character.lorebooks if character else []), *(persona.lorebooks if persona else [])]
     books, missing, seen = [], [], set()
     for ref in refs:

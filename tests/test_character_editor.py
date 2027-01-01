@@ -64,13 +64,13 @@ async def test_the_parts_fold_but_identity(page, tmp_path):
     await until(lambda: one(user, 'part-scenario').value is True)
     assert (one(user, 'part-summary').value, one(user, 'part-example-dialogues').value) == (False, True)
 
-    book = new_lore_book('Ashfall Isles')  # (a missing lore book: its part open, to see it)
+    book = new_lore_book('Ashfall Isles')  # (a missing lorebook: its part open, to see it)
     hale.add_lorebook(book.id, book.name)
     store.save(hale)
     user.navigate.to(f'/characters/{sera.id}/edit')
     await user.should_see('Seraphina')
     user.navigate.to(f'/characters/{hale.id}/edit')
-    await user.should_see('Lore book "Ashfall Isles" is missing')
+    await user.should_see('Lorebook "Ashfall Isles" is missing')
     assert one(user, 'part-lore-books').value is True
 
 
@@ -96,7 +96,7 @@ async def test_the_summary(page):
 
     field.set_value('é' * (MAX_SUMMARY_BYTES // 2 + 1))  # (more bytes than characters)
     await until(lambda: bool(field.error))
-    assert field.error.startswith('Too long: 32 KB at most, as shared cards hold')
+    assert field.error.startswith('Too long: 32 KB at most, as shared characters hold')
     await asyncio.sleep(0.7)
     assert store.load(sera.id).summary == 'A guardian. Kind, but fierce.'  # (not taken)
 
@@ -207,7 +207,7 @@ async def test_a_card_too_big_to_publish_is_said(page, monkeypatch):
 def test_the_size_said_is_the_cards(tmp_path):
     from rpapp.ui.characters_page import CharactersSection
     store = CharacterStore(tmp_path)
-    section = CharactersSection.__new__(CharactersSection)  # (only its store and lore books are used)
+    section = CharactersSection.__new__(CharactersSection)  # (only its store and lorebooks are used)
     section.store, section.lore_books = store, lore_book_store(tmp_path)
     character = new_character('Seraphina')
     store.set_picture(character, png((200, 10, 10)))

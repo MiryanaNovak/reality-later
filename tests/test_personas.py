@@ -116,9 +116,9 @@ async def test_grid_create_and_edit(setup):
     by_label(user, ui.textarea)['Description'].set_value('A healer who walks the old roads.')
     await user.should_see('33 characters, about 10 tokens')
     # Each part says who gets it.
-    await user.should_see('Name, Gender, Pronouns, Description, Lore books')
+    await user.should_see('Name, Gender, Pronouns, Description, Lorebooks')
     await user.should_see('Title, Picture')
-    assert len(user.find(marker='audience-ai').elements) == 3   # the summary, Description, Lore books
+    assert len(user.find(marker='audience-ai').elements) == 3   # the summary, Description, Lorebooks
     assert len(user.find(marker='audience-you').elements) == 1  # the summary
     await user.should_see(marker='gender-pronouns-hint')
 
@@ -173,25 +173,25 @@ async def test_lore_books_add_remove_and_missing(setup):
     store.save(persona)
 
     await user.open(f'/personas/{persona.id}')
-    by_label(user, ui.select)['Add a lore book'].set_value(eldoria.id)
+    by_label(user, ui.select)['Add a lorebook'].set_value(eldoria.id)
     await user.should_see(marker=f'lorebook-{eldoria.id}')
-    by_label(user, ui.select)['Add a lore book'].set_value(rivermoor.id)
+    by_label(user, ui.select)['Add a lorebook'].set_value(rivermoor.id)
     await user.should_see(marker=f'lorebook-{rivermoor.id}')
     assert [r.name for r in store.load(persona.id).lorebooks] == ['Eldoria', 'Rivermoor']
 
     # A deleted book stays listed, clearly marked, and the grid shows the problem too.
     lore.delete(eldoria.id)
     await user.open(f'/personas/{persona.id}')
-    await user.should_see('Lore book "Eldoria" is missing')
+    await user.should_see('Lorebook "Eldoria" is missing')
     await user.should_see('It was deleted, or its file was renamed')
     await user.open('/personas')
-    await user.should_see('1 lore book missing')
+    await user.should_see('1 lorebook missing')
 
     # Imported again (new id, same name): it can be relinked.
     again = new_lore_book('Eldoria')
     lore.save(again)
     await user.open(f'/personas/{persona.id}')
-    await user.should_see('A lore book with this name exists')
+    await user.should_see('A lorebook with this name exists')
     with user.scope(marker=f'lorebook-{eldoria.id}'):
         user.find(kind=ui.button, content='Relink').click()
     await user.should_see(marker=f'lorebook-{again.id}')

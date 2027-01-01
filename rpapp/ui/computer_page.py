@@ -235,7 +235,7 @@ class ComputerPage:
 
     def _data(self) -> None:
         folder = self.server.data_dir
-        with panel('Your data', 'Characters, personas, lore books, conversations, connections and settings.'):
+        with panel('Your data', 'Characters, personas, lorebooks, conversations, connections and settings.'):
             ui.label(str(folder)).classes('file-path').mark('data-path')
             ui.label('To back them up, quit the app, then copy this folder.').classes('text-sm muted')
             ui.button('Show the folder', icon='folder_open',

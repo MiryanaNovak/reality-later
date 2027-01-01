@@ -140,6 +140,7 @@ HEAD = f'''
   .cheat-sheet-names.stacked > :nth-child(even) {{ padding-left: 12px; margin-bottom: 6px; }}
   .nav-item {{ border-radius: 10px; margin: 2px 8px; color: var(--ink); min-height: 44px; align-self: stretch; }}
   .nav-item.q-item--active {{ background: var(--tint); color: var(--q-primary); font-weight: 600; }}
+  .nav-divider {{ margin: 6px 16px; }}
   /* The menu's last lines (menu_links.py): small; at its bottom when there's room (the space left goes
      above them), else right after its entries */
   .menu-links {{
@@ -561,6 +562,43 @@ HEAD = f'''
   .wizard-list li {{ margin: 4px 0; }}
   .publish-card {{ width: min(560px, calc(100vw - 24px)); max-height: 92vh; overflow-y: auto; }}
   .tag-row-name {{ min-width: 4.5rem; font-size: 0.875rem; color: var(--muted); }}
+  /* The sharing pages' cards (sharing_cards.py) */
+  .view-toggle {{ border: 1px solid var(--q-primary); border-radius: 8px; overflow: hidden; }}  /* (one control) */
+  .view-toggle .q-btn {{ padding: 2px 12px; }}
+.creator-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; width: 100%; }}
+  .character-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px;
+                     width: 100%; align-items: start; }}
+  .creator-card, .character-card {{
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; cursor: pointer;
+    transition: border-color .15s; min-width: 0;
+  }}
+  .creator-card {{ padding: 14px; display: flex; flex-direction: column; gap: 10px; }}
+  .character-card {{ overflow: hidden; display: flex; flex-direction: column; }}
+  .creator-card:hover, .creator-card:focus-visible, .character-card:hover, .character-card:focus-visible {{
+    border-color: var(--q-primary); outline: none;
+  }}
+  .creator-initials {{
+    width: 44px; height: 44px; flex: none; border-radius: 50%; background: var(--tint); color: var(--q-primary);
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Literata', Georgia, serif; font-weight: 600;
+  }}
+  .creator-card-name {{ font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }}
+  .character-card-name {{
+    font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }}
+  .character-card-summary {{
+    font-size: .85rem; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }}
+  .character-badge {{
+    border-radius: 6px; padding: 0 6px; background: var(--tint); color: var(--q-primary); font-weight: 600;
+    font-size: .7rem; line-height: 1.5;
+  }}
+  .character-badge.nsfw {{ color: var(--muted); }}
+  .shared-tag {{ -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; margin: 0; }}
+  .shared-tags .q-chip {{ margin: 0; }}
+  .tag-menu-hint {{ padding: 10px 16px 6px; max-width: 280px; font-size: .85rem; color: var(--muted); }}
   .tags-field-hint {{ font-size: 12px; line-height: 1.25; color: var(--muted); padding: 4px 12px 0; }}
   .tag-suggestions {{ display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px;
                       background: var(--surface); max-height: min(40vh, 320px) !important; }}

@@ -1,6 +1,6 @@
 """Where vector search keeps its vectors (see vectors.py), and deleting them with what they belong to.
 
-    <data>/vectors/<model key>/lorebooks/<lore book id>.json
+    <data>/vectors/<model key>/lorebooks/<lorebook id>.json
     <data>/vectors/<model key>/memories/<conversation id>.json   (a chat's memory: its people and events)
 
 Each file: {"model": key, "dims": 384, "vectors": {"<fingerprint of a text>": "<its vectors>"}}, the
@@ -8,7 +8,7 @@ vectors of a text as base64 float32, a row per piece of it. A text's fingerprint
 vector belongs to a text, not to an entry, so whatever an entry's text becomes (edited, or undone), the
 right vector is found if it's there, and made if it isn't.
 
-Only paths and files here (no numpy): the stores delete a lore book's or a conversation's vectors with it
+Only paths and files here (no numpy): the stores delete a lorebook's or a conversation's vectors with it
 (and a forked chat's memories start with a copy of its original's).
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ def fingerprint(text: str) -> str:
 
 
 def delete_vectors(data_dir: str | Path, kind: str, owner: str) -> None:
-    """A lore book's (kind 'lorebooks') or a conversation's memories' ('memories'), for every model."""
+    """A lorebook's (kind 'lorebooks') or a conversation's memories' ('memories'), for every model."""
     for path in vectors_dir(data_dir).glob(f'*/{kind}/{owner}.json'):
         path.unlink(missing_ok=True)
 

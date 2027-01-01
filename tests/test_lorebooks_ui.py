@@ -1,4 +1,4 @@
-"""Clicks through the Lore Books pages with NiceGUI's simulated user."""
+"""Clicks through the Lorebooks pages with NiceGUI's simulated user."""
 import json
 from pathlib import Path
 
@@ -34,8 +34,8 @@ async def import_eldoria(user):
 async def test_menu_and_empty_list(setup):
     user, _ = setup
     await user.open('/')
-    user.find(marker='nav-lore-books').click()
-    await user.should_see('No lore books yet')
+    user.find(marker='nav-lorebooks').click()
+    await user.should_see('No lorebooks yet')
 
 
 async def test_import_open_export(setup):
@@ -181,7 +181,7 @@ async def test_importing_a_connection_file_as_lore_book_fails(setup):
 async def test_missing_book_and_entry(setup):
     user, store = setup
     await user.open('/lorebooks/nope')
-    await user.should_see('Lore book not found')
+    await user.should_see('Lorebook not found')
     book = new_lore_book('B')
     store.save(book)
     await user.open(f'/lorebooks/{book.id}/entries/42')

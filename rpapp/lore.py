@@ -1,4 +1,4 @@
-"""Which lore book entries go into a prompt: SillyTavern's "World Info" activation, choosing by relevance.
+"""Which lorebook entries go into a prompt: SillyTavern's "World Info" activation, choosing by relevance.
 
 For every reply, the entries of the books in play (the character's and the
 persona's) are checked against the end of the chat:
@@ -13,9 +13,9 @@ persona's) are checked against the end of the chat:
   the last messages (the same scan depth), without a keyword: the closest first, up to a number
   (Closeness). Unless it's set to come in only by keyword; and one set to come in only by meaning
   ignores its keywords (LoreEntry.strategy);
-- chaining (Settings › Lore books): the text of the candidates is searched for keywords too, so one entry
+- chaining (Settings › Lorebooks): the text of the candidates is searched for keywords too, so one entry
   can bring in another (unless the entries say otherwise), for so many levels (1 by default: only
-  entries named in those found in the chat). With vector search on for lore books, an entry brought in
+  entries named in those found in the chat). With vector search on for lorebooks, an entry brought in
   that way must also be close enough in meaning to the chat, as one found by meaning alone must
   ("unrelated" otherwise, and it brings in nothing in turn).
 
@@ -104,7 +104,7 @@ class Closeness:
 
 @dataclass
 class Meaning:
-    """Vector search's part in a prompt: for the lore books, for the memory (None: not used, as now), and why
+    """Vector search's part in a prompt: for the lorebooks, for the memory (None: not used, as now), and why
     it couldn't be used if it was on ('Vector search is on, but...')."""
     lore: Closeness | None = None
     memory: Closeness | None = None
@@ -146,7 +146,7 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
     if closeness is None and (n := sum(not e.disable and not e.constant and e.onlyBy == 'meaning'
                                        for b in books for e in b.entries.values())):
         result.notes.append(f'{n} {"entry is" if n == 1 else "entries are"} set to come in only by meaning, but '
-                            f'vector search isn\'t used for lore books: {"it" if n == 1 else "they"} can\'t come in '
+                            f'vector search isn\'t used for lorebooks: {"it" if n == 1 else "they"} can\'t come in '
                             f'(Settings › Vector search).')
     candidates = [(book, entry) for book in books for entry in _by_priority(book.entries.values())
                   if not entry.disable and (not entry.triggers or 'normal' in entry.triggers)]
@@ -192,7 +192,7 @@ def activate(books: list[LoreBook], *, chat: list[tuple[str, str]], settings: Lo
             if n := sum(1 for a in new if a.by):
                 result.notes.append(f'{n} more {"entry is" if n == 1 else "entries are"} named in entries brought in '
                                     f'by others: chaining stops after {levels} level{"s" if levels > 1 else ""} '
-                                    f'(Settings › Lore books).')
+                                    f'(Settings › Lorebooks).')
             break
         if closeness and near:  # after the keyword matches: the closest first, so many at most
             near.sort(key=lambda n: -n[0])

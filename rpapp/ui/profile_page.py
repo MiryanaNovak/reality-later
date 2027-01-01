@@ -3,7 +3,7 @@
 The editor always has:
   - Identity: the picture (framed: see frame_dialog), Title, Name, plus any fields the section adds,
   - the section's own panels,
-  - Lore books: add, remove, open; missing books shown in red, with Relink when a same-named book exists.
+  - Lorebooks: add, remove, open; missing books shown in red, with Relink when a same-named book exists.
 
 A section subclasses ProfileSection and overrides what it needs:
 
@@ -13,7 +13,7 @@ A section subclasses ProfileSection and overrides what it needs:
         def prepare_cards(self): ...                 # runs before the grid is drawn (to count things once)
         def identity_fields(self, character, form): ...  # extra fields next to the picture
         def panels(self, character, form): ...       # its own panels (description, scenario, ...)
-        def last_panels(self, character, form): ...  # and after Lore books
+        def last_panels(self, character, form): ...  # and after Lorebooks
         def search_text(self, character): ...        # what the search looks in
 
 A section's panels are drawn with `with self.part(key, title, ...)`: always open, or, with `foldable`, each
@@ -58,7 +58,7 @@ class ProfileSection(Generic[P]):
     name_hint = 'Used in the chat'
     lore_books_caption = 'Their entries can come into play in chats.'
     lore_books_short = 'Background for chats'  # (folded: the line under its title)
-    lore_books_audience: Audience | None = None  # tag the Lore books panel "Sent to the AI"
+    lore_books_audience: Audience | None = None  # tag the Lorebooks panel "Sent to the AI"
     foldable = False                        # its panels fold away (see part())
     import_max_size: ClassVar[int] = 100_000_000  # bytes: a file Import takes at most
     open_imported: ClassVar[bool] = False  # once imported (Import), open its editor
@@ -131,10 +131,10 @@ class ProfileSection(Generic[P]):
         """Extra fields under Title and Name."""
 
     def panels(self, item: P, form: Form) -> None:
-        """The section's own panels, between Identity and Lore books."""
+        """The section's own panels, between Identity and Lorebooks."""
 
     def last_panels(self, item: P, form: Form) -> None:
-        """The section's own panels after Lore books."""
+        """The section's own panels after Lorebooks."""
 
     # -- pages -----------------------------------------------------------------------
 
@@ -164,7 +164,7 @@ class ProfileSection(Generic[P]):
             title=item.title,
             subtitle=self.card_subtitle(item),
             image=self.image_url(item.image) if self.store.images.path(item.image) else '',  # (gone: the initials)
-            warning=f'{plural(len(missing), "lore book")} missing' if missing else '',
+            warning=f'{plural(len(missing), "lorebook")} missing' if missing else '',
         )
 
     def came_from(self, chat: str = '', back: str = '') -> tuple[str, str]:
@@ -214,7 +214,7 @@ class ProfileSection(Generic[P]):
         self.panels(item, form)
 
         missing = bool(item.missing_lorebooks(self.lore_books.exists))  # (open, to see which)
-        with self.part('lore-books', 'Lore books', short=self.lore_books_short, about=self.lore_books_caption,
+        with self.part('lore-books', 'Lorebooks', short=self.lore_books_short, about=self.lore_books_caption,
                        audience=self.lore_books_audience, opened=True if missing else None):
             self._lore_book_editor(item)
 
@@ -370,10 +370,10 @@ class ProfileSection(Generic[P]):
                                     ui.item_label(book.name)
                                     ui.item_label(plural(len(book.entries), 'entry')).props('caption')
                                 else:
-                                    ui.item_label(f'Lore book "{ref.name}" is missing').classes('text-negative')
+                                    ui.item_label(f'Lorebook "{ref.name}" is missing').classes('text-negative')
                                     replacement = by_name.get(ref.name)
                                     ui.item_label(
-                                        'A lore book with this name exists: relink to use it.' if replacement else
+                                        'A lorebook with this name exists: relink to use it.' if replacement else
                                         'It was deleted, or its file was renamed. Remove it, or import it again.'
                                     ).props('caption')
                             with ui.item_section().props('side'):
@@ -389,17 +389,17 @@ class ProfileSection(Generic[P]):
                                         .props('flat round dense aria-label="Remove"').tooltip('Remove') \
                                         .mark('remove-lorebook')
             else:
-                ui.label('No lore books yet.').classes('muted')
+                ui.label('No lorebooks yet.').classes('muted')
 
             choices = {book.id: book.name for book in available.values()
                        if not any(ref.id == book.id for ref in item.lorebooks)}
             if choices:
-                ui.select(choices, label='Add a lore book',
+                ui.select(choices, label='Add a lorebook',
                           on_change=lambda e: add(available[e.value]) if e.value else None) \
                     .classes('w-full').props('outlined')
             elif not available:
                 with ui.row().classes('items-center gap-1'):
-                    ui.label('You have no lore books yet.').classes('text-sm muted')
+                    ui.label('You have no lorebooks yet.').classes('text-sm muted')
                     ui.link('Create one', '/lorebooks').classes('text-sm')
 
         books()

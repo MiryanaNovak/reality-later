@@ -1,27 +1,34 @@
-"""Shared cards: publishers' catalogs (rpapp/publishing/sharing.py, docs/card-catalogs.md), publishing yours, and
-Settings › Sharing cards.
+"""The sharing pages: creators' catalogs (rpapp/publishing/sharing.py, docs/card-catalogs.md), publishing yours, and
+Settings › Sharing (its technical part).
 
-    /shared                      publishers: those whose note was found on the relays, and those you follow. Each
-                                 one's name, about text, tags, and how many of their cards fit your settings (NSFW,
-                                 Languages I read, tags hidden). Searched by name or tag; those you follow apart
-    /shared/cards                the cards of those you follow, the newest first: searched, by tag and language;
-                                 those new since you last looked, marked
-    /shared/publisher/{key}      one publisher: their note at once, then their catalog as it comes (downloaded in
-                                 the background); following them, blocking them
-    /shared/card/{key}/{uuid}    one card: its picture, description, details. Someone else's: adding it to your
+    /discover                    creators found on Nostr that you don't follow (nor blocked), those who last
+                                 published first: their name, how many characters they published, their tags.
+                                 Reload, and how many relays answered; searched by name or tag
+    /following                   the characters of the creators you follow, the newest first (marked New or
+                                 Updated since you last looked), each with where it stands for you; or those
+                                 creators, with those the filters hide said (and shown on demand)
+    /creator/{key}               a creator's catalog: their name and about text at once (their note's), then their
+                                 characters as their catalog comes (downloaded in the background); following them,
+                                 their link, blocking them
+    /creator/{key}/{uuid}        one character: its picture, summary, details. Someone else's: adding it to your
                                  characters (downloading it), a newer version. Yours: how its file is shared,
                                  withdrawing it
-    /published                   your catalog: its name and about text, its link (to give out), where its note
-                                 arrived; your cards, each one's state
+    /publications                My publications: your creator name and about text, your key, your link, where your
+                                 catalog stands; Publish a character; the characters you published
+    /blocked                     the creators you blocked (from the filters)
 
-A downloaded card's character says where it came from, on its page (character_note()): a newer version out, or
-withdrawn since. One you published says whether it changed since.
+One set of filters (the Filter button of Discover, Following and every catalog: a popup) chooses what shows: NSFW,
+the languages, blocked tags, blocked terms. A tag on a card searches for it when clicked; a right click or a long
+press says what it means, and blocks it (sharing_cards.py).
 
-Publishing starts from a character's ⋮ menu (publish_dialog(), from characters_page.py): the card's name,
-description (the character's summary), tags (the character's), rating, language and picture; then the card file
-exported as for Export (with the card's UUID in it: publishing it again makes a new version). The first time, a
-wizard comes first: what publishing means (agreed to), the publisher key (made or imported, and backed up),
-how files are shared (the port, the router).
+A downloaded character says where it came from, on its page (character_note()): a newer version out, or withdrawn
+since. One you published says whether it was edited since.
+
+Publishing starts from a character's ⋮ menu, or My publications › Publish a character (publish_dialog()): the
+character's name, summary, tags (asked by category), rating, language and picture; then the card file exported as
+for Export (with the card's UUID in it: publishing it again makes a new version). The first time, a wizard comes
+first: what publishing means (agreed to), the creator key (made or brought, and backed up), how files are shared
+(the port, the router).
 
 Everything shown comes from strangers: it's shown as text, never as HTML; pictures are those of the catalogs,
 checked and saved again (sharing.py), served from this computer.
@@ -31,16 +38,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import inspect
 import io
 import json
 import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from fastapi import HTTPException
@@ -51,19 +60,22 @@ from ..cards import SafeguardError, check_shared_card, megabytes, png_text_chunk
 from .. import tags as known_tags
 from ..publishing import catalog_format as cf
 from ..publishing import runtime_problem, sentence
-from ..publishing.catalog_format import CardEntry, Rejected
+from ..publishing.catalog_format import CardEntry, Rejected, tag_key
 from ..publishing.identity import Identity, IdentityError
 from ..publishing.nostr import to_npub
 from ..publishing.seeder import DEFAULT_PORT, ROUTER_WAIT, NetworkStatus, TorrentStatus
 from ..publishing.sharing import (DEFAULT_RELAYS, RETRY_AFTER, CatalogGet, NoCatalogFound, PublicationDraft, Published,
                                   Sharing, SharingError, torrent_problem)
-from ..publishing.store import (CardQuery, CardRow, Delivery, Filters, PublisherQuery, PublisherRow,
+from ..publishing.store import (CardQuery, CardRow, CatalogInfo, Delivery, Filters, PublisherQuery, PublisherRow,
                                 normalize_relay_url)
 from ..settings import MAX_HIDDEN, Settings, SettingsStore
-from .form import Form
-from .list_view import Link, Row, plural, render_card, render_row
+from .form import Form, keep_typed
+from .list_view import plural, thumbnail
+from .sharing_cards import (ADDED, DOWNLOADING, NEWER, NOT_ADDED, YOURS, CharacterState, TagActions, character_card,
+                            creator_card, tag_chips)
 from .tags_field import TagsField
-from .widgets import Dialog, browser_languages, confirm, file_picker, not_found, page_bar, panel, time_ago
+from .widgets import (Dialog, browser_languages, confirm, current_path, file_picker, not_found, page_bar, panel,
+    rebuild_page, time_ago)
 
 if TYPE_CHECKING:
     from ..characters import Character, CharacterStore
@@ -73,10 +85,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PAGE = 50
+MAX_LISTED = 500  # (a catalog's cards at most)
+VIEWS = {'characters': 'Characters', 'creators': 'Creators'}  # (Following's)
 NOTICE_VERSION = 1   # the notice before publishing: raised when it changes in a way that matters (agreed to again)
-WIZARD_STEPS = {'notice': 'Before you publish', 'key': 'Your publisher key', 'sharing': 'Sharing its file',
-                'card': 'Your card'}
-KEY_FILE = 'reality-later-publisher-key.txt'
+WIZARD_STEPS = {'notice': 'Before you publish', 'key': 'Your creator key', 'sharing': 'Sharing its file',
+                'card': 'Your character'}
+KEY_FILE = 'reality-later-creator-key.txt'
 KEY_PLACE = 'certificates/nostr-key.txt, in the settings folder'
 PICTURES_ROUTE = '/shared-pictures/{name}'
 _PICTURE_NAME = re.compile(r'[0-9a-f]{64}\.webp')
@@ -136,18 +150,18 @@ def _when(seconds: int) -> datetime:
 def rejected_text(e: Rejected) -> str:
     """Why a card can't be published, in plain words (the format's rules: docs/card-catalogs.md)."""
     return {
-        'card:empty:title': 'Give the card a name.',
-        'card:too_long:title': f'The card\'s name is too long: {cf.MAX_TITLE} characters at most.',
-        'empty:publisher.name': 'Give your publisher name.',
-        'card:empty:published_name': 'Give your publisher name.',
-        'too_long:publisher.name': f'Your publisher name is too long: {cf.MAX_NAME} characters at most.',
-        'card:too_long:published_name': f'Your publisher name is too long: {cf.MAX_NAME} characters at most.',
+        'card:empty:title': 'Give the character a name.',
+        'card:too_long:title': f'The character\'s name is too long: {cf.MAX_TITLE} characters at most.',
+        'empty:publisher.name': 'Give your creator name.',
+        'card:empty:published_name': 'Give your creator name.',
+        'too_long:publisher.name': f'Your creator name is too long: {cf.MAX_NAME} characters at most.',
+        'card:too_long:published_name': f'Your creator name is too long: {cf.MAX_NAME} characters at most.',
         'card:too_long:description': f'The summary is too long: {cf.MAX_DESCRIPTION_BYTES // 1024} KB at most '
                                      f'(about {cf.MAX_DESCRIPTION_BYTES // 1000},000 letters).',
         'too_long:about': f'The text about you is too long: {cf.MAX_ABOUT_BYTES // 1024} KB at most.',
-        'card:file_too_big': f'The card\'s file is too big to share: {megabytes(cf.MAX_FILE_BYTES)} at most.',
+        'card:file_too_big': f'The character\'s file is too big to share: {megabytes(cf.MAX_FILE_BYTES)} at most.',
         'control_character': 'The name or the summary has invisible control characters: remove them.',
-        'too_many_cards': f'Your catalog is full: {cf.MAX_CARDS} cards at most. Withdraw one first.',
+        'too_many_cards': f'Your catalog is full: {cf.MAX_CARDS} characters at most. Withdraw one first.',
         'too_large': 'Your catalog would be too big: shorten some summaries.',
     }.get(e.code, f'It can\'t be published ({e}).')
 
@@ -174,16 +188,6 @@ def thumbnail_url(data: bytes) -> str | None:
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError, ValueError):
         return None
     return 'data:image/webp;base64,' + base64.b64encode(out.getvalue()).decode()
-
-
-def tag_chip(tag: str, *, marker: str) -> ui.chip:
-    """A card's tag, leading to the publishers who use it; what it means (if it's one of the app's own) on hover
-    or a long press."""
-    chip = ui.chip(f'#{tag}', on_click=lambda: ui.navigate.to(f'/shared?tag={tag}')) \
-        .props('outline dense clickable').mark(marker)
-    if meaning := known_tags.hint(tag):
-        chip.tooltip(meaning)
-    return chip
 
 
 def retry_at(d: Delivery) -> float | None:
@@ -219,7 +223,7 @@ def delivery_summary(deliveries: Iterable[Delivery]) -> str:
     """'arrived on 2 relays, 1 not reached yet (tried again by itself), refused by 1, 6 held'."""
     deliveries = list(deliveries)
     if not deliveries:
-        return 'no relay to send it to (Settings › Sharing cards)'
+        return 'no relay to send it to (Settings › Sharing)'
     counts = Counter(d.state for d in deliveries)
     later = sum(d.may_arrive for d in deliveries)
     parts = []
@@ -253,17 +257,36 @@ def _fetch_key(fetch: Fetch | None) -> tuple | None:
 
 
 def catalog_text(got: CatalogGet | None, *, held: bool) -> tuple[str, str]:
-    """How getting a publisher's catalog goes, in words: (icon, text); '' when there's nothing to say."""
+    """How getting a creator's catalog goes, in words: (icon, text); '' when there's nothing to say (nor when
+    nobody sharing it was found yet and none is here: the page says so in its place)."""
     if got is None or got.stage == 'ready':
         return '', ''
     if got.stage == 'failed':
         return 'error_outline', got.error
     if got.stage == 'unavailable':
-        return 'cloud_off', ('Nobody sharing a newer version was found: this is the last one here.' if held else
-                             got.note or 'Nobody sharing their catalog was found yet.')
+        return ('cloud_off', 'Nobody sharing a newer version was found: this is the last one here.') if held \
+            else ('', '')
     if got.stage == 'downloading':
         return 'downloading', f'Downloading their catalog… {int(got.progress * 100)}%'
     return 'search', 'Looking for a newer version of their catalog…' if held else 'Looking for their catalog…'
+
+
+class _Turns:
+    """Numbers the loads of a list (a search, the filters, a timer...): one that ends after a newer one began drops
+    its result, which would put back a list from before."""
+    def __init__(self) -> None:
+        self.last = 0
+
+    def __call__(self) -> int:
+        self.last += 1
+        return self.last
+
+
+def _answered(answered: int, asked: int) -> str:
+    """How many relays answered, in words: "2 of 4 relays answered" (with one: whether it did)."""
+    if asked == 1:
+        return 'its relay answered' if answered else 'its relay hasn\'t answered yet'
+    return f'{answered} of {asked} relays answered'
 
 
 def _people(n: int) -> str:
@@ -271,7 +294,7 @@ def _people(n: int) -> str:
 
 
 def network_lines(st: NetworkStatus, *, now: float | None = None) -> list[tuple[str, str, str]]:
-    """How others reach this computer, in words: (icon, color, text) lines for Settings › Sharing cards."""
+    """How others reach this computer, in words: (icon, color, text) lines for Settings › Sharing."""
     now = time.time() if now is None else now
     port = st.wanted_port or DEFAULT_PORT
     if not st.started:
@@ -305,9 +328,9 @@ def network_lines(st: NetworkStatus, *, now: float | None = None) -> list[tuple[
                                             f'{time_ago(_when(int(st.reached_at)))} ({st.reached_by}).'))
     else:
         lines.append(('help_outline', 'grey', 'Not confirmed yet: nobody from the internet has connected since the '
-                                              'app started. That can simply mean nobody wanted your cards yet.'))
+                                              'app started. That can simply mean nobody wanted your characters yet.'))
     where = f' on {st.external_address}' if st.external_address else ''
-    lines.append(('travel_explore', 'grey', f'To check it yourself, while the app shares a card: a port checking '
+    lines.append(('travel_explore', 'grey', f'To check it yourself, while the app shares a character: a port checking '
                                             f'website should find port {st.port} open{where}.'))
     return lines
 
@@ -356,7 +379,7 @@ async def changed_since(character: Character, entry: CardEntry, source: Source |
 
 
 def filters_of(settings: Settings) -> Filters:
-    """Which cards are shown, as Settings › Sharing cards says."""
+    """Which characters are shown, as the filters say (Filter, on Discover, Following and every catalog)."""
     s = settings.sharing
     return Filters(show_nsfw=s.show_nsfw, languages=tuple(s.languages), hidden_tags=tuple(s.hidden_tags),
                    hidden_words=tuple(s.hidden_words))
@@ -381,6 +404,8 @@ class SharingSection:
         self.characters: CharacterStore | None = None  # where downloaded cards become characters (the app's)
         self.card_fingerprint: Callable[[Character], str] | None = None
         self.card_export: Callable[[Character], bytes] | None = None
+        self.publish_character: Callable[[Character], Awaitable[Any]] | None = None  # (its publishing popup)
+        self.character_picture: Callable[[Character], str] = lambda c: ''  # (its picture's URL: '' for none)
         if sharing is not None:
             _SECTIONS['app'] = self
             if not any(getattr(r, 'path', None) == PICTURES_ROUTE for r in app.routes):
@@ -410,173 +435,332 @@ class SharingSection:
     def own_key(self) -> str | None:
         return self.sharing.own_key() if self.sharing else None
 
-    # --- publishers -------------------------------------------------------------------------------
+    # --- filters, shared by Discover, Following and a creator's catalog ------------------------------------
 
-    async def list_page(self, q: str = '', tag: str = '', following: str = '') -> None:
-        """Publishers, the most recently updated first: their note, or their catalog. ?q= words of their name or
-        tags, tag= one tag, following=1: those you follow."""
-        page_bar('Shared cards', actions=self._list_actions if self.sharing else None)
+    async def _filters_saved(self, settings: Settings) -> None:
+        """New filters: saved with the settings, and the pictures downloaded follow (those shown)."""
+        self.settings.save(settings)
+        if self.sharing is not None:
+            await self.sharing.set_filters(filters_of(settings))
+
+    def _filter_bar(self, on_change: Callable[[], Any]) -> ui.label:
+        """The Filter button, then the line that sums up every filter. Returns that line (to say it again when
+        a tag is blocked from a card)."""
+        with ui.row().classes('items-center no-wrap gap-2 min-w-0 w-full').mark('filter-bar'):
+            ui.button('Filter', icon='tune', on_click=lambda: self.filter_dialog(changed)) \
+                .props('outline dense no-caps').classes('px-2').mark('filter-button')
+            said = ui.label(filters_summary(self.filters())).classes('text-sm muted min-w-0').mark('filters-said')
+
+        async def changed() -> None:
+            said.text = filters_summary(self.filters())
+            result = on_change()
+            if inspect.isawaitable(result):
+                await result
+        return said
+
+    async def filter_dialog(self, on_change: Callable[[], Any] | None = None) -> None:
+        """The filters, in a popup: each change holds at once, on Discover, Following and every catalog."""
+        settings = self._settings()
+
+        async def changed() -> None:
+            await self._filters_saved(settings)
+            if on_change is not None:
+                result = on_change()
+                if inspect.isawaitable(result):
+                    await result
+
+        async def nsfw_changed(e) -> None:
+            settings.sharing.show_nsfw = bool(e.value)
+            await changed()
+
+        async def languages_changed(e) -> None:
+            settings.sharing.languages = list(e.value or [])
+            await changed()
+
+        async def tags_changed(tags: list[str]) -> None:
+            settings.sharing.hidden_tags = tags
+            await changed()
+
+        async def terms_changed(e) -> None:
+            settings.sharing.hidden_words = list(e.value or [])
+            if list(terms.value or []) != settings.sharing.hidden_words:  # (tidied: spaces, repeats)
+                terms.value = list(settings.sharing.hidden_words)
+            await changed()
+
+        def blocked_creators() -> None:
+            dialog.submit(None)
+            ui.navigate.to('/blocked')
+
+        with ui.context.client.layout, Dialog() as dialog, \
+                ui.card().classes('dialog-card filter-card').mark('filter-dialog'):
+            ui.label('Filters').classes('panel-title')
+            ui.label('They hold on Discover, Following and every creator\'s catalog.').classes('text-sm muted -mt-2')
+            ui.switch('Show NSFW', value=settings.sharing.show_nsfw, on_change=nsfw_changed).mark('filter-nsfw')
+            ui.label('Characters their creator rated NSFW: their own rating, that nobody checks. Hidden, their '
+                     'pictures aren\'t even downloaded.').classes('text-sm muted -mt-3 ml-12')
+            ui.select({c: f'{name} ({c})' for c, name in LANGUAGES.items()} |
+                      {c: c for c in settings.sharing.languages if c not in LANGUAGES},
+                      label='Shown languages', value=list(settings.sharing.languages), multiple=True,
+                      with_input=True, on_change=languages_changed) \
+                .props('outlined dense use-chips clearable').classes('w-full').mark('filter-languages')
+            ui.label('Characters in these languages are shown, and those whose language isn\'t said. None chosen: '
+                     'every language.').classes('text-sm muted -mt-3')
+            TagsField('Blocked tags', settings.sharing.hidden_tags, local=self.local_tags, limit=MAX_HIDDEN,
+                      on_change=tags_changed, marker='filter-blocked-tags',
+                      hint='A character with one of these tags isn\'t shown, however its creator wrote it '
+                           '(call-of-duty, callofduty). Enter after each, or commas between them.')
+            terms = keep_typed(ui.input_chips('Blocked terms', value=list(settings.sharing.hidden_words),
+                                              new_value_mode='add-unique', on_change=terms_changed), split=',') \
+                .props('outlined dense clearable').classes('w-full').mark('filter-blocked-terms')
+            ui.label('Words or names, such as call of duty: a character whose name or summary has one, as whole '
+                     'words, isn\'t shown, even without the tag. Enter after each, or commas between them.') \
+                .classes('text-sm muted -mt-3')
+            with ui.row().classes('w-full items-center justify-between gap-2'):
+                ui.button('Blocked creators', icon='block', on_click=blocked_creators).props('flat dense no-caps') \
+                    .mark('filter-blocked-creators')
+                ui.button('Done', on_click=lambda: dialog.submit(None)).mark('filter-done')
+        await dialog
+        try:
+            dialog.delete()
+        except (ValueError, KeyError):
+            pass
+
+    def _tag_actions(self, search: Callable[[str], Any], said: ui.label | None = None,
+                     on_block: Callable[[], Any] | None = None) -> TagActions:
+        """A card's tags: a click searches for one (`search`), Block this tag adds it to the blocked tags."""
+        async def block(tag: str) -> None:
+            settings = self._settings()
+            if tag_key(tag) not in {tag_key(t) for t in settings.sharing.hidden_tags}:
+                settings.sharing.hidden_tags = [*settings.sharing.hidden_tags, tag]
+                await self._filters_saved(settings)
+            ui.notify(f'Blocked #{tag}: characters with it aren\'t shown (Filter, to unblock it).')
+            if said is not None:
+                said.text = filters_summary(self.filters())
+            if on_block is not None:
+                result = on_block()
+                if inspect.isawaitable(result):
+                    await result
+        return TagActions(search=search, block=block)
+
+    async def blocked_page(self) -> None:
+        """The creators you blocked: never shown anywhere, searches included. Reached from the filters."""
+        page_bar('Blocked creators', back='/discover')
         if self.sharing is None:
             self._unavailable()
             return
         sharing = self.sharing
-        filters = self.filters()
+
+        @ui.refreshable
+        def listed() -> None:
+            them = sharing.store.blocked()
+            if not them:
+                empty_state('blocked-empty', 'You haven\'t blocked any creator.',
+                            'To block one, open their catalog, then ⋮ › Block this creator.')
+                return
+            with ui.list().props('separator').classes('panel item-list').mark('blocked-list'):
+                for person in them:
+                    with ui.item():
+                        with ui.item_section().classes('min-w-0'):
+                            ui.item_label(person.name or 'Unknown name')
+                            ui.item_label(f'Blocked {time_ago(_when(person.blocked_at))}').props('caption')
+                        with ui.item_section().props('side'):
+                            ui.button('Unblock', on_click=lambda k=person.publisher, n=person.name: unblock(k, n)) \
+                                .props('flat dense').mark(f'unblock-{person.publisher}')
+
+        async def unblock(key: str, name: str) -> None:
+            await sharing.unblock(key)
+            ui.notify(f'Unblocked {name or "them"}: they show again once their note comes back from the relays.')
+            listed.refresh()
+
+        listed()
+
+    # --- character cards: where each stands for you ----------------------------------------------------
+
+    async def _character_states(self, rows: Iterable[CardRow]) -> dict[tuple[str, str], CharacterState]:
+        sharing = self.sharing
+        own = self.own_key()
+        records: dict[tuple[str, str], set[str]] = {}
+        for d in await sharing.call(sharing.store.downloads):
+            records.setdefault((d.publisher, d.uuid), set()).add(d.sha256)
+        states = {}
+        for r in rows:
+            place = (r.publisher, r.entry.uuid)
+            fetch = sharing.fetches.get(place)
+            if r.publisher == own:
+                states[place] = YOURS
+            elif fetch is not None and fetch.running:
+                states[place] = DOWNLOADING
+            elif place in records:
+                states[place] = ADDED if r.entry.sha256 in records[place] else NEWER
+            else:
+                states[place] = NOT_ADDED
+        return states
+
+    def _character_card(self, r: CardRow, state: CharacterState, actions: TagActions, *, creator: bool = True,
+                        since: int | None = None) -> None:
+        badge = ''
+        if since is not None:
+            badge = 'New' if r.added_at > since else 'Updated' if r.updated_at > since else ''
+        character_card(
+            key=f'{r.publisher}-{r.entry.uuid}', title=r.entry.title, picture=self.picture_url(r.entry.picture),
+            summary=r.entry.description, tags=r.entry.tags, nsfw=r.entry.rating == 'nsfw', state=state,
+            actions=actions, badge=badge,
+            on_open=lambda: ui.navigate.to(f'/creator/{r.publisher}/{r.entry.uuid}'),
+            creator=(r.publisher_name, lambda: ui.navigate.to(f'/creator/{r.publisher}')) if creator else None)
+
+    def _creator_card(self, row: PublisherRow, actions: TagActions, *, hidden: bool = False) -> None:
+        creator_card(key=row.publisher, name=row.name, total=row.total, latest=row.latest, tags=row.tags,
+                     actions=actions, on_open=lambda: ui.navigate.to(f'/creator/{row.publisher}'),
+                     note='Hidden by your filters' if hidden else '', dimmed=hidden)
+
+    # --- Discover ----------------------------------------------------------------------------------------
+
+    async def discover_page(self, q: str = '') -> None:
+        """The creators found on Nostr that you don't follow (nor blocked), those who last published first.
+        ?q= words of their name or tags."""
+        page_bar('Discover')
+        if self.sharing is None:
+            self._unavailable()
+            return
+        sharing = self.sharing
+        turn = _Turns()
+        own = self.own_key()
+        exclude = (own,) if own else ()
         rows: list[PublisherRow] = []
-        state = {'offset': 0, 'more': False, 'shown': None}
+        state: dict = {'offset': 0, 'more': False, 'empty': None}
 
-        self._notes_status()
+        self._reload_line()
         with ui.column().classes('w-full gap-2'):
-            with ui.row().classes('w-full items-center no-wrap gap-2'):
-                search = ui.input(placeholder='Search publishers by name or tag', value=q) \
-                    .props('clearable outlined dense debounce=300').classes('grow').mark('shared-search')
-                with search.add_slot('prepend'):
-                    ui.icon('search')
-                followed = ui.toggle({'': 'All', '1': 'Following'}, value='1' if following else '') \
-                    .props('no-caps dense').mark('shared-following')
-            if tag:
-                with ui.row().classes('items-center gap-2').mark('shared-tag-filter'):
-                    ui.label('With the tag').classes('text-sm muted')
-                    ui.chip(f'#{tag}', removable=True,
-                            on_value_change=lambda: ui.navigate.to(_address(search.value, '', followed.value))) \
-                        .props('dense outline')
-            ui.label(_filters_text(filters)).classes('text-sm muted').mark('shared-filters-said')
-            with ui.row().classes('gap-2'):
-                ui.button('Cards of those you follow', icon='style', on_click=lambda: ui.navigate.to('/shared/cards')) \
-                    .props('flat dense no-caps').mark('shared-to-cards')
+            search = search_field('Search creators by name or tag', q, 'discover-search')
+            said = self._filter_bar(lambda: load())
+        actions = self._tag_actions(lambda t: search.set_value(t), said, lambda: load())
 
-        def query(offset: int) -> PublisherQuery:
-            own = self.own_key()
-            return PublisherQuery(filters=filters, text=search.value or '', tag=tag, followed_only=bool(followed.value),
-                                  exclude=(own,) if own else (), limit=PAGE + 1, offset=offset)
+        def query(offset: int = 0, **more: Any) -> PublisherQuery:
+            return PublisherQuery(**{'filters': self.filters(), 'text': search.value or '', 'unfollowed_only': True,
+                                     'exclude': exclude, 'limit': PAGE + 1, 'offset': offset, **more})
 
         @ui.refreshable
         def results() -> None:
             if not rows:
-                with ui.column().classes('panel gap-1').mark('shared-empty'):
-                    if search.value or tag:
-                        ui.label('No publisher matches').classes('panel-title')
-                    elif followed.value:
-                        ui.label('You follow nobody yet').classes('panel-title')
-                        ui.label('Open a publisher, then Follow: their cards come, and stay current.').classes('muted')
-                    else:
-                        ui.label('No publishers found yet').classes('panel-title')
-                        ui.label('Publishers announce their catalogs on the relays (Settings › Sharing cards). Or '
-                                 'follow one by their catalog link (the ⋮ menu).').classes('muted')
+                kind, count = state['empty'] or ('none', 0)
+                if kind == 'none':
+                    empty_state('discover-empty', 'No creators found yet.', button=('Follow by link', 'add_link',
+                                                                                  self.follow_link_dialog))
+                elif kind == 'all-followed':
+                    empty_state('discover-empty', 'You follow every creator found.',
+                                button=('Go to Following', 'bookmarks', lambda: ui.navigate.to('/following')))
+                elif kind == 'search':
+                    empty_state('discover-empty', f'No creator matches “{search.value}”.',
+                                button=('Clear the search', 'backspace', lambda: search.set_value('')))
+                else:
+                    empty_state('discover-empty', f'Your filters hide the {plural(count, "creator")} found.',
+                                button=('Edit the filters', 'tune', lambda: self.filter_dialog(reload_all)))
                 return
-            with ui.list().props('separator').classes('panel item-list').mark('shared-list'):
+            with ui.element('div').classes('creator-grid').mark('discover-creators'):
                 for row in rows:
-                    render_row(row, self._publisher_row(row), key=row.publisher,
-                               on_open=lambda r: ui.navigate.to(f'/shared/publisher/{r.publisher}'))
+                    self._creator_card(row, actions)
             if state['more']:
-                ui.button('Show more', on_click=more).props('flat').mark('shared-more')
+                ui.button('Show more', on_click=lambda: load(more=True)).props('flat').mark('discover-more')
 
-        async def load(more_: bool = False) -> None:
-            state['offset'] = state['offset'] + PAGE if more_ else 0
-            found = await sharing.call(sharing.store.publishers, query(state['offset']))
-            state['more'] = len(found) > PAGE
-            if not more_:
+        async def load(more: bool = False) -> None:
+            mine = turn()  # (a newer load, begun meanwhile: its list, not this one)
+            offset = state['offset'] + PAGE if more else 0
+            found = await sharing.call(sharing.store.publishers, query(offset))
+            empty = await self._discover_empty(query) if not found and not more else None
+            if mine != turn.last:
+                return
+            state['offset'], state['more'], state['empty'] = offset, len(found) > PAGE, empty
+            if not more:
                 rows.clear()
             rows.extend(found[:PAGE])
             results.refresh()
 
-        async def more() -> None:
-            await load(more_=True)
-
-        async def changed() -> None:
-            ui.navigate.history.replace(_address(search.value, tag, followed.value))
+        async def reload_all() -> None:
+            said.text = filters_summary(self.filters())
             await load()
 
-        found = await sharing.call(sharing.store.publishers, query(0))
-        state['more'] = len(found) > PAGE
-        rows.extend(found[:PAGE])
-        results()
-        search.on_value_change(changed)
-        followed.on_value_change(changed)
+        async def changed() -> None:
+            ui.navigate.history.replace(_address('/discover', q=search.value or ''))
+            await load()
 
-        seen = {'finished': sharing.notes_finished_at, 'states': self._states(rows)}
+        search.on_value_change(changed)  # (before any await: a search typed as the page is built isn't missed)
+        await load()
+        results()
+
+        seen = {'finished': sharing.notes_finished_at}
         if sharing.notes_due():
             sharing.refresh_notes()
 
-        async def watch() -> None:  # (a look at the relays over; catalogs downloading, then here)
-            if (sharing.notes_finished_at != seen['finished'] and not sharing.notes_running) or \
-                    self._states(rows) != seen['states']:
+        async def watch() -> None:  # (a look at the relays over: what it found, here)
+            if sharing.notes_finished_at != seen['finished'] and not sharing.notes_running:
                 seen['finished'] = sharing.notes_finished_at
                 await load()
-                seen['states'] = self._states(rows)
         ui.timer(1.0, watch)
 
-    def _states(self, rows: list[PublisherRow]) -> tuple:
-        return tuple((g.stage, g.publisher) for r in rows if (g := self.sharing.catalog_state(r.publisher)))
+    async def _discover_empty(self, query: Callable[..., PublisherQuery]) -> tuple[str, int]:
+        """Why Discover shows nobody: ('none', 0): no creator found at all; ('all-followed', 0); ('search', 0):
+        none matches the search; ('filters', n): the filters hide the n found."""
+        sharing = self.sharing
+        count = sharing.store.count_publishers
+        everyone = query(include_hidden=True, unfollowed_only=False, text='')
+        if not await sharing.call(count, everyone):
+            return 'none', 0
+        if not await sharing.call(count, query(include_hidden=True, text='')):
+            return 'all-followed', 0
+        matching = await sharing.call(count, query(include_hidden=True))
+        if not matching:
+            return 'search', 0
+        return 'filters', matching
 
-    def _publisher_row(self, row: PublisherRow) -> Row:
-        held = row.catalog is not None and row.catalog.held
-        note = plural(row.shown, 'card') + ('' if held else ' (as their note says)')
-        if row.followed:
-            note += ' · following'
-        if row.new:
-            note += f' · {row.new} new'
-        if row.tags:
-            note += ' · ' + ' '.join(f'#{t}' for t in row.tags[:6])
-        got = self.sharing.catalog_state(row.publisher)
-        side = {'looking': 'Looking…', 'downloading': 'Downloading…'}.get(got.stage, '') if got else ''
-        return Row(title=row.name or short_key(row.publisher), subtitle=' '.join(row.about.split()), note=note,
-                   thumb=True, thumb_label=row.name or '?', side=side or (short_key(row.publisher)))
-
-    def _list_actions(self) -> None:
+    def _reload_line(self) -> None:
+        """Reload, then when the list was last updated and how many relays answered (a spinner while it looks).
+        Only some relays answering is routine; only none answering is an error."""
         sharing = self.sharing
 
-        def look() -> None:
-            sharing.refresh_notes()
-            ui.notify('Looking for publishers…')
-
-        ui.button(icon='refresh', on_click=look).props('flat round aria-label="Look for publishers"') \
-            .tooltip('Look for publishers').mark('shared-look').bind_enabled_from(sharing, 'notes_running', lambda r: not r)
-        ui.button(icon='add_link', on_click=self.follow_link_dialog) \
-            .props('flat round aria-label="Follow by link"').tooltip('Follow a publisher by their link') \
-            .mark('shared-follow-link')
-
-    def _notes_status(self) -> None:
-        """How far the look at the relays is, or what it found."""
-        sharing = self.sharing
+        def reload() -> None:
+            sharing.refresh_notes(again=True)
+            line.refresh()
 
         @ui.refreshable
-        def status() -> None:
-            with ui.row().classes('items-center gap-2 text-sm muted').mark('shared-status'):
+        def line() -> None:
+            with ui.row().classes('w-full items-center gap-x-2 gap-y-0 text-sm').mark('discover-status'):
+                ui.button('Reload', icon='refresh', on_click=reload).props('flat dense no-caps') \
+                    .mark('discover-reload')  # (while it looks too: it looks again after, for what came since)
+                asked, answered = len(sharing.notes_relays), len(sharing.notes_answered)
+                readable = [r for r in sharing.store.relays() if r.read]
                 if sharing.notes_running:
                     ui.spinner(size='1.2em')
-                    received = sum(sharing.notes_progress.values())
-                    ui.label(f'Looking for publishers on the relays… {plural(received, "note")} so far')
+                    ui.label(f'Looking for creators… {_answered(answered, asked)}').classes('muted')
+                elif not readable:
+                    ui.label('No relays to look on: add some in').classes('muted')
+                    ui.link('Settings › Sharing', '/settings').mark('discover-relays-settings')
                 elif sharing.notes_error:
-                    ui.icon('error_outline', color='negative')
-                    ui.label(f'Looking for publishers failed: {sharing.notes_error}').classes('text-negative')
+                    ui.label(f'Looking for creators failed: {sharing.notes_error}').classes('text-negative')
                 elif sharing.notes_finished_at:
-                    relays = sharing.store.relays()
-                    failed = [r for r in relays if r.read and r.last_error]
-                    text = f'Looked {time_ago(_when(int(sharing.notes_finished_at)))}' if relays else \
-                        'No relays to look on: add some in Settings › Sharing cards'
-                    ui.label(text)
-                    if failed:
-                        ui.label(f'· {plural(len(failed), "relay")} didn\'t answer (Settings › Sharing cards)') \
-                            .classes('text-negative')
+                    when = f'Updated {time_ago(_when(int(sharing.notes_finished_at)))}'
+                    if asked and not answered:
+                        ui.label(f'{when} · no relay answered').classes('text-negative').mark('discover-no-relay')
+                    else:
+                        ui.label(f'{when} · {_answered(answered, asked)}').classes('muted')
 
-        status()
-        state = {'key': None}
+        line()
+        shown = {'key': None}
 
         def tick() -> None:
-            key = (sharing.notes_running, sum(sharing.notes_progress.values()), sharing.notes_finished_at)
-            if key != state['key']:
-                state['key'] = key
-                status.refresh()
+            key = (sharing.notes_running, len(sharing.notes_answered), sharing.notes_finished_at, sharing.notes_error)
+            if key != shown['key']:
+                shown['key'] = key
+                line.refresh()
         ui.timer(0.5, tick)
 
     async def follow_link_dialog(self) -> None:
-        """Follow a publisher by their catalog link (found elsewhere: a forum, a friend)."""
+        """Follow a creator by their link (found elsewhere: a forum, a friend)."""
         sharing = self.sharing
         with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark('link-dialog'):
-            ui.label('Follow a publisher by their link').classes('panel-title')
-            ui.label('Paste their catalog link: it starts with magnet:?xs=urn:btpk:. Their cards come once someone '
+            ui.label('Follow a creator by their link').classes('panel-title')
+            ui.label('Paste their link: it starts with magnet:?xs=urn:btpk:. Their characters come once someone '
                      'sharing their catalog is found.').classes('muted')
-            field = ui.input('Their catalog link', placeholder='magnet:?xs=urn:btpk:…') \
+            field = ui.input('Their link', placeholder='magnet:?xs=urn:btpk:…') \
                 .props('outlined autocomplete=off').classes('w-full').mark('link-input')
             with ui.row().classes('w-full justify-end gap-2'):
                 ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
@@ -587,7 +771,7 @@ class SharingSection:
                 got = await sharing.follow_link(field.value or '')
             except Rejected:
                 field.props['error'] = True
-                field.props['error-message'] = 'That isn\'t a catalog link: it starts with magnet:?xs=urn:btpk:'
+                field.props['error-message'] = 'That isn\'t a creator\'s link: it starts with magnet:?xs=urn:btpk:'
                 field.update()
                 return
             except SharingError as e:
@@ -605,129 +789,239 @@ class SharingSection:
             pass
         if isinstance(got, CatalogGet):
             if got.publisher:
-                ui.navigate.to(f'/shared/publisher/{got.publisher}')
+                ui.navigate.to(f'/creator/{got.publisher}')
             else:
-                ui.notify('Following: their cards come once their catalog is found.')
+                ui.notify('Following: their characters come once their catalog is found.')
 
-    # --- one publisher ----------------------------------------------------------------------------
+    # --- Following ---------------------------------------------------------------------------------------
 
-    async def publisher_page(self, key: str) -> None:
-        """A publisher: what their note says, at once; their catalog as it comes (got in the background, kept 7
-        days, or for as long as you follow them); following them, blocking them."""
+    async def following_page(self, q: str = '', view: str = '') -> None:
+        """The characters of the creators you follow, the most recently published first; or those creators.
+        ?q= words of names or tags; view=characters or creators (else the last one chosen)."""
+        page_bar('Following')
         if self.sharing is None:
-            page_bar('Publisher', back='/shared')
             self._unavailable()
             return
         sharing = self.sharing
+        turn = _Turns()
+        settings = self._settings()
+        view = view if view in VIEWS else settings.sharing.following_view
+        rows: list = []
+        state: dict = {'offset': 0, 'more': False, 'empty': None, 'hidden': [], 'show_hidden': False,
+                       'states': {}, 'since': {}}
+
+        with ui.column().classes('w-full gap-2'):
+            with ui.row().classes('w-full items-center justify-between gap-2'):
+                toggle = ui.toggle(VIEWS, value=view).props('no-caps dense unelevated').classes('view-toggle') \
+                    .mark('following-view')
+                ui.button('Follow by link', icon='add_link', on_click=self.follow_link_dialog) \
+                    .props('flat dense no-caps').mark('following-follow-link')
+            search = search_field('Search by name or tag', q, 'following-search')
+            said = self._filter_bar(lambda: load())
+            waiting = ui.label('').classes('text-sm muted').mark('following-waiting')
+        actions = self._tag_actions(lambda t: search.set_value(t), said, lambda: load())
+
+        def characters_query(offset: int = 0, **more: Any) -> CardQuery:
+            return CardQuery(**{'filters': self.filters(), 'followed_only': True, 'text': search.value or '',
+                                'limit': PAGE + 1, 'offset': offset, **more})
+
+        def creators_query(offset: int = 0, **more: Any) -> PublisherQuery:
+            return PublisherQuery(**{'filters': self.filters(), 'followed_only': True, 'text': search.value or '',
+                                     'limit': PAGE + 1, 'offset': offset, **more})
+
+        @ui.refreshable
+        def results() -> None:
+            creators = toggle.value == 'creators'
+            hidden = state['hidden']
+            if rows and hidden and creators:
+                hidden_line(len(hidden))
+            if not rows:
+                kind, count = state['empty'] or ('none', 0)
+                what = 'creator' if creators else 'character'
+                if kind == 'none':
+                    empty_state('following-empty', 'You don\'t follow any creator yet.',
+                                button=('Discover creators', 'travel_explore', lambda: ui.navigate.to('/discover')))
+                elif kind == 'search':
+                    empty_state('following-empty', f'No {what} matches “{search.value}”.',
+                                button=('Clear the search', 'backspace', lambda: search.set_value('')))
+                elif kind == 'waiting':
+                    empty_state('following-empty', 'Their characters come as their catalogs arrive.',
+                                'Nobody sharing them was found yet: the app keeps trying.')
+                else:
+                    empty_state('following-empty', f'Your filters hide all {plural(count, what)}'
+                                f'{" you follow" if creators else ""}.',
+                                button=('Edit the filters', 'tune', lambda: self.filter_dialog(reload_all)))
+                    if creators and hidden:
+                        ui.button('Show them', on_click=show_hidden).props('flat dense no-caps') \
+                            .mark('following-show-hidden')
+            elif creators:
+                with ui.element('div').classes('creator-grid').mark('following-creators'):
+                    for row in rows:
+                        self._creator_card(row, actions)
+            else:
+                with ui.element('div').classes('character-grid').mark('following-characters'):
+                    for r in rows:
+                        self._character_card(r, state['states'][(r.publisher, r.entry.uuid)], actions,
+                                             since=state['since'].get(r.publisher))
+            if creators and state['show_hidden'] and hidden:
+                with ui.element('div').classes('creator-grid').mark('following-hidden-creators'):
+                    for row in hidden:
+                        self._creator_card(row, actions, hidden=True)
+            if state['more']:
+                ui.button('Show more', on_click=lambda: load(more=True)).props('flat').mark('following-more')
+
+        def hidden_line(n: int) -> None:
+            with ui.row().classes('items-center gap-2 text-sm').mark('following-hidden'):
+                ui.label(f'{plural(n, "creator")} you follow {"is" if n == 1 else "are"} hidden by your filters.')
+                if not state['show_hidden']:
+                    ui.button('Show them', on_click=show_hidden).props('flat dense no-caps') \
+                        .mark('following-show-hidden')
+
+        def show_hidden() -> None:
+            state['show_hidden'] = True
+            results.refresh()
+
+        async def load(more: bool = False) -> None:
+            mine = turn()  # (a newer load, begun meanwhile: its list, not this one)
+            offset = state['offset'] + PAGE if more else 0
+            creators = toggle.value == 'creators'
+            hidden: list = []
+            if creators:
+                found = await sharing.call(sharing.store.publishers, creators_query(offset))
+                everyone = await sharing.call(sharing.store.publishers, creators_query(include_hidden=True,
+                                                                                       limit=MAX_LISTED))
+                shown = {r.publisher for r in await sharing.call(sharing.store.publishers,
+                                                                 creators_query(limit=MAX_LISTED))}
+                hidden = [r for r in everyone if r.publisher not in shown]
+            else:
+                found = await sharing.call(sharing.store.cards, characters_query(offset))
+                state['states'].update(await self._character_states(found))
+            followed = await sharing.call(sharing.store.catalogs, followed_only=True)
+            empty = await self._following_empty(creators, characters_query, creators_query, followed) \
+                if not found and not more else None
+            if mine != turn.last:
+                return
+            state['offset'], state['more'], state['hidden'], state['empty'] = offset, len(found) > PAGE, hidden, empty
+            if not more:
+                rows.clear()
+            rows.extend(found[:PAGE])
+            on_the_way = sum(1 for c in followed if not c.held)
+            waiting.text = f'{plural(on_the_way, "catalog")} still on {"its" if on_the_way == 1 else "their"} way.' \
+                if on_the_way else ''
+            results.refresh()
+
+        async def reload_all() -> None:
+            said.text = filters_summary(self.filters())
+            await load()
+
+        async def view_changed() -> None:
+            chosen = self._settings()
+            chosen.sharing.following_view = toggle.value
+            self.settings.save(chosen)
+            state['show_hidden'] = False
+            await changed()
+
+        async def changed() -> None:
+            ui.navigate.history.replace(_address('/following', q=search.value or '', view=toggle.value))
+            await load()
+
+        search.on_value_change(changed)  # (before any await: a search typed as the page is built isn't missed)
+        toggle.on_value_change(view_changed)
+        followed = await sharing.call(sharing.store.catalogs, followed_only=True)
+        state['since'] = {c.publisher: c.seen_at or c.followed_at or 0 for c in followed}
+        await load()
+        results()
+        for c in followed:  # (shown as new this time; not the next)
+            if c.held:
+                await sharing.call(sharing.store.set_seen, c.publisher)
+
+        watched = {'key': None}
+
+        def look() -> tuple:
+            return tuple((c.publisher, c.seq) for c in sharing.store.catalogs(followed_only=True)) + \
+                tuple(sorted((k, f.stage) for k, f in sharing.fetches.items()))
+
+        async def tick() -> None:  # (a catalog arrived, a download went on: here)
+            now = look()
+            if watched['key'] is None:
+                watched['key'] = now
+            elif now != watched['key']:
+                watched['key'] = now
+                await load()
+        ui.timer(1.0, tick)
+
+    async def _following_empty(self, creators: bool, characters_query: Callable[..., CardQuery],
+                               creators_query: Callable[..., PublisherQuery], followed: Iterable) -> tuple[str, int]:
+        """Why Following shows nothing: ('none', 0): you follow no one; ('waiting', 0): their catalogs haven't
+        arrived; ('search', 0): none matches the search; ('filters', n): the filters hide the n there are."""
+        sharing = self.sharing
+        followed = list(followed)
+        if not followed:
+            return 'none', 0
+        everything = Filters(show_nsfw=True)
+        if creators:
+            count = await sharing.call(sharing.store.count_publishers,
+                                       creators_query(filters=everything, include_hidden=True, text=''))
+            matching = await sharing.call(sharing.store.count_publishers,
+                                          creators_query(filters=everything, include_hidden=True))
+        else:
+            count = await sharing.call(sharing.store.count_cards, characters_query(filters=everything, text=''))
+            matching = await sharing.call(sharing.store.count_cards, characters_query(filters=everything))
+            if not count:
+                return 'waiting', 0
+        if not matching:
+            return 'search', 0
+        return 'filters', matching
+
+    # --- a creator's catalog -----------------------------------------------------------------------------
+
+    async def creator_page(self, key: str, q: str = '') -> None:
+        """A creator: their name and about text at once (their note's), their catalog as it comes (got in the
+        background, kept 7 days, or for as long as you follow them); following them, blocking them."""
+        if self.sharing is None:
+            page_bar('Creator', back='/discover')
+            self._unavailable()
+            return
+        sharing = self.sharing
+        turn = _Turns()
         if key == self.own_key():
-            ui.navigate.to('/published')
+            ui.navigate.to('/publications')
             return
-        filters = self.filters()
         if await sharing.call(sharing.store.is_blocked, key):
-            page_bar('Blocked publisher', back='/shared')
-            with ui.column().classes('panel gap-1').mark('publisher-blocked'):
-                ui.label('You blocked this publisher').classes('panel-title')
-                ui.label('Unblock them in Settings › Sharing cards to see their cards again.').classes('muted')
+            page_bar('Blocked creator', back='/discover')
+            empty_state('creator-blocked', 'You blocked this creator.',
+                        'Unblock them to see their characters again.',
+                        button=('Blocked creators', 'block', lambda: ui.navigate.to('/blocked')))
             return
-        row = await sharing.call(sharing.store.publisher, key, filters)
+        row = await sharing.call(sharing.store.publisher, key, self.filters())
         if row is None:
-            not_found('Publisher', '/shared')
+            not_found('Creator', '/discover')
             return
         try:  # (their latest catalog, in the background: shown as it comes)
             await sharing.get_catalog(key)
         except SharingError as e:
             ui.notify(str(e), type='negative')
+        name = row.name or 'Unknown name'
 
         async def block() -> None:
-            name = row.name or short_key(key)
-            if not await confirm(f'Block {name}?', 'Their catalog goes, and they won\'t show again. Characters you '
-                                 'got from them stay. You can unblock them in Settings › Sharing cards.', 'Block'):
+            if not await confirm(f'Block {name}?', 'Their catalog goes, and they won\'t show again anywhere. '
+                                 'Characters you got from them stay. You can unblock them from the filters '
+                                 '(Filter › Blocked creators).', 'Block'):
                 return
             await sharing.block(key)
             ui.notify(f'Blocked {name}')
-            ui.navigate.to('/shared')
+            ui.navigate.to('/discover')
+
+        page_bar(name, back='/discover', menu=[('Block this creator', block, True)])
 
         def copy_link() -> None:
             info = sharing.store.catalog(key)
             if info is None or not info.held:
-                ui.notify('Their catalog isn\'t here yet: the link comes with it.')
+                ui.notify('Their catalog isn\'t here yet: their link comes with it.')
                 return
             link = cf.CatalogLink(info.catalog_key, key, info.infohash, info.name or '').text()
             ui.run_javascript(f'window.rpCopy({json.dumps(link)})')
-            ui.notify('Their catalog link is copied')
-
-        page_bar(row.name or short_key(key), subtitle=short_key(key), back='/shared',
-                 menu=[('Copy their catalog link', copy_link, False), ('Block this publisher', block, True)])
-
-        with ui.column().classes('panel gap-2').mark('publisher-about'):
-            if row.about.strip():
-                ui.label(row.about).classes('shared-text').mark('publisher-about-text')
-            if row.tags:
-                with ui.row().classes('gap-1'):
-                    for t in row.tags[:30]:
-                        tag_chip(t, marker=f'publisher-tag-{t}')
-            if row.note is not None:
-                counts = f'{plural(row.note.sfw + row.note.nsfw, "card")} ({row.note.sfw} SFW, {row.note.nsfw} NSFW)'
-                if row.note.languages:
-                    counts += ' · ' + ', '.join(f'{language_text(c)} {n}' for c, n in row.note.languages[:8])
-                ui.label(f'Their note says: {counts}.').classes('text-sm muted').mark('publisher-counts')
-            ui.label(to_npub(key)).classes('fingerprint').mark('publisher-npub')
-
-        view: dict = {'key': None}
-
-        @ui.refreshable
-        def body() -> None:
-            info = sharing.store.catalog(key)
-            held = info is not None and info.held
-            followed = info is not None and info.followed
-            current = sharing.catalog_state(key)
-            with ui.row().classes('w-full items-center gap-3').mark('publisher-follow'):
-                if followed:
-                    ui.button('Following', icon='check', on_click=unfollow).props('outline').mark('publisher-unfollow') \
-                        .tooltip('Stop following them')
-                else:
-                    ui.button('Follow', icon='person_add', on_click=follow).mark('publisher-follow-button')
-                icon, text = catalog_text(current, held=held)
-                if text:
-                    with ui.row().classes('items-center no-wrap gap-2 text-sm').mark('publisher-state'):
-                        if current is not None and current.running:
-                            ui.spinner(size='1.2em')
-                        else:
-                            ui.icon(icon, size='1.3em', color='negative' if icon == 'error_outline' else 'primary')
-                        ui.label(text).classes('break-words')
-            if followed:
-                ui.label('Their catalog is kept current, and shared from here in turn (Settings › Sharing cards).') \
-                    .classes('text-sm muted')
-            elif held:
-                ui.label('Kept for 7 days. Follow them to keep it current.').classes('text-sm muted')
-            if not held:
-                return
-            cards = sharing.store.cards(CardQuery(filters=filters, publishers=(key,), limit=500))
-            total = len(sharing.store.catalog_cards(key))
-            new_since = (info.seen_at or info.followed_at or 0) if followed else None
-            if not cards:
-                with ui.column().classes('panel gap-1').mark('publisher-no-cards'):
-                    ui.label('No card to show' if total else 'No card in their catalog').classes('panel-title')
-                    if total:
-                        ui.label(f'Their {plural(total, "card")} are hidden by your settings (NSFW, languages, tags: '
-                                 f'Settings › Sharing cards).').classes('muted')
-            else:
-                with ui.element('div').classes('item-grid').mark('publisher-cards'):
-                    for c in cards:
-                        render_card(c, self._card_row(c, new=new_since is not None and c.added_at > new_since),
-                                    key=f'{c.publisher}-{c.entry.uuid}',
-                                    on_open=lambda c: ui.navigate.to(f'/shared/card/{c.publisher}/{c.entry.uuid}'))
-                if total > len(cards):
-                    ui.label(f'{plural(total - len(cards), "more card")} hidden by your settings (NSFW, languages, '
-                             f'tags).').classes('text-sm muted').mark('publisher-hidden')
-
-        def look() -> tuple:
-            info = sharing.store.catalog(key)
-            current = sharing.catalog_state(key)
-            pictures = sum(1 for c in sharing.store.catalog_cards(key) if sharing.picture_path(c.picture)) \
-                if info and info.held else 0
-            return (info.followed if info else None, info.seq if info else None,
-                    (current.stage, current.note, round(current.progress, 1)) if current else None, pictures)
+            ui.notify('Their link is copied')
 
         async def follow() -> None:
             try:
@@ -735,159 +1029,154 @@ class SharingSection:
             except SharingError as e:
                 ui.notify(str(e), type='negative')
                 return
-            ui.notify(f'Following {row.name or short_key(key)}')
-            body.refresh()
+            ui.notify(f'Following {name}')
+            head.refresh()
 
         async def unfollow() -> None:
-            if not await confirm(f'Stop following {row.name or short_key(key)}?', 'Their catalog goes from this '
-                                 'computer, with its pictures, and is no longer shared from here. Characters you got '
-                                 'from them stay.', 'Stop following', danger=False):
+            if not await confirm(f'Stop following {name}?', 'Their catalog goes from this computer, with its '
+                                 'pictures, and is no longer shared from here. Characters you got from them stay.',
+                                 'Stop following', danger=False):
                 return
             await sharing.unfollow(key)
-            body.refresh()
+            head.refresh()
 
-        view['key'] = look()
-        body()
+        with ui.column().classes('panel gap-2').mark('creator-about'):
+            if row.about.strip():
+                ui.label(row.about).classes('shared-text').mark('creator-about-text')
+
+            @ui.refreshable
+            def head() -> None:
+                info = sharing.store.catalog(key)
+                held = info is not None and info.held
+                current = sharing.catalog_state(key)
+                with ui.row().classes('w-full items-center gap-2'):
+                    if info is not None and info.followed:
+                        ui.button('Unfollow', icon='check', on_click=unfollow).props('outline') \
+                            .mark('creator-unfollow')
+                    else:
+                        ui.button('Follow', icon='person_add', on_click=follow).mark('creator-follow')
+                    ui.button('Copy their link', icon='link', on_click=copy_link).props('flat no-caps') \
+                        .mark('creator-copy-link')
+                icon, text = catalog_text(current, held=held)
+                if text:
+                    with ui.row().classes('items-center no-wrap gap-2 text-sm').mark('creator-state'):
+                        if current is not None and current.running:
+                            ui.spinner(size='1.2em')
+                        else:
+                            ui.icon(icon, size='1.3em', color='negative' if icon == 'error_outline' else 'primary')
+                        ui.label(text).classes('break-words')
+            head()
+
+        with ui.column().classes('w-full gap-2'):
+            search = search_field('Search their characters by name or tag', q, 'creator-search')
+            said = self._filter_bar(lambda: cards.refresh())
+        actions = self._tag_actions(lambda t: search.set_value(t), said, lambda: cards.refresh())
+
+        @ui.refreshable
+        async def cards() -> None:
+            mine = turn()  # (a newer list, begun meanwhile: it's drawn, not this one)
+            info = sharing.store.catalog(key)
+            if info is None or not info.held:
+                current = sharing.catalog_state(key)
+                if current is None or current.stage in ('unavailable', 'failed'):
+                    empty_state('creator-empty', 'Nobody sharing their catalog was found yet: the app keeps trying.',
+                                'The creator, and everyone who follows them, may be offline.')
+                return
+            query = CardQuery(filters=self.filters(), publishers=(key,), text=search.value or '', limit=MAX_LISTED)
+            found = await sharing.call(sharing.store.cards, query)
+            if not found:
+                total = await sharing.call(sharing.store.count_cards, CardQuery(filters=Filters(show_nsfw=True),
+                                                                                publishers=(key,)))
+                matching = await sharing.call(sharing.store.count_cards, replace(query, filters=Filters(show_nsfw=True)))
+                if mine != turn.last:
+                    return
+                if not total:
+                    empty_state('creator-empty', f'{name} hasn\'t published any character yet.')
+                elif not matching:
+                    empty_state('creator-empty', f'No character matches “{search.value}”.',
+                                button=('Clear the search', 'backspace', lambda: search.set_value('')))
+                else:
+                    empty_state('creator-empty', f'Your filters hide {name}\'s {plural(matching, "character")}.',
+                                button=('Edit the filters', 'tune', lambda: self.filter_dialog(reload_all)))
+                return
+            states = await self._character_states(found)
+            if mine != turn.last:
+                return
+            since = (info.seen_at or info.followed_at or 0) if info.followed else None
+            with ui.element('div').classes('character-grid').mark('creator-characters'):
+                for r in found:
+                    self._character_card(r, states[(r.publisher, r.entry.uuid)], actions, creator=False, since=since)
+
+        async def reload_all() -> None:
+            said.text = filters_summary(self.filters())
+            await cards.refresh()
+
+        async def changed() -> None:
+            ui.navigate.history.replace(_address(f'/creator/{key}', q=search.value or ''))
+            await cards.refresh()
+
+        search.on_value_change(changed)  # (before any await: a search typed as the page is built isn't missed)
+        await cards()
         if (info := sharing.store.catalog(key)) is not None and info.followed and info.held:
             await sharing.call(sharing.store.set_seen, key)  # (shown as new this time; not the next)
 
-        def tick() -> None:
+        view: dict = {'key': None}
+
+        def look() -> tuple:
+            info = sharing.store.catalog(key)
+            current = sharing.catalog_state(key)
+            pictures = sum(1 for c in sharing.store.catalog_cards(key) if sharing.picture_path(c.picture)) \
+                if info and info.held else 0
+            fetches = tuple(sorted((k, f.stage) for k, f in sharing.fetches.items() if k[0] == key))
+            return (info.followed if info else None, info.seq if info else None,
+                    (current.stage, current.note, round(current.progress, 1)) if current else None, pictures, fetches)
+
+        async def tick() -> None:
             now = look()
-            if now != view['key']:
+            if view['key'] is None:
                 view['key'] = now
-                body.refresh()
+            elif now != view['key']:
+                view['key'] = now
+                head.refresh()
+                await cards.refresh()
         ui.timer(0.5, tick)
 
-    def _card_row(self, c: CardRow, *, new: bool = False) -> Row:
-        e = c.entry
-        nsfw = e.rating == 'nsfw'
-        note = ' '.join(f'#{t}' for t in e.tags[:5])
-        return Row(title=e.title, subtitle=('NSFW · ' if nsfw else '') + ('New · ' if new else '') + c.publisher_name,
-                   note=note, image=self.picture_url(e.picture), body=' '.join(e.description.split())[:300],
-                   golden=True)
+    # --- one character ---------------------------------------------------------------------------------
 
-    # --- the cards of those you follow ------------------------------------------------------------------
-
-    async def cards_page(self, q: str = '', tag: str = '', language: str = '', new: str = '') -> None:
-        """The cards of the publishers you follow, the most recently published first: searched by words of their
-        names and tags; by tag, by language; those new since you last looked at their publisher."""
-        page_bar('Cards of those you follow', back='/shared')
+    async def character_page(self, key: str, uuid: str) -> None:
+        """A character in a creator's catalog: its picture, its summary, its details; adding it to your characters
+        (or updating it), or, for one of yours, how its file is shared and withdrawing it."""
         if self.sharing is None:
-            self._unavailable()
-            return
-        sharing = self.sharing
-        filters = self.filters()
-        rows: list[CardRow] = []
-        state = {'offset': 0, 'more': False}
-        present = await sharing.call(sharing.store.card_languages, CardQuery(filters=filters, followed_only=True))
-        with ui.column().classes('w-full gap-2'):
-            search = ui.input(placeholder='Search cards by name or tag', value=q) \
-                .props('clearable outlined dense debounce=300').classes('w-full').mark('cards-search')
-            with search.add_slot('prepend'):
-                ui.icon('search')
-            with ui.row().classes('w-full items-center gap-2'):
-                # (the languages of the cards there are, the most cards first)
-                languages = {'': 'Any language', **{c: language_text(c) for c in present},
-                             **({language: language_text(language)} if language and language not in present else {})}
-                chosen_language = ui.select(languages, value=language if language in languages else '') \
-                    .props('outlined dense').classes('min-w-40').mark('cards-language')
-                chosen_language.set_visibility(len(languages) > 1)
-                only_new = ui.switch('New only', value=bool(new)).mark('cards-new')
-            if tag:
-                with ui.row().classes('items-center gap-2').mark('cards-tag-filter'):
-                    ui.label('With the tag').classes('text-sm muted')
-                    ui.chip(f'#{tag}', removable=True, on_value_change=lambda: ui.navigate.to(address(''))) \
-                        .props('dense outline')
-            ui.label(_filters_text(filters)).classes('text-sm muted')
-
-        def address(tag_: str) -> str:
-            params = {'q': search.value or '', 'tag': tag_, 'language': chosen_language.value or '',
-                      'new': '1' if only_new.value else ''}
-            text = urlencode({k: v for k, v in params.items() if v})
-            return f'/shared/cards?{text}' if text else '/shared/cards'
-
-        def query(offset: int) -> CardQuery:
-            return CardQuery(filters=filters, followed_only=True, text=search.value or '', tags=(tag,) if tag else (),
-                             language=chosen_language.value or '', new_only=bool(only_new.value), limit=PAGE + 1,
-                             offset=offset)
-
-        @ui.refreshable
-        def results() -> None:
-            if not rows:
-                with ui.column().classes('panel gap-1').mark('cards-empty'):
-                    ui.label('No card matches' if search.value or tag or chosen_language.value or only_new.value
-                             else 'No cards yet').classes('panel-title')
-                    if not (search.value or tag):
-                        ui.label('The cards of the publishers you follow show here (Shared cards › a publisher › '
-                                 'Follow).').classes('muted')
-                return
-            with ui.element('div').classes('item-grid').mark('cards-grid'):
-                for c in rows:
-                    info = sharing.store.catalog(c.publisher)
-                    since = (info.seen_at or info.followed_at or 0) if info and info.followed else None
-                    render_card(c, self._card_row(c, new=since is not None and c.added_at > since),
-                                key=f'{c.publisher}-{c.entry.uuid}',
-                                on_open=lambda c: ui.navigate.to(f'/shared/card/{c.publisher}/{c.entry.uuid}'))
-            if state['more']:
-                ui.button('Show more', on_click=more).props('flat').mark('cards-more')
-
-        async def load(more_: bool = False) -> None:
-            state['offset'] = state['offset'] + PAGE if more_ else 0
-            found = await sharing.call(sharing.store.cards, query(state['offset']))
-            state['more'] = len(found) > PAGE
-            if not more_:
-                rows.clear()
-            rows.extend(found[:PAGE])
-            results.refresh()
-
-        async def more() -> None:
-            await load(more_=True)
-
-        async def changed() -> None:
-            ui.navigate.history.replace(address(tag))
-            await load()
-
-        found = await sharing.call(sharing.store.cards, query(0))  # (read first, then drawn at once)
-        state['more'] = len(found) > PAGE
-        rows.extend(found[:PAGE])
-        results()
-        for field in (search, chosen_language, only_new):
-            field.on_value_change(changed)
-
-    # --- one card ---------------------------------------------------------------------------------
-
-    async def card_page(self, key: str, uuid: str) -> None:
-        if self.sharing is None:
-            page_bar('Shared card', back='/shared')
+            page_bar('Character', back='/following')
             self._unavailable()
             return
         sharing = self.sharing
         mine = key == self.own_key()
         row = await sharing.call(sharing.store.card, key, uuid)
         if row is None:
-            back = '/published' if mine else f'/shared/publisher/{key}'
-            page_bar('Card not here', back=back)
+            back = '/publications' if mine else f'/creator/{key}'
+            page_bar('Character not here', back=back)
             with ui.column().classes('panel gap-1').mark('card-gone'):
-                ui.label('This card isn\'t in the catalog here').classes('panel-title')
-                ui.label('Its publisher may have withdrawn it, or their catalog isn\'t here (open their page to get '
-                         'it).').classes('muted')
-                ui.link('Their page', back)
+                ui.label('This character isn\'t in the catalog here').classes('panel-title')
+                ui.label('Its creator may have withdrawn it, or their catalog isn\'t here (open it to get it).') \
+                    .classes('muted')
+                ui.link('Their catalog', back)
             return
         e = row.entry
 
         async def block() -> None:
-            if not await confirm(f'Block {row.publisher_name}?', 'Their catalog goes, and they won\'t show again. '
-                                 'Characters you got from them stay.', 'Block'):
+            if not await confirm(f'Block {row.publisher_name}?', 'Their catalog goes, and they won\'t show again '
+                                 'anywhere. Characters you got from them stay.', 'Block'):
                 return
             await sharing.block(key)
-            ui.navigate.to('/shared')
+            ui.navigate.to('/discover')
 
         if mine:
-            page_bar(e.title, subtitle='by you', back='/published')
+            page_bar(e.title, subtitle='by you', back='/publications')
         else:
-            page_bar(e.title, subtitle=f'by {row.publisher_name}', back=f'/shared/publisher/{key}',
-                     menu=[('Their page', lambda: ui.navigate.to(f'/shared/publisher/{key}'), False),
-                           ('Block this publisher', block, True)])
+            page_bar(e.title, subtitle=f'by {row.publisher_name}', back=f'/creator/{key}',
+                     menu=[('Their catalog', lambda: ui.navigate.to(f'/creator/{key}'), False),
+                           ('Block this creator', block, True)])
 
         with ui.row().classes('w-full items-start gap-4'):
             @ui.refreshable
@@ -908,15 +1197,14 @@ class SharingSection:
                 else:
                     await self._get_panel(row)
 
-        with panel('Description'):
+        actions = self._tag_actions(lambda t: ui.navigate.to(_address('/following', q=t) if mine else
+                                                             _address(f'/creator/{key}', q=t)))
+        with panel('Summary'):
             if e.description.strip():
                 ui.label(e.description).classes('shared-text').mark('card-description')
             else:
-                ui.label('No description.').classes('muted')
-            if e.tags:
-                with ui.row().classes('gap-1'):
-                    for t in e.tags:
-                        tag_chip(t, marker=f'card-tag-{t}')
+                ui.label('No summary.').classes('muted')
+            tag_chips(e.tags, actions, marker='card', limit=cf.MAX_CARD_TAGS)
 
         with panel('Details'):
             with ui.element('div').classes('field-grid text-sm').mark('card-details'):
@@ -976,7 +1264,7 @@ class SharingSection:
                     ui.notify(str(error), type='negative')
                     return
                 ui.notify(f'Withdrew "{e.title}"')
-                ui.navigate.to('/published')
+                ui.navigate.to('/publications')
 
             ui.button('Withdraw…', icon='remove_circle_outline', on_click=withdraw) \
                 .props('flat dense color=negative').mark('own-withdraw')
@@ -1032,7 +1320,7 @@ class SharingSection:
                         with ui.row().classes('items-start no-wrap gap-2 text-sm').mark('card-sharing'):
                             ui.icon(icon, size='1.3em', color='negative' if icon == 'error_outline' else 'primary')
                             ui.label(text if icon != 'cloud_off' else 'Its file isn\'t shared from this computer '
-                                     '(Settings › Sharing cards).').classes('break-words')
+                                     '(Settings › Sharing).').classes('break-words')
                 label = 'Download the new version' if newer else 'Add it again' if record else 'Add to my characters'
                 ui.button(label, icon='download', on_click=add).props('flat dense' if record and not newer else '') \
                     .mark('card-add')
@@ -1070,11 +1358,12 @@ class SharingSection:
         except ValueError:  # (a damaged file)
             return None
 
-    # --- your catalog -----------------------------------------------------------------------------
+    # --- My publications --------------------------------------------------------------------------------
 
-    async def published_page(self) -> None:
-        """Your catalog: its name and about text, its link, where its note arrived; your cards, each one's state."""
-        page_bar('Your publications')
+    async def publications_page(self) -> None:
+        """Where you publish your own characters: your creator name and about text, your key, your link, where your
+        catalog stands; Publish a character; the characters you published, each marked when edited since."""
+        page_bar('My publications')
         if self.sharing is None:
             self._unavailable()
             return
@@ -1084,29 +1373,19 @@ class SharingSection:
         if moving:
             with ui.row().classes('items-center gap-2 text-sm').mark('published-moving'):
                 ui.spinner(size='1.2em')
-                ui.label('Moving your cards to your catalog (once, from the way this app shared cards before)…')
+                ui.label('Moving your characters to your catalog (once, from the way this app shared them '
+                         'before)…')
+            ui.timer(2, lambda: rebuild_page() if not (sharing.folder / 'catalog.sqlite3').exists() else None)
         if me is None:
-            with ui.column().classes('panel gap-1').mark('published-empty'):
-                ui.label('Nothing published yet').classes('panel-title')
-                ui.label(problem or 'To publish a character as a shared card: open it, then ⋮ › Publish to shared '
-                         'cards.').classes('muted break-words')
+            await self._no_key_yet(problem)
             return
         info = await sharing.own_catalog()
-        if info is None or not info.held:
-            with ui.column().classes('panel gap-1').mark('published-empty'):
-                ui.label('Nothing published yet').classes('panel-title')
-                ui.label('To publish a character as a shared card: open it, then ⋮ › Publish to shared cards.') \
-                    .classes('muted')
-            if moving:
-                ui.timer(2, lambda: ui.navigate.to('/published') if not (sharing.folder / 'catalog.sqlite3').exists()
-                         else None)
-            return
-        await self._catalog_panel(me)
-        cards = await sharing.call(sharing.store.catalog_cards, me.public_key)
+        held = info is not None and info.held
+        cards = await sharing.call(sharing.store.catalog_cards, me.public_key) if held else []
+        await self._profile_panel(me, info, len(cards))
         if not cards:
-            with ui.column().classes('panel gap-1').mark('published-no-cards'):
-                ui.label('No card in your catalog').classes('panel-title')
-                ui.label('To publish a character: open it, then ⋮ › Publish to shared cards.').classes('muted')
+            empty_state('published-no-cards', 'You haven\'t published any character yet.',
+                        button=('Publish a character', 'publish', self.pick_character_dialog))
             return
         sources = await self._sources(cards)
         known: dict[tuple[str, str], bool] = {}
@@ -1117,18 +1396,51 @@ class SharingSection:
             for c in cards:
                 level, text = await self._own_state(c)
                 changed = await self._changed_character(c, sources, known)
-                now[c.uuid] = ('warning' if changed and level == 'ok' else level, text, changed)
+                now[c.uuid] = (level, text, changed)
             different = now != states
             states.update(now)
             return different
 
+        def open_character(character_id: str) -> None:
+            ui.navigate.to(f'/characters/{character_id}')
+
+        async def withdraw(c: CardEntry) -> None:
+            if not await confirm(f'Withdraw "{c.title}"?', 'Your catalog\'s next version doesn\'t list it: people '
+                                 'can no longer download it. Those who have it keep it. Its file is no longer shared '
+                                 'from here.', 'Withdraw'):
+                return
+            try:
+                await sharing.withdraw([c.uuid])
+            except (SharingError, Rejected) as error:
+                ui.notify(str(error), type='negative')
+                return
+            ui.notify(f'Withdrew "{c.title}"')
+            rebuild_page()
+
+        async def publish_again(character_id: str) -> None:
+            character = self._character(character_id)
+            if character is not None and self.publish_character is not None:
+                await self.publish_character(character)
+
+        actions = self._tag_actions(lambda t: ui.navigate.to(_address('/following', q=t)))
+
         @ui.refreshable
         def listed() -> None:
-            with ui.list().props('separator').classes('panel item-list').mark('published-list'):
+            with ui.element('div').classes('character-grid').mark('published-list'):
                 for c in cards:
-                    level, state, changed = states[c.uuid]
-                    render_row(c, self._own_row(c, level, state, changed=changed), key=c.uuid,
-                               on_open=lambda c: ui.navigate.to(f'/shared/card/{me.public_key}/{c.uuid}'))
+                    level, text, changed = states[c.uuid]
+                    menu: list[tuple[str, Callable[[], Any], bool]] = []
+                    if changed is not None:
+                        menu.append(('Publish again', lambda i=changed[0]: publish_again(i), False))
+                    if (found := sources.get(c.uuid)) is not None:
+                        menu.append(('Open the character', lambda i=found[0]: open_character(i), False))
+                    menu.append(('Withdraw', lambda c=c: withdraw(c), True))
+                    character_card(
+                        key=c.uuid, title=c.title, picture=self.picture_url(c.picture), summary=c.description,
+                        tags=c.tags, nsfw=c.rating == 'nsfw', state=None, actions=actions,
+                        badge='Edited since published' if changed is not None else '',
+                        warning=text if level == 'problem' else '', menu=menu,
+                        on_open=lambda c=c: ui.navigate.to(f'/creator/{me.public_key}/{c.uuid}'))
 
         await look()
         listed()
@@ -1138,82 +1450,191 @@ class SharingSection:
                 listed.refresh()
         ui.timer(5, tick)
 
-    async def _catalog_panel(self, me: Identity) -> None:
-        """Your catalog's name, about text and link; when it last changed; its DHT pointer and its note."""
+    async def _no_key_yet(self, problem: str) -> None:
+        """My publications before there's a creator key: what publishing is; make one, or bring yours."""
+        async def make() -> None:
+            try:
+                self.sharing.create_identity()
+            except (IdentityError, OSError) as e:
+                ui.notify(f'The key can\'t be made: {e}', type='negative', multi_line=True)
+                return
+            ui.notify('Your creator key is made. Back it up (Show my key): lost, it can\'t be recovered.',
+                      type='positive', multi_line=True)
+            rebuild_page()
+
+        async def bring(*, replace: bool) -> None:
+            if await self._key_dialog(replace=replace) is not None:
+                rebuild_page()
+
+        with ui.column().classes('panel gap-2').mark('publications-no-key'):
+            ui.label('Publish your characters').classes('panel-title')
+            ui.label('Publishing shares your characters with other people: they find you on Discover, or by your '
+                     'link, and follow you. It needs a creator key: it signs what you publish, so that people know '
+                     'it\'s yours, and only you can publish new versions or withdraw them.').classes('muted')
+            if problem:
+                ui.label(problem).classes('text-sm text-negative break-words').mark('publications-key-problem')
+                ui.button('Restore it from its backup', icon='settings_backup_restore',
+                          on_click=lambda: bring(replace=True)).props('outline').mark('publications-restore-key')
+            else:
+                with ui.row().classes('gap-2'):
+                    ui.button('Make my key', icon='key', on_click=make).mark('publications-make-key')
+                    ui.button('I already have one', on_click=lambda: bring(replace=False)).props('flat') \
+                        .mark('publications-import-key')
+                ui.label('Already have one: from a backup, when moving to a new computer.').classes('text-sm muted')
+
+    async def _profile_panel(self, me: Identity, info: CatalogInfo | None, published: int) -> None:
+        """Your creator name and about text (saved with Save: each save sends a new version of your catalog and a
+        new note), your key, your link, how many characters you published, where your catalog stands."""
         sharing = self.sharing
-        info = await sharing.own_catalog()
-        link = await sharing.link()
-
-        async def edit() -> None:
-            if await self._profile_dialog(info.name or '', info.about or ''):
-                await ui.context.client.sub_pages_router.refresh()
-
-        with ui.column().classes('panel gap-2').mark('published-catalog'):
-            with ui.row().classes('w-full items-center no-wrap gap-2'):
-                ui.label(info.name or 'Your catalog').classes('panel-title grow').mark('published-name')
-                ui.button('Edit', icon='edit', on_click=edit).props('flat dense').mark('published-edit')
-            if info.about:
-                ui.label(info.about).classes('shared-text').mark('published-about')
-            ui.label(f'{plural(len(await sharing.call(sharing.store.catalog_cards, me.public_key)), "card")} · last '
-                     f'changed {date_text(info.seq)}').classes('text-sm muted')
-            ui.label('Your catalog link').classes('step-title mt-1')
-            ui.label('Give it out for people to follow you (a forum, a friend): it doesn\'t change, and always leads to '
-                     'your latest catalog.').classes('text-sm muted')
-            with ui.row().classes('w-full items-start no-wrap gap-2'):
-                ui.input(value=link or '').props('readonly outlined dense').classes('grow').mark('published-link')
-                ui.button('Copy', icon='content_copy', on_click=lambda: ui.notify('Your catalog link is copied')) \
-                    .props('flat dense').classes('mt-1') \
-                    .on('click', js_handler=f'() => window.rpCopy({json.dumps(link or "")})').mark('published-copy-link')
-
-            @ui.refreshable
-            async def announced() -> None:
-                pointer = await sharing.call(sharing.store.get, 'pointer', {})
-                note, deliveries = await sharing.own_note()
-                with ui.column().classes('gap-1 text-sm').mark('published-announced'):
-                    if pointer.get('at'):
-                        nodes = pointer.get('nodes', 0)
-                        ui.label(f'In the DHT: {plural(nodes, "node")} took its pointer '
-                                 f'{time_ago(_when(pointer["at"]))} (again every hour while the app runs).'
-                                 if nodes else f'In the DHT: no node took its pointer yet '
-                                 f'({time_ago(_when(pointer["at"]))}); tried again every hour.')
-                    if note is not None:
-                        ui.label(f'Its note on the relays: {delivery_summary(deliveries)} (sent again every day).')
-            await announced()
-            ui.timer(10, announced.refresh)
-
-    async def _profile_dialog(self, name: str, about: str) -> bool:
-        """Your catalog's name and about text: a new version of it. Whether it was changed."""
-        sharing = self.sharing
-        with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark('profile-dialog'):
-            ui.label('Your catalog').classes('panel-title')
-            name_field = ui.input('Your publisher name', value=name).props(f'outlined maxlength={cf.MAX_NAME}') \
-                .classes('w-full').mark('profile-name')
-            about_field = ui.textarea('About you', value=about,
-                                      placeholder='A few words: what you write, how often...') \
-                .props(f'outlined autogrow maxlength={cf.MAX_ABOUT_BYTES}').classes('w-full').mark('profile-about')
-            ui.label('Shown with your catalog, before anyone downloads it. Plain text.').classes('text-sm muted -mt-3')
-            error = ui.label('').classes('text-negative text-sm').mark('profile-error')
-            with ui.row().classes('w-full justify-end gap-2'):
-                ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
-                ui.button('Save', on_click=lambda: save()).mark('profile-save')
+        settings = self._settings()
+        held = info is not None and info.held
+        name = (info.name if held else '') or settings.sharing.publisher_name
+        about = (info.about if held else '') or ''
 
         async def save() -> None:
+            new_name = (name_field.value or '').strip()
             try:
-                await sharing.set_profile((name_field.value or '').strip(), about_field.value or '')
+                await sharing.set_profile(new_name, about_field.value or '')
             except Rejected as e:
                 error.text = rejected_text(e)
                 return
             except SharingError as e:
                 error.text = str(e)
                 return
-            dialog.submit(True)
+            chosen = self._settings()
+            chosen.sharing.publisher_name = new_name
+            self.settings.save(chosen)
+            error.text = ''
+            saved['values'] = (new_name, about_field.value or '')
+            save_button.disable()
+            ui.notify('Saved: your catalog\'s new version is on its way.')
+            status.refresh()
 
-        done = await dialog
+        def edited() -> None:
+            save_button.set_enabled(((name_field.value or '').strip(), about_field.value or '') != saved['values'])
+
+        saved = {'values': (name, about)}
+        with ui.column().classes('panel gap-2').mark('publications-profile'):
+            name_field = ui.input('Creator name', value=name, on_change=edited) \
+                .props(f'outlined maxlength={cf.MAX_NAME}').classes('w-full').mark('publications-name')
+            about_field = ui.textarea('About you', value=about, on_change=edited,
+                                      placeholder='A few words: what you write, how often...') \
+                .props(f'outlined autogrow maxlength={cf.MAX_ABOUT_BYTES}').classes('w-full') \
+                .mark('publications-about')
+            ui.label('Shown with your catalog, before anyone downloads it. Plain text. Names aren\'t unique: your '
+                     'key tells you apart.').classes('text-sm muted -mt-3')
+            error = ui.label('').classes('text-negative text-sm').mark('publications-error')
+            with ui.row().classes('w-full items-center gap-2'):
+                save_button = ui.button('Save', icon='save', on_click=save).mark('publications-save')
+                save_button.disable()
+                ui.button('Show my key', icon='key', on_click=lambda: self._backup_dialog(me)).props('flat no-caps') \
+                    .mark('publications-show-key')
+                link = await sharing.link() if held else None
+                ui.button('Copy my link', icon='link',
+                          on_click=lambda: ui.notify('Your link is copied' if link else
+                                                     'Your link comes with your first publication')) \
+                    .props('flat no-caps').on('click', js_handler=f'() => window.rpCopy({json.dumps(link or "")})') \
+                    .mark('publications-copy-link')
+                with ui.button(icon='more_vert').props('flat round dense aria-label="More"') \
+                        .mark('publications-menu'), ui.menu():
+                    ui.menu_item('Use another key', lambda: self._another_key()).mark('menu-use-another-key')
+            ui.label(plural(published, 'character') + ' published').classes('text-sm').mark('publications-count')
+
+            @ui.refreshable
+            async def status() -> None:
+                if not held:
+                    return
+                icon, color, text = await self._catalog_status()
+                with ui.row().classes('items-start no-wrap gap-2 text-sm').mark('publications-status'):
+                    ui.icon(icon, size='1.3em', color=color)
+                    ui.label(text).classes('break-words' + (' text-negative' if color == 'negative' else ''))
+            await status()
+            ui.timer(10, status.refresh)
+            if published:  # (none yet: the empty list below offers it)
+                ui.button('Publish a character', icon='publish', on_click=self.pick_character_dialog) \
+                    .classes('self-start').mark('publications-publish')
+
+    async def _another_key(self) -> None:
+        if await self._key_dialog(replace=True) is not None:
+            rebuild_page()
+
+    async def _catalog_status(self) -> tuple[str, str, str]:
+        """Where your catalog stands, in plain words: (icon, color, text). On how many relays its note is; whether
+        its link works (its DHT pointer, put every hour)."""
+        sharing = self.sharing
+        pointer = await sharing.call(sharing.store.get, 'pointer', {})
+        note, deliveries = await sharing.own_note()
+        on = sum(1 for d in deliveries if d.state == 'accepted')
+        link_works = bool(pointer.get('nodes'))
+        parts = []
+        if len(deliveries) > 1:
+            parts.append(f'on {on} of {len(deliveries)} relays')
+        elif deliveries:
+            parts.append('on its relay' if on else 'not on its relay yet')
+        parts.append('its link works' if link_works else 'its link works once it\'s put on the network (every hour)')
+        if on or link_works:
+            return 'cloud_done', 'positive', 'Your catalog is online · ' + ' · '.join(parts)
+        if note is not None and any(d.may_arrive for d in deliveries):
+            return 'cloud_upload', 'primary', 'Your catalog is on its way · ' + ' · '.join(parts)
+        return 'error_outline', 'negative', ('Your catalog isn\'t reachable yet: no relay took it, and its link '
+                                             'doesn\'t work yet. The app tries again while it runs.')
+
+    async def pick_character_dialog(self) -> None:
+        """Publish a character: your characters, to choose one (those published marked, and those edited since);
+        then the publishing popup."""
+        if self.characters is None or self.publish_character is None:
+            return
+        sharing = self.sharing
+        me = self.my_key()
+        own = {c.uuid: c for c in await sharing.call(sharing.store.catalog_cards, me.public_key)} if me else {}
+        characters = sorted(self.characters.list(), key=lambda c: (c.title or '').lower())
+        marks: dict[str, str] = {}
+        known: dict[tuple[str, str], bool] = {}
+        for character in characters:
+            entry = own.get(character.shared_uuid or '')
+            if entry is None:
+                continue
+            source = await sharing.call(sharing.store.source, entry.uuid)
+            changed = await changed_since(character, entry, source, fingerprint=self.card_fingerprint,
+                                          export=self.card_export, known=known)
+            marks[character.id] = 'Edited since published' if changed else 'Published'
+
+        with ui.context.client.layout, Dialog() as dialog, \
+                ui.card().classes('dialog-card pick-card').mark('pick-dialog'):
+            ui.label('Publish a character').classes('panel-title')
+            search = ui.input(placeholder='Search your characters').props('clearable outlined dense autofocus') \
+                .classes('w-full').mark('pick-search')
+            with search.add_slot('prepend'):
+                ui.icon('search')
+
+            @ui.refreshable
+            def listed() -> None:
+                words = (search.value or '').strip().lower()
+                shown = [c for c in characters if words in (c.title or '').lower()]
+                if not shown:
+                    ui.label('No character matches.' if characters else 'You have no characters yet.') \
+                        .classes('muted').mark('pick-empty')
+                    return
+                with ui.list().props('separator').classes('w-full pick-list').mark('pick-list'):
+                    for c in shown[:200]:
+                        with ui.item(on_click=lambda c=c: dialog.submit(c)).mark(f'pick-{c.id}'):
+                            with ui.item_section().props('avatar'):
+                                thumbnail(c.title or '?', self.character_picture(c))
+                            with ui.item_section().classes('min-w-0'):
+                                ui.item_label(c.title or 'Untitled').classes('break-words')
+                                if mark := marks.get(c.id):
+                                    ui.item_label(mark).props('caption')
+            listed()
+            search.on_value_change(lambda: listed.refresh())
+            with ui.row().classes('w-full justify-end'):
+                ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
+        chosen = await dialog
         try:
             dialog.delete()
         except (ValueError, KeyError):
             pass
-        return done is True
+        if chosen is not None:
+            await self.publish_character(chosen)
 
     async def _own_state(self, c: CardEntry) -> tuple[str, str]:
         """One of yours, in a few words: (level: 'ok', 'warning' or 'problem', text)."""
@@ -1265,23 +1686,6 @@ class SharingSection:
         changed = await changed_since(character, c, source, fingerprint=self.card_fingerprint, export=self.card_export,
                                       known=known)
         return (character.id, character.title) if changed else None
-
-    def _own_row(self, c: CardEntry, level: str, state: str, *, changed: tuple[str, str] | None = None) -> Row:
-        icon, color = {'ok': ('cloud_done', 'positive'), 'warning': ('warning', 'warning'),
-                       'problem': ('error_outline', 'negative')}[level]
-        note = f'Published {date_text(c.published_at)}' + (' · NSFW' if c.rating == 'nsfw' else '')
-        if c.tags:
-            note += ' · ' + ' '.join(f'#{t}' for t in c.tags[:6])
-        link = None
-        if changed is not None:
-            character_id, title = changed
-            link = Link(f'{title} changed since: publish it again', icon='edit_note',
-                        handler=lambda: ui.navigate.to(f'/characters/{character_id}'),
-                        marker=f'published-changed-{c.uuid}')
-        return Row(title=c.title, subtitle=state if level != 'problem' else '', link=link, note=note, icon=icon,
-                   icon_color=color, warning=state if level == 'problem' else '',
-                   icon_tooltip={'ok': 'All is well', 'warning': 'Something to look at', 'problem': 'A problem'}[level],
-                   side=size_text(c.size), thumb=True, image=self.picture_url(c.picture))
 
     # --- on a character's page --------------------------------------------------------------------
 
@@ -1337,7 +1741,7 @@ class SharingSection:
 
         with ui.column().classes('w-full gap-2 publish-tags').mark('publish-tag-rows'):
             ui.label('Tags').classes('text-sm muted')
-            ui.label('They let people find your card, and hide it when it isn\'t for them. None is required: '
+            ui.label('They let people find your character, and hide it when it isn\'t for them. None is required: '
                      'add those that fit.').classes('text-sm muted -mt-2')
             for category_id in ('gender', 'pov'):
                 category = known_tags.category(category_id)
@@ -1418,18 +1822,18 @@ class SharingSection:
                 with ui.column().classes('gap-0 min-w-0'):
                     with ui.row().classes('items-center gap-1'):
                         ui.label('Published by you as').classes('muted')
-                        ui.link(f'"{entry.title}"', f'/shared/card/{own}/{entry.uuid}') \
+                        ui.link(f'"{entry.title}"', f'/creator/{own}/{entry.uuid}') \
                             .mark('character-published-link')
                         ui.label(f'· {date_text(entry.published_at)}').classes('muted')
                     if shown['changed']:
                         with ui.row().classes('status-line gap-x-2 gap-y-0').mark('character-changed'):
-                            ui.label('Changed since: the shared card isn\'t up to date.') \
+                            ui.label('Edited since published: the published character isn\'t up to date.') \
                                 .classes('text-weight-medium')
                             if publish is not None:
                                 ui.button('Publish it again', icon='publish', on_click=publish) \
                                     .props('flat dense').mark('character-publish-again')
                     elif shown['changed'] is False:
-                        ui.label('The shared card is up to date.').classes('muted status-line') \
+                        ui.label('The published character is up to date.').classes('muted status-line') \
                             .mark('character-up-to-date')
 
         note()
@@ -1461,7 +1865,7 @@ class SharingSection:
                 return None
             try:
                 return fingerprint(character) != record.fingerprint
-            except Exception:  # (a damaged lore book...: can't tell)
+            except Exception:  # (a damaged lorebook...: can't tell)
                 log.warning('Can\'t tell whether %s was edited', character.id, exc_info=True)
                 return None
 
@@ -1481,19 +1885,19 @@ class SharingSection:
             ui.icon('travel_explore', size='1.3em', color='primary')
             with ui.column().classes('gap-0 min-w-0'):
                 with ui.row().classes('items-center gap-1'):
-                    ui.label('From a shared card by').classes('muted')
-                    ui.link(name, f'/shared/publisher/{record.publisher}').mark('character-shared-publisher')
+                    ui.label('From a shared character by').classes('muted')
+                    ui.link(name, f'/creator/{record.publisher}').mark('character-shared-publisher')
                 since()
                 if row is not None and row.entry.sha256 != record.sha256:
                     with ui.row().classes('items-center gap-1').mark('character-shared-newer'):
                         ui.label('A newer version is out:').classes('muted')
                         ui.link(f'see it ({date_text(row.entry.published_at)})',
-                                f'/shared/card/{record.publisher}/{record.uuid}')
+                                f'/creator/{record.publisher}/{record.uuid}')
                 elif row is None and info is not None and info.held:
-                    ui.label('Its publisher withdrew it: it can no longer be downloaded. You keep this character.') \
+                    ui.label('Its creator withdrew it: it can no longer be downloaded. You keep this character.') \
                         .classes('text-negative break-words').mark('character-shared-withdrawn')
                 elif row is not None:
-                    ui.link('See the card', f'/shared/card/{record.publisher}/{record.uuid}') \
+                    ui.link('See it', f'/creator/{record.publisher}/{record.uuid}') \
                         .mark('character-shared-card')
 
         if shown['edited'] is None:
@@ -1512,7 +1916,7 @@ class SharingSection:
 
     def _unavailable(self) -> None:
         with ui.column().classes('panel gap-1').mark('shared-unavailable'):
-            ui.label('Sharing cards isn\'t available here').classes('panel-title')
+            ui.label('Sharing characters isn\'t available here').classes('panel-title')
             ui.label(self.problem or sentence(runtime_problem())).classes('muted break-words')
 
     # --- publishing -------------------------------------------------------------------------------
@@ -1541,7 +1945,7 @@ class SharingSection:
         sharing = self.sharing
         settings = self._settings()
         if problem := torrent_problem():
-            ui.notify(f'Cards can\'t be shared from this computer: {problem}.', type='negative', multi_line=True)
+            ui.notify(f'Characters can\'t be shared from this computer: {problem}.', type='negative', multi_line=True)
             return None
         try:  # (beyond the safeguards others' apps check it against: said now, not after the wizard)
             content = await asyncio.to_thread(export, character)
@@ -1561,7 +1965,7 @@ class SharingSection:
 
         with ui.context.client.layout, Dialog().props('persistent') as dialog, \
                 ui.card().classes('dialog-card publish-card').mark('publish-dialog') as card:
-            ui.label(f'Publish "{character.title}" to shared cards').classes('panel-title')
+            ui.label(f'Publish "{character.title}"').classes('panel-title')
 
             @ui.refreshable
             async def view() -> None:
@@ -1592,17 +1996,17 @@ class SharingSection:
                 return ui.button(next_label, on_click=on_next).mark(marker)
 
         def notice_step() -> None:
-            ui.label('Publishing doesn\'t go through any company: cards go from computer to computer. That doesn\'t '
+            ui.label('Publishing doesn\'t go through any company: characters go from computer to computer. That doesn\'t '
                      'make you anonymous:')
             with ui.element('ul').classes('wizard-list text-sm'):
-                for text in ('Your publisher key ties together every card you publish: they\'re all in your catalog.',
+                for text in ('Your creator key ties together every character you publish: they\'re all in your catalog.',
                              'Your internet address (IP) is seen by the relays you publish to, and by everyone who '
-                             'downloads your catalog or your cards from this computer.',
-                             'What you publish stays public: withdrawing a card stops new downloads, but those who '
+                             'downloads your catalog or your characters from this computer.',
+                             'What you publish stays public: withdrawing a character stops new downloads, but those who '
                              'have it keep it.'):
                     with ui.element('li'):
                         ui.label(text)
-            ui.label('Only publish what you have the right to share: nothing illegal, no one else\'s cards without '
+            ui.label('Only publish what you have the right to share: nothing illegal, no one else\'s characters without '
                      'their permission, nothing about real people.').classes('text-weight-bold').mark('wizard-rules')
             navigation('I agree', lambda: go('key'), marker='wizard-agree')
 
@@ -1615,7 +2019,7 @@ class SharingSection:
                 navigation()
                 return
             if key is None:
-                ui.label('Your publisher key signs your catalog: it\'s how people know your cards are yours, and only '
+                ui.label('Your creator key signs your catalog: it\'s how people know your characters are yours, and only '
                          'it can publish new versions of them, or withdraw them. It\'s kept on this computer, and '
                          'never sent anywhere.')
                 ui.button('Make my key', icon='key', on_click=make).mark('wizard-make-key')
@@ -1624,10 +2028,10 @@ class SharingSection:
                 navigation()
                 return
             ui.label('Your key is made. Its public half, which identifies you:' if state['made'] else
-                     'Your publisher key. Its public half, which identifies you:').classes('text-sm muted')
+                     'Your creator key. Its public half, which identifies you:').classes('text-sm muted')
             ui.label(key.npub).classes('fingerprint').mark('wizard-npub')
             ui.label('Back it up now. There\'s no "forgot my key": lost, it can\'t be recovered, and you would be a '
-                     'new publisher, unable to update or withdraw the cards you published.') \
+                     'new creator, unable to update or withdraw the characters you published.') \
                 .classes('text-negative text-weight-bold').mark('wizard-backup-warning')
             nsec = key.nsec()
             ui.input('Your secret key', value=nsec, password=True, password_toggle_button=True) \
@@ -1676,7 +2080,7 @@ class SharingSection:
                 ui.button('Import', on_click=bring).props('outline').classes('mt-1').mark('wizard-import')
 
         def sharing_step() -> None:
-            ui.label('When you publish, this computer is the first to have your catalog and the card\'s file: others '
+            ui.label('When you publish, this computer is the first to have your catalog and the character\'s file: others '
                      'download them from here (BitTorrent), then share them in turn. While no computer that has them '
                      'is on, nobody new can get them.')
             ui.label('So they\'re shared while the app runs. For others to reach this computer, its port must be open '
@@ -1689,9 +2093,9 @@ class SharingSection:
             mapping = ui.switch('Ask the router to open it (UPnP, NAT-PMP)', value=settings.sharing.port_mapping) \
                 .mark('wizard-port-mapping')
             ui.label('Off: open the port yourself in the router\'s settings, to this computer. Without an open port, '
-                     'only those whose own port is open can get your cards from you.') \
+                     'only those whose own port is open can get your characters from you.') \
                 .classes('text-sm muted -mt-3 ml-12')
-            ui.label('You can change these later, in Settings › Sharing cards.').classes('text-sm muted')
+            ui.label('You can change these later, in Settings › Sharing.').classes('text-sm muted')
 
             def done() -> None:
                 value = port.value
@@ -1721,14 +2125,14 @@ class SharingSection:
             info = await sharing.own_catalog() if key else None
             if last is not None:
                 ui.label(f'You published it on {date_text(last.published_at)}: this is a new version of the same '
-                         f'card.').classes('text-sm muted').mark('publish-new-version')
-            fields['name'] = ui.input('Card name', value=last.title if last else character.title) \
+                         f'character.').classes('text-sm muted').mark('publish-new-version')
+            fields['name'] = ui.input('Character name', value=last.title if last else character.title) \
                 .props(f'outlined maxlength={cf.MAX_TITLE}').classes('w-full').mark('publish-name')
             fields['publisher'] = ui.input(
-                'Your publisher name', value=(info.name if info and info.held else '') or
+                'Your creator name', value=(info.name if info and info.held else '') or
                 settings.sharing.publisher_name or (last.published_name if last else '')) \
                 .props(f'outlined maxlength={cf.MAX_NAME}').classes('w-full').mark('publish-publisher')
-            ui.label('Your catalog\'s name: shown with all your cards. Names aren\'t unique: your key tells you '
+            ui.label('Your catalog\'s name: shown with all your characters. Names aren\'t unique: your key tells you '
                      'apart.').classes('text-sm muted -mt-3')
             fields['description'] = ui.textarea(
                 'Summary', value=character.summary.strip() or (last.description if last else '')) \
@@ -1750,8 +2154,8 @@ class SharingSection:
                     LANGUAGES | ({said: language_text(said)} if said and said not in LANGUAGES else {}),
                     label='Language', value=said or None, with_input=True) \
                     .props('outlined dense').classes('min-w-48').mark('publish-language')
-            ui.label('Your own rating: NSFW cards only show to those who choose to see them. Its language: people '
-                     'can choose to see only cards in the languages they read.').classes('text-sm muted -mt-3')
+            ui.label('Your own rating: NSFW characters only show to those who choose to see them. Its language: '
+                     'people can choose to see only characters in the languages they read.').classes('text-sm muted -mt-3')
             ui.label('Picture').classes('text-sm muted')
 
             async def chosen(e) -> None:
@@ -1811,9 +2215,9 @@ class SharingSection:
             name, publisher = (fields['name'].value or '').strip(), (fields['publisher'].value or '').strip()
             rating = fields['rating'].value
             if not name:
-                return failed('Give the card a name.')
+                return failed('Give the character a name.')
             if not publisher:
-                return failed('Give your publisher name: it\'s shown with your cards.')
+                return failed('Give your creator name: it\'s shown with your characters.')
             if rating not in cf.RATINGS:
                 return failed('Rate it: SFW or NSFW.')
             if not fields['language'].value:
@@ -1879,7 +2283,10 @@ class SharingSection:
         ui.notify({'new_card': f'Published "{name}" in your catalog',
                    'new_version': f'Published a new version of "{name}"',
                    'resumed': f'"{name}" was already published, unchanged'}[published.action], type='positive')
-        ui.navigate.to(f'/shared/card/{published.catalog.publisher_key}/{published.entry.uuid}')
+        if current_path() == '/publications':  # (from Publish a character: its list, with it)
+            rebuild_page()
+        else:
+            ui.navigate.to(f'/creator/{published.catalog.publisher_key}/{published.entry.uuid}')
         return published
 
     @staticmethod
@@ -1889,8 +2296,8 @@ class SharingSection:
         if e.what == 'file':
             text = len(png_text_chunks(content).get('chara', ''))
             if text * 2 >= len(content):
-                what_to_do = (f'Most of it is its texts and lore books ({megabytes(text)}): shorten them, or take a '
-                              f'lore book off the character.')
+                what_to_do = (f'Most of it is its texts and lorebooks ({megabytes(text)}): shorten them, or take a '
+                              f'lorebook off the character.')
             else:
                 what_to_do = 'Most of it is its picture: choose a smaller one.'
         else:
@@ -1898,7 +2305,7 @@ class SharingSection:
         with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card') \
                 .mark('publish-beyond-safeguards'):
             ui.label(f'"{character.title}" can\'t be published').classes('panel-title')
-            ui.label(f'Its card is too big to share: {e}. Others\' apps would refuse it, so that a shared card can\'t '
+            ui.label(f'Its card is too big to share: {e}. Others\' apps would refuse it, so that a shared character can\'t '
                      f'fill the memory or the disk of those who add it.').classes('break-words')
             ui.label(what_to_do).classes('break-words')
             with ui.row().classes('w-full justify-end'):
@@ -1915,12 +2322,12 @@ class SharingSection:
         except IdentityError as e:
             return None, str(e)
 
-    # --- Settings › Sharing cards -----------------------------------------------------------------
+    # --- Settings › Sharing -----------------------------------------------------------------------
 
     def _connection(self, settings: Settings, form: Form) -> None:
         sharing = self.sharing
         ui.label('How others reach this computer').classes('step-title mt-2')
-        ui.label('Catalogs and cards go from computer to computer (BitTorrent). This one can always connect to others; '
+        ui.label('Catalogs and characters go from computer to computer (BitTorrent). This one can always connect to others; '
                  'for others to connect to it too, its port must be open on your router.').classes('text-sm muted')
         with ui.element('div').classes('field-grid'):
             port = form.number(settings.sharing, 'port', 'Port', integer=True, min=1024, max=65535,
@@ -1943,7 +2350,7 @@ class SharingSection:
         @ui.refreshable
         def status() -> None:
             lines = network_lines(sharing.session.network()) if not torrent_problem() else \
-                [('error_outline', 'negative', f'Cards can\'t be shared from this computer: {torrent_problem()}.')]
+                [('error_outline', 'negative', f'Characters can\'t be shared from this computer: {torrent_problem()}.')]
             shown['lines'] = lines
             with ui.column().classes('w-full gap-1').mark('sharing-network'):
                 for icon, color, text in lines:
@@ -1958,66 +2365,18 @@ class SharingSection:
                 status.refresh()
         ui.timer(2, tick)
 
-    def _key_block(self) -> None:
-        sharing = self.sharing
-
-        @ui.refreshable
-        def block() -> None:
-            try:
-                me, problem = sharing.identity(), ''
-            except IdentityError as e:
-                me, problem = None, str(e)
-            with ui.column().classes('w-full gap-2').mark('sharing-key'):
-                if problem:
-                    ui.label(problem).classes('text-sm text-negative break-words').mark('sharing-key-problem')
-                    ui.button('Restore it from its backup', icon='settings_backup_restore',
-                              on_click=lambda: change(replace=True)).props('outline').mark('sharing-restore-key')
-                elif me is None:
-                    ui.label('Publishing cards needs one: it signs your catalog, so that people know your cards are '
-                             'yours, and only it can publish new versions of them, or withdraw them. Looking at '
-                             'cards doesn\'t.').classes('text-sm muted')
-                    with ui.row().classes('gap-2'):
-                        ui.button('Make my key', icon='key', on_click=make).props('outline').mark('sharing-make-key')
-                        ui.button('Import one', on_click=lambda: change(replace=False)).props('flat') \
-                            .mark('sharing-import-key')
-                else:
-                    ui.label(me.npub).classes('fingerprint').mark('sharing-npub')
-                    ui.label('Its public half: it identifies you as a publisher, and isn\'t secret.') \
-                        .classes('text-sm muted -mt-1')
-                    with ui.row().classes('gap-2'):
-                        ui.button('Back up my key', icon='key', on_click=lambda: self._backup_dialog(me)) \
-                            .props('outline').mark('sharing-backup-key')
-                        ui.button('Your publications', on_click=lambda: ui.navigate.to('/published')) \
-                            .props('flat').mark('sharing-your-cards')
-                        ui.button('Use another key', on_click=lambda: change(replace=True)).props('flat') \
-                            .mark('sharing-replace-key')
-
-        def make() -> None:
-            try:
-                sharing.create_identity()
-            except (IdentityError, OSError) as e:
-                ui.notify(f'The key can\'t be made: {e}', type='negative', multi_line=True)
-                return
-            ui.notify('Your publisher key is made. Back it up: lost, it can\'t be recovered.', type='positive',
-                      multi_line=True)
-            block.refresh()
-
-        async def change(*, replace: bool) -> None:
-            if await self._key_dialog(replace=replace) is not None:
-                block.refresh()
-
-        block()
-
     async def _backup_dialog(self, me: Identity) -> None:
         nsec = me.nsec()
         with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark('key-backup'):
-            ui.label('Back up your publisher key').classes('panel-title')
+            ui.label('Back up your creator key').classes('panel-title')
             ui.label('Keep this text somewhere safe and private, like a password manager. With it, you can publish as '
-                     'yourself again: after reinstalling, or on another computer (Settings › Sharing cards › Use '
-                     'another key). Lost, it can\'t be recovered: you would be a new publisher, unable to update or '
-                     'withdraw your cards.').classes('muted')
+                     'yourself again: after reinstalling, or on another computer (My publications › I already have one, '
+                     'or ⋮ › Use another key). Lost, it can\'t be recovered: you would be a new creator, unable to '
+                     'update or withdraw your characters.').classes('muted')
             ui.label('Whoever has it can publish as you: never give it to anyone.') \
                 .classes('text-negative text-weight-bold')
+            ui.label('Its public half identifies you (it isn\'t secret, and isn\'t a backup):').classes('text-sm muted')
+            ui.label(me.npub).classes('text-sm break-all font-mono').mark('key-backup-npub')
             ui.input('Your secret key', value=nsec, password=True, password_toggle_button=True) \
                 .props('readonly outlined autocomplete=off').classes('w-full').mark('key-backup-nsec')
             with ui.row().classes('w-full justify-end gap-2'):
@@ -2035,10 +2394,10 @@ class SharingSection:
     async def _key_dialog(self, *, replace: bool) -> Identity | None:
         sharing = self.sharing
         with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark('key-dialog'):
-            ui.label('Use another publisher key' if replace else 'Import your publisher key').classes('panel-title')
+            ui.label('Use another creator key' if replace else 'Bring your creator key').classes('panel-title')
             if replace:
                 ui.label('Your catalog is signed with your current key: only it can publish new versions of your '
-                         'cards, or withdraw them. With another key, you are another publisher, with another '
+                         'characters, or withdraw them. With another key, you are another creator, with another '
                          'catalog.').classes('muted')
                 ui.label('Back up your current key first, if you may need it again. (Its file is kept too, beside the '
                          'new one.)').classes('text-negative text-weight-bold').mark('key-warning')
@@ -2072,63 +2431,25 @@ class SharingSection:
         except (ValueError, KeyError):
             pass
         if isinstance(result, Identity):
-            ui.notify(f'Your publisher key is now {short_key(result.public_key)}', type='positive')
+            ui.notify(f'Your creator key is now {short_key(result.public_key)}', type='positive')
             return result
         return None
 
     def settings_panel(self, settings: Settings, form: Form) -> None:
-        """What to show, the catalogs and cards downloaded, your publisher key, the relays, the blocked publishers."""
+        """The technical part of sharing: the characters and catalogs downloaded (shared in turn, the disk space
+        they take), how others reach this computer, the relays. What's shown (the filters) is chosen from the
+        sharing pages' Filter button; your creator name and key are in My publications."""
         sharing = self.sharing
-
-        async def filters_changed(*_) -> None:
-            if sharing is not None:
-                await sharing.set_filters(filters_of(settings))
-
-        form.switch(settings.sharing, 'show_nsfw', 'Show NSFW cards').mark('sharing-nsfw') \
-            .on_value_change(filters_changed)
-        ui.label('Cards their publisher rated NSFW. It\'s their own rating: nobody checks it. Hidden, their pictures '
-                 'aren\'t even downloaded.').classes('text-sm muted -mt-3 ml-12')
-        chosen = ui.select({c: f'{name} ({c})' for c, name in LANGUAGES.items()} |
-                           {c: c for c in settings.sharing.languages if c not in LANGUAGES},
-                           label='Languages I read', value=list(settings.sharing.languages), multiple=True,
-                           with_input=True) \
-            .props('outlined dense use-chips clearable').classes('w-full').mark('sharing-languages')
-
-        async def saved() -> None:
-            if form.on_change is not None:
-                result = form.on_change()
-                if asyncio.iscoroutine(result):
-                    await result
-
-        async def languages_changed(e) -> None:
-            settings.sharing.languages = list(e.value or [])
-            await saved()
-            await filters_changed()
-        chosen.on_value_change(languages_changed)
-        ui.label('Only cards in these languages are shown (and those whose language isn\'t said). None chosen: all of '
-                 'them.').classes('text-sm muted -mt-3')
-        async def hidden_tags_changed(tags: list[str]) -> None:
-            settings.sharing.hidden_tags = tags
-            await saved()
-            await filters_changed()
-        TagsField('Tags to hide', settings.sharing.hidden_tags, local=self.local_tags, limit=MAX_HIDDEN,
-                  on_change=hidden_tags_changed, marker='sharing-hidden-tags',
-                  hint='Cards with any of these tags aren\'t shown, however their publisher wrote them '
-                       '(call-of-duty, callofduty). Enter after each, or commas between them.')
-        form.chips(settings.sharing, 'hidden_words', 'Hide cards that mention', split=',',
-                   hint='Words or names, such as call of duty: cards whose name or summary has them aren\'t shown, '
-                        'even without the tag. Whole words, whatever their case. Enter after each, or commas '
-                        'between them.').mark('sharing-hidden-words').on_value_change(filters_changed)
         if sharing is None:
-            ui.label(f'Sharing cards isn\'t available here. {self.problem or runtime_problem()}') \
+            ui.label(f'Sharing characters isn\'t available here. {self.problem or runtime_problem()}') \
                 .classes('muted break-words').mark('sharing-unavailable')
             return
 
-        ui.label('Catalogs and cards you download').classes('step-title mt-2')
+        ui.label('Catalogs and characters you download').classes('step-title mt-2')
         share = form.switch(settings.sharing, 'share_downloads', 'Share them in turn').mark('sharing-share-downloads')
-        ui.label('While the app runs, others can get the catalogs you follow and the cards you downloaded from you '
+        ui.label('While the app runs, others can get the catalogs you follow and the characters you downloaded from '
                  'too (they see this computer\'s internet address). It\'s how they stay available while their '
-                 'publisher is away. Off, they\'re kept current here, not shared; your characters stay.') \
+                 'creator is away. Off, they\'re kept current here, not shared; your characters stay.') \
             .classes('text-sm muted -mt-3 ml-12')
 
         async def share_changed(e) -> None:
@@ -2140,15 +2461,8 @@ class SharingSection:
 
         self._connection(settings, form)
 
-        ui.label('Your publisher key').classes('step-title mt-2')
-        self._key_block()
-        form.text(settings.sharing, 'publisher_name', 'Publisher name',
-                  hint='The name your catalog is published under (it changes with your next card: Your publications '
-                       '› Edit changes it now). Names aren\'t unique: your key tells you apart.') \
-            .props(f'maxlength={cf.MAX_NAME}').classes('w-full').mark('sharing-publisher-name')
-
         ui.label('Relays').classes('step-title mt-2')
-        ui.label('The servers where publishers announce their catalogs, and where yours is announced. Several are '
+        ui.label('The servers where creators announce their catalogs, and where yours is announced. Several are '
                  'better: each keeps what it wants, for as long as it wants.').classes('text-sm muted')
 
         @ui.refreshable
@@ -2170,7 +2484,7 @@ class SharingSection:
                                 .props(f'flat round dense aria-label="Remove {relay.url}"') \
                                 .mark(f'relay-remove-{relay.url}')
             if not known:
-                ui.label('None: no publishers can be found, nor your catalog announced.').classes('text-sm text-negative')
+                ui.label('None: no creators can be found, nor your catalog announced.').classes('text-sm text-negative')
             missing = [u for u in DEFAULT_RELAYS if u not in {r.url for r in known}]
             if missing:
                 ui.button(f'Add the default relays ({len(missing)})', on_click=lambda: add_defaults(missing)) \
@@ -2203,49 +2517,44 @@ class SharingSection:
             new.on('keydown.enter', add)
             ui.button('Add', on_click=add).props('outline').classes('mt-1').mark('sharing-add-relay')
 
-        ui.label('Blocked publishers').classes('step-title mt-2')
-
-        @ui.refreshable
-        def blocked() -> None:
-            them = sharing.store.blocked()
-            if not them:
-                ui.label('None. To block one, open their page.').classes('text-sm muted').mark('sharing-none-blocked')
-                return
-            with ui.list().props('separator dense').classes('w-full').mark('sharing-blocked'):
-                for person in them:
-                    with ui.item():
-                        with ui.item_section().classes('min-w-0'):
-                            ui.item_label(person.name or 'Unknown name')
-                            ui.item_label(f'{short_key(person.publisher)} · blocked '
-                                          f'{time_ago(_when(person.blocked_at))}').props('caption')
-                        with ui.item_section().props('side'):
-                            ui.button('Unblock', on_click=lambda k=person.publisher, n=person.name: unblock(k, n)) \
-                                .props('flat dense').mark(f'unblock-{person.publisher}')
-
-        async def unblock(key: str, name: str) -> None:
-            await sharing.unblock(key)
-            ui.notify(f'Unblocked {name or short_key(key)}: their note comes back from the relays')
-            blocked.refresh()
-
-        blocked()
-
-
-def _filters_text(f: Filters) -> str:
-    """What the settings hide, said under the search."""
-    parts = ['NSFW cards shown' if f.show_nsfw else 'NSFW cards hidden']
-    if f.languages:
-        parts.append('in ' + ', '.join(language_text(c) for c in f.languages))
+def filters_summary(f: Filters) -> str:
+    """Every filter, summed up beside the Filter button: 'NSFW hidden · 2 languages · 3 tags blocked'."""
+    parts = ['NSFW shown' if f.show_nsfw else 'NSFW hidden']
+    if len(f.languages) == 1:
+        parts.append(f'{language_text(f.languages[0])} only')
+    elif f.languages:
+        parts.append(plural(len(f.languages), 'language'))
     if f.hidden_tags:
-        parts.append(f'{plural(len(f.hidden_tags), "tag")} hidden')
+        parts.append(f'{plural(len(f.hidden_tags), "tag")} blocked')
     if f.hidden_words:
-        parts.append(f'{plural(len(f.hidden_words), "word")} hidden')
-    return ' · '.join(parts) + ' (Settings › Sharing cards)'
+        parts.append(f'{plural(len(f.hidden_words), "term")} blocked')
+    return ' · '.join(parts)
 
 
-def _address(q: str | None, tag: str, following: str | None) -> str:
-    params = {'q': q or '', 'tag': tag, 'following': '1' if following else ''}
+def search_field(placeholder: str, value: str, marker: str) -> ui.input:
+    field = ui.input(placeholder=placeholder, value=value) \
+        .props('clearable outlined dense debounce=300').classes('w-full').mark(marker)
+    with field.add_slot('prepend'):
+        ui.icon('search')
+    return field
+
+
+def empty_state(marker: str, message: str, text: str = '', *,
+                button: tuple[str, str, Callable[[], Any]] | None = None) -> None:
+    """Why a page shows nothing, and what to do about it: (label, icon, handler)."""
+    with ui.column().classes('panel gap-2 items-start').mark(marker):
+        ui.label(message).classes('panel-title')
+        if text:
+            ui.label(text).classes('muted')
+        if button is not None:
+            label, icon, handler = button
+            ui.button(label, icon=icon, on_click=handler).props('outline no-caps') \
+                .mark(f'{marker}-{label.lower().replace(" ", "-")}')
+
+
+def _address(path: str, **params: str) -> str:
     text = urlencode({k: v for k, v in params.items() if v})
-    return f'/shared?{text}' if text else '/shared'
+    return f'{path}?{text}' if text else path
 
 
 def _folder_size(folder: Path) -> int:

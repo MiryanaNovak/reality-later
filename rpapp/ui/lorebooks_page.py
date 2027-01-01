@@ -1,4 +1,4 @@
-"""The Lore Books section: the list of books (shared code), a book's page, an entry's page.
+"""The Lorebooks section: the list of books (shared code), a book's page, an entry's page.
 
     /lorebooks                          list of books
     /lorebooks/<book id>                the book: name and its list of entries
@@ -54,20 +54,20 @@ def _join(parts: list[str]) -> str:
 class LoreBooksSection:
     def __init__(self, store: JsonStore[LoreBook], users: Sequence[ProfileSection] = ()) -> None:
         """
-        :param users: the sections whose items can link to lore books (characters, personas),
+        :param users: the sections whose items can link to lorebooks (characters, personas),
             to show where each book is used
         """
         self.users = list(users)
         self._usage: list[Counter[str]] = []  # per user section, counted while listing the books
         self.collection = Collection(
-            title='Lore books', noun='lore book', path='/lorebooks', store=store,
+            title='Lorebooks', noun='lorebook', path='/lorebooks', store=store,
             row=self._book_row,
             items=self._list_books,
             delete_warning=self._delete_warning,
-            create=lambda name, kind: new_lore_book(name or 'New lore book'),
+            create=lambda name, kind: new_lore_book(name or 'New lorebook'),
             export=lambda book: book.to_sillytavern(),
-            empty_text='A lore book holds facts about your world. Each entry is added to the prompt '
-                       'when its keywords come up in the chat. Create one, or import a SillyTavern lore book.',
+            empty_text='A lorebook holds facts about your world. Each entry is added to the prompt '
+                       'when its keywords come up in the chat. Create one, or import a SillyTavern lorebook.',
             name_placeholder='e.g. Eldoria',
         )
         self.pages = CollectionPage(self.collection)
@@ -112,7 +112,7 @@ class LoreBooksSection:
     def book_page(self, book_id: str) -> None:
         book = self._load(book_id)
         if book is None:
-            not_found('Lore book', self.collection.path)
+            not_found('Lorebook', self.collection.path)
             return
         book_path = self.collection.item_path(book)
 
@@ -147,7 +147,7 @@ class LoreBooksSection:
                 view.refresh()
                 ui.notify(f'Deleted "{entry.title}"')
 
-        title = self.pages.item_header(book, 'Lore book, in SillyTavern\'s format. Changes save automatically.')
+        title = self.pages.item_header(book, 'Lorebook, in SillyTavern\'s format. Changes save automatically.')
         with panel('Book'):
             Form(on_change=changed).text(book, 'name', 'Name',
                                          hint='Also the file name when you export, which SillyTavern uses as its name')
@@ -160,7 +160,7 @@ class LoreBooksSection:
                     if items:
                         user.links(items)
                     else:
-                        ui.label(f'No {user.noun} uses this lore book. You can add it from a {user.noun}\'s page.') \
+                        ui.label(f'No {user.noun} uses this lorebook. You can add it from a {user.noun}\'s page.') \
                             .classes('muted text-sm')
 
         with ui.row().classes('w-full items-end justify-between gap-3 mt-2'):
@@ -222,7 +222,7 @@ def entry_editor(entry: LoreEntry, form: Form) -> None:
         form.switch(entry, 'disable', 'Enabled', invert=True)
         form.text(entry, 'comment', 'Title', hint='For you only, never sent to the model')
         form.choice('When to include it', STRATEGIES, get=lambda: entry.strategy, set=entry.set_strategy,
-                    hint='By meaning: when vector search is on for lore books (Settings › Vector search). '
+                    hint='By meaning: when vector search is on for lorebooks (Settings › Vector search). '
                          'Without it, entries come in by their keywords only.').mark('entry-strategy')
 
     with panel('Keywords', 'The entry is added when one of these appears in the recent messages. '

@@ -138,7 +138,7 @@ class TagsField:
         self._offered.clear()
         with self._offered:
             for s in found:
-                about = s.hint or (f'{s.count} card{"s" if s.count != 1 else ""} here' if s.count else '')
+                about = s.hint or (f'{s.count} character{"s" if s.count != 1 else ""} here' if s.count else '')
                 with ui.element('div').classes('tag-suggestion').mark(f'{self.marker}-suggestion-{s.tag}') \
                         .on('mousedown', js_handler=KEEP_FOCUS) \
                         .on('click', lambda tag=s.tag: self._pick(tag)):

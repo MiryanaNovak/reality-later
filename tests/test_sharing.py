@@ -217,6 +217,33 @@ async def test_following_a_publisher(apps, relay):
     assert shown.shown == 1  # (Hana: Aria is in English)
 
 
+async def test_reload_while_looking_looks_again(apps, relay, monkeypatch):
+    """Reload while the relays are being asked already: another look once it's over, for the notes sent since
+    (the one running may have asked before them). Asked twice meanwhile: one more look, not two."""
+    marie, tom = await publisher_and_follower(apps)
+    gate = asyncio.Event()
+    real = tom._notes_from
+
+    async def slow(url, **kwargs):  # (the first look: it asked before Marie published, and takes its time)
+        answer = await real(url, **kwargs)
+        await gate.wait()
+        return answer
+    monkeypatch.setattr(tom, '_notes_from', slow)
+    running = tom.refresh_notes()
+    await until(lambda: tom.notes_answered, what='the relay answering the first look')
+    await published(marie, 'Aria')  # (meanwhile)
+    assert tom.refresh_notes(again=True) is running and tom.refresh_notes(again=True) is running  # (Reload, twice)
+    gate.set()
+    await running
+    await until(lambda: tom._notes_task is not running, what='the look asked again')
+    second = tom._notes_task
+    await second
+    listed = await tom.call(tom.store.publishers, PublisherQuery())
+    assert [p.name for p in listed] == ['Marie']
+    await asyncio.sleep(0.2)
+    assert not tom.notes_running and tom._notes_task is second  # (once)
+
+
 async def test_updates_withdrawals_and_downloads(apps, relay):
     marie, tom = await publisher_and_follower(apps)
     aria = await published(marie, 'Aria')

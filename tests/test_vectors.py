@@ -212,7 +212,7 @@ def test_each_entry_says_how_it_may_come_in():
     assert picked(close)[0] == [('Both', 'close in meaning to the chat'), ('Meaning only', 'close in meaning to the chat')]
     activations, notes = picked(None)  # vector search not used: the meaning-only one can't come in, and it says so
     assert activations == [] and notes == ['1 entry is set to come in only by meaning, but vector search isn\'t used '
-                                           'for lore books: it can\'t come in (Settings › Vector search).']
+                                           'for lorebooks: it can\'t come in (Settings › Vector search).']
 
 
 def test_closeness_follows_the_scan_depth():
@@ -332,7 +332,7 @@ async def test_the_memory_brings_back_past_events_by_meaning(tmp_path, fake_mode
 
 
 async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, topic_search, memory_reads_everything):
-    """What the lore books already say, for a memory request: entries close in meaning to its messages too."""
+    """What the lorebooks already say, for a memory request: entries close in meaning to its messages too."""
     conversations, conversation = make_chat(tmp_path, context=50_000)
     books = lore_book_store(tmp_path)
     book = river_book()
@@ -347,7 +347,7 @@ async def test_memory_requests_get_lore_by_meaning_too(tmp_path, fake_model, top
         await user.open(f'/conversations/{conversation.id}')
         await send(user, 'We need a boat to cross the water.')  # (no keyword of any entry)
         await memory_settled(conversations, conversation.id, 1)
-    known = fake_model.memory_calls[-1][1].content.split('# Already in the lore books')[1] \
+    known = fake_model.memory_calls[-1][1].content.split('# Already in the lorebooks')[1] \
         .split('# Where things stood')[0]
     assert 'A gruff ferryman on the river.' in known and 'Velt is a river kingdom.' in known
     assert 'warehouses' not in known

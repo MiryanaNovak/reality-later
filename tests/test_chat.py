@@ -454,7 +454,7 @@ async def test_prompt_view_shows_lore_and_what_is_sent(tmp_path, fake_model):
         with user.scope(marker=f'message-{mine.id}'):
             choose(user, 'menu-prompt')
         await user.should_see(marker='prompt-dialog')
-        await user.should_see('Lore book "Old" is missing')
+        await user.should_see('Lorebook "Old" is missing')
         await user.should_not_see('Eldoria › The forest')  # (folded: drawn as it's opened)
         user.find(marker='section-lore').elements.pop().set_value(True)
         with user.scope(marker='prompt-lore'):

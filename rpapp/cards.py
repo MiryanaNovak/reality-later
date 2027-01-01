@@ -35,7 +35,7 @@ What goes where in this app:
                         the description's are (shown in the chat, never sent to the AI: descriptions.py)
     example_dialogues   mes_example, split at each <START>
     picture             the PNG itself; in a CharX or a V3 JSON, the "main" icon
-    lore books          character_book, converted to a lore book (see convert_book)
+    lorebooks          character_book, converted to a lorebook (see convert_book)
 
 Everything else (system_prompt, post_history_instructions, creator, extensions, other
 pictures, group greetings...) has no place in this app, and is ignored. So are pictures the
@@ -59,7 +59,7 @@ group greetings) this app doesn't have. The other way round:
     extensions.reality_later   {"summary": the summary, "card_uuid": its UUID as a shared card, if it has one,
                                "tracked": what the memory keeps about {{user}}, if it names any (fields.to_card)}
     first_mes, alternate_greetings, mes_example (<START> before each dialogue)
-    character_book      the character's lore books (several are merged into one: a card holds one)
+    character_book      the character's lorebooks (several are merged into one: a card holds one)
     the picture         the character's picture as a PNG, or their initials when they have none
 
 The V1 fields are also written at the top level, for apps that only read V1.
@@ -99,7 +99,7 @@ SHARED_EXTENSION = 'reality_later'  # data.extensions.reality_later: {"card_uuid
 SHARED_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')  # (any version)
 # What a card file may unpack to: as much as a shared card's file may be (publishing/catalog_format.py's
 # MAX_FILE_BYTES, 100 MiB), so that any card within the format is one this app reads.
-MAX_CARD_BYTES = 100 * 1024 * 1024     # a card's JSON (the biggest real ones, with large lore books, are a few MB)
+MAX_CARD_BYTES = 100 * 1024 * 1024     # a card's JSON (the biggest real ones, with large lorebooks, are a few MB)
 MAX_PICTURE_BYTES = 100 * 1024 * 1024  # a picture inside a CharX file
 IMPORT_MAX_BYTES = 1024 ** 3           # a card file you import (Characters › Import), and what it may unpack to
 TEXT_CHUNKS = (b'tEXt', b'zTXt', b'iTXt')  # a PNG's: where a card keeps its data
@@ -150,7 +150,7 @@ class Card:
     character: Character
     version: str                       # 'V1', 'V2' or 'V3'
     picture: bytes | None = None       # image file contents
-    book: LoreBook | None = None       # the card's own lore book, converted
+    book: LoreBook | None = None       # the card's own lorebook, converted
     pictures_stored: bool = False      # its pictures already stored as files (store_pictures)
 
 
@@ -215,14 +215,14 @@ def megabytes(size: int) -> str:
 @dataclass
 class Imported:
     character: Character
-    book: LoreBook | None = None  # the lore book it's linked to
+    book: LoreBook | None = None  # the lorebook it's linked to
     book_reused: bool = False     # True: one of yours, with the same entries, rather than a new one
 
 
 def save_card(card: Card, characters: CharacterStore, lore_books: JsonStore[LoreBook]) -> Imported:
-    """Save what a card holds: its picture, its lore book, and the character, linked to it.
+    """Save what a card holds: its picture, its lorebook, and the character, linked to it.
 
-    A lore book with the same name and entries as one you have isn't added twice: the character
+    A lorebook with the same name and entries as one you have isn't added twice: the character
     is linked to yours. One with the same name but other entries is added under another name.
     """
     character = card.character
@@ -402,7 +402,7 @@ def _unwrap(data: dict) -> tuple[str, dict]:
     if isinstance(inner, dict) and (spec.startswith('chara_card_v') or 'name' in inner):
         return ('V3' if spec == 'chara_card_v3' else 'V2'), inner
     if 'entries' in data and 'name' not in data:
-        raise CardError('This is a lore book, not a character card: import it in Lore books.')
+        raise CardError('This is a lorebook, not a character card: import it in Lorebooks.')
     if any(key in data for key in ('name', *PYGMALION)):
         fields = dict(data)
         for old, new in PYGMALION.items():
@@ -528,10 +528,10 @@ def plain_text(text: str) -> str:
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
-# -- the card's lore book ----------------------------------------------------------------------------
+# -- the card's lorebook ----------------------------------------------------------------------------
 
 def convert_book(book: dict, name: str) -> LoreBook:
-    """A card's character_book as a lore book, the way SillyTavern converts it.
+    """A card's character_book as a lorebook, the way SillyTavern converts it.
 
     Cards keep SillyTavern's own entry settings in each entry's "extensions"; the spec's fields
     give the rest. Like SillyTavern, it ignores V3's "use_regex" (SillyTavern writes it on every
@@ -590,7 +590,7 @@ def _without_decorators(content: str) -> str:
 
 
 def same_book(a: LoreBook, b: LoreBook) -> bool:
-    """Whether two lore books hold the same entries (keys and text), whatever their settings and ids."""
+    """Whether two lorebooks hold the same entries (keys and text), whatever their settings and ids."""
     def entries(book: LoreBook) -> list[tuple[tuple[str, ...], str]]:
         return sorted((tuple(e.key), e.content.strip()) for e in book.entries.values())
     return entries(a) == entries(b)
@@ -600,7 +600,7 @@ def same_book(a: LoreBook, b: LoreBook) -> bool:
 
 def card_data(character: Character, books: list[LoreBook] = (), *,
               pictures: Callable[[str], str] | None = None) -> dict:
-    """The character as a V2 card (see the module's notes), with its lore books merged into one. `pictures`:
+    """The character as a V2 card (see the module's notes), with its lorebooks merged into one. `pictures`:
     writes its description's and greetings' pictures into it (descriptions.with_inlined_pictures); without,
     they're left as they are, by their file's name (made from its content: enough to tell whether a card
     changed)."""
@@ -639,7 +639,7 @@ def card_data(character: Character, books: list[LoreBook] = (), *,
 
 
 def book_to_card(books: list[LoreBook], character_name: str) -> dict:
-    """Lore books as one character_book, the way SillyTavern writes it (the reverse of convert_book)."""
+    """Lorebooks as one character_book, the way SillyTavern writes it (the reverse of convert_book)."""
     entries = []
     for book in books:
         for entry in book.sorted_entries():

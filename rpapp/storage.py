@@ -180,7 +180,7 @@ class JsonStore(Generic[T]):
     def save_soon(self, item: T, delay: float = 0.5) -> None:
         """Save after `delay` seconds without further calls for the same object.
 
-        Typing in a big lore book then rewrites its file once per pause instead
+        Typing in a big lorebook then rewrites its file once per pause instead
         of once per keystroke. Every read from this store first writes pending
         saves, so nothing reads stale data. Call flush() before the app exits.
         """

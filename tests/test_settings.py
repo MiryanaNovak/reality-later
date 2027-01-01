@@ -1,4 +1,4 @@
-"""Settings: the file, and the Settings page's Chat, Lore books and Memory sections."""
+"""Settings: the file, and the Settings page's Chat, Lorebooks and Memory sections."""
 import json
 
 import pytest
@@ -44,7 +44,8 @@ def test_defaults_file_and_lookup(tmp_path):
                     'source': 'huggingface',
                     'thresholds': {}, 'max_entries': 3},  # (vector search: off until it's turned on)
         'sharing': {'show_nsfw': False, 'languages': [], 'hidden_tags': [], 'hidden_words': [], 'publisher_name': '',
-                    'share_downloads': True, 'port': None, 'port_mapping': True, 'publishing_accepted': 0},
+                    'share_downloads': True, 'port': None, 'port_mapping': True, 'publishing_accepted': 0,
+                    'following_view': 'characters'},
         'appearance': {'accent': 'jade'},
         'updates': {'notify': True},  # (told when a newer version is out: updates.py)
         'privacy': {'blur_away': True},  # (pictures blurred away from home: privacy.py)
@@ -158,7 +159,7 @@ def the_chaining(user):
 async def test_lore_settings(setup):
     user, store, _ = setup
     await user.open('/settings')
-    await user.should_see('Lore books')
+    await user.should_see('Lorebooks')
     numbers = by_label(user, ui.number)
     numbers['Messages to scan'].set_value(4)
     numbers['Lore budget (%)'].set_value(40)
@@ -209,7 +210,7 @@ async def test_memory_settings(setup):
     assert instructions.value == MEMORY_INSTRUCTIONS and '{{shape}}' in instructions.value
     await user.should_see(marker='memory-default')
     await user.should_see(marker='memory-parts')
-    await user.should_see('the lore book entries the messages bring in')  # (what the AI is given with them)
+    await user.should_see('the lorebook entries the messages bring in')  # (what the AI is given with them)
     instructions.set_value('Keep what {{user}} will need. {{shape}}')
     await user.should_see(marker='memory-reset')
     prefill = user.find(marker='memory-prefill').elements.pop()

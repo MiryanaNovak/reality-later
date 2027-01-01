@@ -1,4 +1,4 @@
-"""Vector search: lore book entries picked by meaning too, not only by their keywords.
+"""Vector search: lorebook entries picked by meaning too, not only by their keywords.
 
 With it on (Settings › Vector search), an entry also comes into the prompt when it's close enough in meaning
 to the last messages, keywords or not: an entry about Brann the ferryman comes back when the chat talks about
@@ -7,12 +7,12 @@ in the same budget (see lore.py).
 
 The chat's memory too (Settings › Vector search, "For the memory"; memory.py): the past events close in meaning to
 the last messages come back with a reply, and the people too, besides those they name. Where vector search can't
-run (its model isn't downloaded), its last events come instead: quietly if it's off for lore books.
+run (its model isn't downloaded), its last events come instead: quietly if it's off for lorebooks.
 
 What's compared
 ---------------
 Each entry's text (its title, then its content) and each of the last messages (as many as keywords
-look at: Settings › Lore books, "Messages to scan", or the entry's own) are turned into vectors by a
+look at: Settings › Lorebooks, "Messages to scan", or the entry's own) are turned into vectors by a
 model running on this computer (embeddings.py). Without the character's and your persona's names: they're
 in nearly every message and entry, and would make everything look related (topic_text()). An entry's closeness is its best one to any piece of
 those messages: from 0, unrelated, to 1. Close enough (the threshold, per model): it's in.
@@ -23,12 +23,12 @@ A text is vectorized once: the vector is kept under its fingerprint (vector_file
 hasn't changed is never done again, whatever happened around it.
 
 - Before every prompt (a reply, another version, extending, continuing the scene): whatever isn't
-  done yet, for the lore books in play (prepare()). The reply waits: the chat shows "Vectorizing…"
+  done yet, for the lorebooks in play (prepare()). The reply waits: the chat shows "Vectorizing…"
   meanwhile (only when there's something to do, or the model to load).
-- In the background, a moment after a lore book is saved (edited, imported), and when a chat is
+- In the background, a moment after a lorebook is saved (edited, imported), and when a chat is
   opened: so that posting rarely has anything left to do (soon()).
 
-A lore book's vectors serve every chat it's in.
+A lorebook's vectors serve every chat it's in.
 
 If it can't be used (the model isn't downloaded, a library is missing, an error), the reply goes on
 with keywords only, and says why (Meaning.note, shown in the chat and the prompt view).
@@ -73,7 +73,7 @@ _MACROS = re.compile(r'\{\{(?:char|user|sub|obj|poss_p|poss|ref)\}\}|<BOT>|<USER
 
 def entry_text(entry: LoreEntry) -> str:
     """What's vectorized of an entry: its title, then its content, without its macros ({{char}}, {{user}}, {{sub}}...:
-    names and pronouns say nothing of what it's about, see topic_text(); and the same lore book serves chats with
+    names and pronouns say nothing of what it's about, see topic_text(); and the same lorebook serves chats with
     other names)."""
     title, content = (entry.comment or '').strip(), (entry.content or '').strip()
     text = f'{title}\n{content}' if title and content and title not in content else content or title
@@ -97,7 +97,7 @@ def lore_texts(book: LoreBook) -> dict[int, str]:
 # --- the files ------------------------------------------------------------------------------------
 
 class VectorFile:
-    """The vectors of a lore book, for one model (see vector_files.py)."""
+    """The vectors of a lorebook, for one model (see vector_files.py)."""
 
     def __init__(self, path: Path, model: EmbeddingModel) -> None:
         self.path, self.model = path, model
@@ -299,8 +299,8 @@ class Vectorizer:
 
     async def lore_closeness(self, books: list[LoreBook], messages: list[str], *, settings: Settings,
                              names: Iterable[str] = ()) -> Closeness | None:
-        """How close in meaning the lore books' entries are to each of these messages (a memory call's: all of them
-        are scanned), for lore.activate. None if vector search isn't on for lore books, can't run, or fails (the
+        """How close in meaning the lorebooks' entries are to each of these messages (a memory call's: all of them
+        are scanned), for lore.activate. None if vector search isn't on for lorebooks, can't run, or fails (the
         entries then come in by their keywords only)."""
         if not (settings.vectors.lore and any(lore_texts(b) for b in books)) or self.problem(settings):
             return None
@@ -328,7 +328,7 @@ class Vectorizer:
     # -- in the background
 
     async def refresh(self, kind: str, owner: str) -> None:
-        """Vectorize what isn't yet of a lore book (if vector search is on for lore books), or of a chat's memory
+        """Vectorize what isn't yet of a lorebook (if vector search is on for lorebooks), or of a chat's memory
         (kind 'memories', if it's on for the memory)."""
         try:
             settings = self.settings.load()

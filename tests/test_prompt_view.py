@@ -147,7 +147,7 @@ async def test_lore_and_memories_say_why_there_are_none():
         assert sections == ['character', 'lore', 'memories', 'messages', 'final', 'sent']  # (where they'd be)
         assert not found(user, 'legend-lore')  # (nothing in the pie)
         with user.scope(marker='section-lore'):
-            await user.should_see('No lore books in this chat')
+            await user.should_see('No lorebooks in this chat')
         with user.scope(marker='section-memories'):
             await user.should_see('Not sent yet')
 

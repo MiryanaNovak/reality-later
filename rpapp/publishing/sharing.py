@@ -24,7 +24,7 @@ of the last version are put in the new one's folder first: only new ones come. N
 again, for a day after opening the page (as long as they're followed, for those followed).
 
 **Sharing in turn**: the catalogs held (followed, or opened lately) are shared while the app runs, if
-`share_downloads` (Settings › Sharing cards: Share them in turn); this computer's own, always.
+`share_downloads` (Settings › Sharing: Share them in turn); this computer's own, always.
 
 **Publishing** (publish(), withdraw(), set_profile()): this computer's catalog is made again with the change,
 signed, shared, its DHT pointer put, its note sent. Before the first change, the current catalog of this key is
@@ -200,7 +200,7 @@ class Sharing:
         self.dht_timeout: float | None = None   # (the session's, unless set: tests)
         self.look_again = LOOK_AGAIN
         self.filters = Filters()                 # which cards are shown: the app sets it (set_filters())
-        self.share_downloads = True              # Settings › Sharing cards (set_share_downloads())
+        self.share_downloads = True              # Settings › Sharing (set_share_downloads())
         self.importer: Importer | None = None
         self.gets: dict[str, CatalogGet] = {}    # catalog key → getting it
         self.fetches: dict[tuple[str, str], Fetch] = {}
@@ -208,9 +208,12 @@ class Sharing:
         self.bad_pictures: set[str] = set()      # pictures that aren't (refused: the card is shown without)
         self.notes_progress: dict[str, int] = {}
         self.notes_error = ''
+        self.notes_relays: tuple[str, ...] = ()   # the relays the last look asked
+        self.notes_answered: set[str] = set()     # ... those of them that answered
         self.notes_started_at: float | None = None
         self.notes_finished_at: float | None = None
         self._notes_task: asyncio.Task | None = None
+        self._notes_again = False                # (another look asked for while one runs: refresh_notes())
         self._files_lock = asyncio.Lock()
         self._own_lock = asyncio.Lock()          # (this computer's catalog changes one change at a time)
         self._note_lock = asyncio.Lock()         # (and its notes are made one at a time: each after the last)
@@ -262,18 +265,28 @@ class Sharing:
         return not self.notes_running and (self.notes_finished_at is None
                                            or now - self.notes_finished_at > NOTES_DUE_AFTER)
 
-    def refresh_notes(self) -> asyncio.Task:
-        """Ask the relays read for publishers' notes, in the background; the one running already, if there's one.
-        A followed publisher whose note says their catalog is newer: it's got."""
-        if not self.notes_running:
-            self.notes_progress, self.notes_error = {}, ''
-            self.notes_started_at = time.time()
-            self._notes_task = asyncio.create_task(self._refresh_notes())
+    def refresh_notes(self, *, again: bool = False) -> asyncio.Task:
+        """Ask the relays read for publishers' notes, in the background; the one running already, if there's one
+        (`again`, asked by someone, as Reload: another after it, for the notes sent since it began). A followed
+        publisher whose note says their catalog is newer: it's got."""
+        if self.notes_running:
+            if again and not self._notes_again:
+                self._notes_again = True
+                self._notes_task.add_done_callback(lambda _: self._refresh_again())
+            return self._notes_task
+        self.notes_progress, self.notes_error, self.notes_answered = {}, '', set()
+        self.notes_started_at = time.time()
+        self._notes_task = asyncio.create_task(self._refresh_notes())
         return self._notes_task
+
+    def _refresh_again(self) -> None:
+        self._notes_again = False
+        self.refresh_notes()
 
     async def _refresh_notes(self) -> int:
         try:
             relays = [r.url for r in await self.call(self.store.relays) if r.read]
+            self.notes_relays = tuple(relays)
             counts = await asyncio.gather(*(self._notes_from(url) for url in relays))
             await self._updates_from_notes()
             return sum(counts)
@@ -307,6 +320,8 @@ class Sharing:
                         break
                     until = oldest
             await self.call(self.store.relay_result, url, error=None)
+            if authors is None:
+                self.notes_answered.add(url)
         except RelayError as e:
             await self.call(self.store.relay_result, url, error=str(e))
         return kept
@@ -324,16 +339,16 @@ class Sharing:
         CatalogGet says how far it is. The one running already, if there's one. Their catalog is kept for 7
         days (KEEP_OPENED), or for as long as they're followed."""
         if await self.call(self.store.is_blocked, publisher):
-            raise SharingError('You blocked this publisher.')
+            raise SharingError('You blocked this creator.')
         note = await self.call(self.store.note, publisher)
         info = await self.call(self.store.catalog, publisher)
         key = info.catalog_key if info else note.catalog_key if note else None
         if key is None:
-            raise SharingError('Nothing says where this publisher\'s catalog is: their note isn\'t here.')
+            raise SharingError('Nothing says where this creator\'s catalog is: their note isn\'t here.')
         try:
             await self.call(self.store.open_catalog, publisher, key)
         except ValueError:
-            raise SharingError('This publisher\'s note names another catalog key than theirs.') from None
+            raise SharingError('This creator\'s note names another catalog key than theirs.') from None
         return self._start_get(key, publisher, followed=info.followed if info else False)
 
     async def follow(self, publisher: str) -> CatalogGet:
@@ -359,12 +374,12 @@ class Sharing:
         link = cf.parse_link(text)
         if link.publisher_key is not None:
             if await self.call(self.store.is_blocked, link.publisher_key):
-                raise SharingError('You blocked this publisher.')
+                raise SharingError('You blocked this creator.')
             try:
                 await self.call(self.store.open_catalog, link.publisher_key, link.catalog_key,
                                 link_infohash=link.infohash, link_name=link.name)
             except ValueError:
-                raise SharingError('This link\'s catalog key isn\'t the one this publisher uses: it isn\'t theirs.') \
+                raise SharingError('This link\'s catalog key isn\'t the one this creator uses: it isn\'t theirs.') \
                     from None
             await self.call(self.store.follow, link.publisher_key, True)
         got = self._start_get(link.catalog_key, link.publisher_key, link=link, followed=True)
@@ -434,7 +449,7 @@ class Sharing:
             got.stage, got.note = 'unavailable', 'Nobody sharing a newer version was found: the app keeps trying.'
             return False
         got.stage = 'unavailable'
-        got.note = ('Nobody sharing it was found: its publisher, and those who follow them, may be away. The app '
+        got.note = ('Nobody sharing it was found: its creator, and those who follow them, may be away. The app '
                     'keeps trying.')
         return False
 
@@ -767,7 +782,7 @@ class Sharing:
     def _me(self) -> Identity:
         me = self.identity()
         if me is None:
-            raise SharingError('You need a publisher key to publish: make one in Settings › Sharing cards.')
+            raise SharingError('You need a creator key to publish: make one in My publications.')
         if problem := torrent_problem():
             raise SharingError(f'Cards can\'t be shared from this computer: {problem}.')
         return me
@@ -794,7 +809,7 @@ class Sharing:
         if info is not None and info.held:
             return await asyncio.to_thread(self._read_own, info)
         if not new_catalog:
-            raise NoCatalogFound('No catalog of your publisher key was found. If you published cards with it from '
+            raise NoCatalogFound('No catalog of your creator key was found. If you published characters with it from '
                                  'another computer, publishing from here now would make a new catalog without them: '
                                  'start that computer\'s app first, so that its catalog is shared, then publish.')
         return None
@@ -1054,7 +1069,7 @@ class Sharing:
     async def _fetch(self, fetch: Fetch) -> None:
         row = await self.call(self.store.card, fetch.publisher, fetch.uuid)
         if row is None:
-            raise SharingError('It isn\'t in its publisher\'s catalog any more: it was withdrawn.')
+            raise SharingError('It isn\'t in its creator\'s catalog any more: it was withdrawn.')
         c = row.entry
         kept = self.files / c.file_name
         got: Path | None = None
