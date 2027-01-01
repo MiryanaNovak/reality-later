@@ -191,6 +191,14 @@ HEAD = f'''
   .item-list {{ padding: 0; overflow: hidden; }}
   .item-list .q-item {{ padding: 12px 16px; min-height: 64px; }}
   .item-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; width: 100%; }}
+  /* On phones, less room around the cards, for them: the page's sides (NiceGUI's 16px), a folder's padding (18px),
+     the grids' gaps (14px). Keep in step with what counts on them: Home's two rows, the editor's card preview. */
+  @media (max-width: 599px) {{
+    .nicegui-content {{ padding-left: 12px; padding-right: 12px; }}
+    .panel.fold .nicegui-expansion-content {{ padding: 4px 10px 12px; }}
+    .item-grid.inset {{ padding: 0 11px; }}
+    .item-grid {{ gap: 10px; }}  /* (a catalog's .character-grid: after its own rule, below) */
+  }}
   .grid-card {{
     background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
     cursor: pointer; transition: border-color .15s;
@@ -211,10 +219,51 @@ HEAD = f'''
   }}
   .profile-identity {{ display: grid; grid-template-columns: 1fr; gap: 18px; width: 100%; }}
   @media (min-width: 600px) {{ .profile-identity {{ grid-template-columns: 180px 1fr; }} }}
-  /* A character's Identity: its card as it shows (characters_page.identity_side), at a phone's width, where
-     cards are the narrowest; nothing in it reacts (inert: not even to the mouse passing over) */
-  @media (min-width: 600px) {{ .profile-identity.card-identity {{ grid-template-columns: 220px 1fr; }} }}
-  .card-preview {{ width: 170px; pointer-events: none; user-select: none; }}
+  /* A character's Identity: its card as it shows (characters_page.identity_side), as wide as on its page on this
+     screen. The editor's content is as wide as the pages' (.app-content): a container, for the rules below, one
+     per column count, from the grids' own: the Characters page's .item-grid (minmax(150px, 1fr), 14px gaps; with
+     folders, inside their padding and border: 19px a side; on phones, 10px gaps and 11px) and a catalog's
+     .character-grid (minmax(170px, 1fr)).
+     Keep in step. Without container queries: their smallest. As wide as the page (a catalog's one column, on the
+     narrowest phones): into the panel's padding, centered. Nothing in it reacts (inert, nor to the mouse). */
+  @media (min-width: 600px) {{ .profile-identity.card-identity {{ grid-template-columns: minmax(220px, auto) 1fr; }} }}
+  .app-content:has(.card-preview) {{ container: app-content / inline-size; }}
+  .card-preview {{ width: 170px; max-width: calc(100% + 36px); flex: none; pointer-events: none; user-select: none; }}
+  .card-preview.list {{ width: 150px; }}
+  @media (min-width: 600px) {{
+    @container app-content (width < 314px) {{ .card-preview.list {{ width: 100cqw; }} }}
+    @container app-content (width >= 314px) and (width < 478px) {{ .card-preview.list {{ width: calc((100cqw - 14px) / 2); }} }}
+    @container app-content (width >= 478px) and (width < 642px) {{ .card-preview.list {{ width: calc((100cqw - 28px) / 3); }} }}
+    @container app-content (width >= 642px) and (width < 806px) {{ .card-preview.list {{ width: calc((100cqw - 42px) / 4); }} }}
+    @container app-content (width >= 806px) {{ .card-preview.list {{ width: calc((100cqw - 56px) / 5); }} }}
+    @container app-content (width < 352px) {{ .card-preview.list.inset {{ width: calc(100cqw - 38px); }} }}
+    @container app-content (width >= 352px) and (width < 516px) {{ .card-preview.list.inset {{ width: calc((100cqw - 52px) / 2); }} }}
+    @container app-content (width >= 516px) and (width < 680px) {{ .card-preview.list.inset {{ width: calc((100cqw - 66px) / 3); }} }}
+    @container app-content (width >= 680px) and (width < 844px) {{ .card-preview.list.inset {{ width: calc((100cqw - 80px) / 4); }} }}
+    @container app-content (width >= 844px) {{ .card-preview.list.inset {{ width: calc((100cqw - 94px) / 5); }} }}
+    @container app-content (width < 354px) {{ .card-preview.catalog {{ width: 100cqw; }} }}
+    @container app-content (width >= 354px) and (width < 538px) {{ .card-preview.catalog {{ width: calc((100cqw - 14px) / 2); }} }}
+    @container app-content (width >= 538px) and (width < 722px) {{ .card-preview.catalog {{ width: calc((100cqw - 28px) / 3); }} }}
+    @container app-content (width >= 722px) and (width < 906px) {{ .card-preview.catalog {{ width: calc((100cqw - 42px) / 4); }} }}
+    @container app-content (width >= 906px) {{ .card-preview.catalog {{ width: calc((100cqw - 56px) / 5); }} }}
+  }}
+  @media (max-width: 599px) {{  /* (the phones' smaller gaps and folder padding: above) */
+    @container app-content (width < 310px) {{ .card-preview.list {{ width: 100cqw; }} }}
+    @container app-content (width >= 310px) and (width < 470px) {{ .card-preview.list {{ width: calc((100cqw - 10px) / 2); }} }}
+    @container app-content (width >= 470px) and (width < 630px) {{ .card-preview.list {{ width: calc((100cqw - 20px) / 3); }} }}
+    @container app-content (width >= 630px) and (width < 790px) {{ .card-preview.list {{ width: calc((100cqw - 30px) / 4); }} }}
+    @container app-content (width >= 790px) {{ .card-preview.list {{ width: calc((100cqw - 40px) / 5); }} }}
+    @container app-content (width < 332px) {{ .card-preview.list.inset {{ width: calc(100cqw - 22px); }} }}
+    @container app-content (width >= 332px) and (width < 492px) {{ .card-preview.list.inset {{ width: calc((100cqw - 32px) / 2); }} }}
+    @container app-content (width >= 492px) and (width < 652px) {{ .card-preview.list.inset {{ width: calc((100cqw - 42px) / 3); }} }}
+    @container app-content (width >= 652px) and (width < 812px) {{ .card-preview.list.inset {{ width: calc((100cqw - 52px) / 4); }} }}
+    @container app-content (width >= 812px) {{ .card-preview.list.inset {{ width: calc((100cqw - 62px) / 5); }} }}
+    @container app-content (width < 350px) {{ .card-preview.catalog {{ width: 100cqw; }} }}
+    @container app-content (width >= 350px) and (width < 530px) {{ .card-preview.catalog {{ width: calc((100cqw - 10px) / 2); }} }}
+    @container app-content (width >= 530px) and (width < 710px) {{ .card-preview.catalog {{ width: calc((100cqw - 20px) / 3); }} }}
+    @container app-content (width >= 710px) and (width < 890px) {{ .card-preview.catalog {{ width: calc((100cqw - 30px) / 4); }} }}
+    @container app-content (width >= 890px) {{ .card-preview.catalog {{ width: calc((100cqw - 40px) / 5); }} }}
+  }}
   .card-preview .grid-card, .card-preview .character-card {{ cursor: default; }}
   .profile-picture {{
     width: 180px; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--tint);
@@ -230,7 +279,10 @@ HEAD = f'''
     padding: 4px 12px 0; font-size: .875rem; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere;
     flex-grow: 1;
   }}
-  .grid-card-button {{ margin: 10px 12px 12px; }}
+  .grid-card-foot {{ margin: 10px 12px 12px; }}  /* (a count on the left, a button on the right, or one wide) */
+  .grid-card-icon-button {{ min-width: 44px; min-height: 36px; }}  /* (New chat, its icon alone: a finger's size) */
+  .card-link.card-count {{ color: var(--muted); font-weight: 400; }}  /* (a count, small, grey: not a button) */
+  .card-link.card-count:hover {{ color: var(--q-primary); }}
   /* A character's card (list_view's Row.golden): its height fixed by the golden ratio, whatever it holds. Under
      its square picture, φ (1.618…) times the picture's height: the whole card is 1 + φ = φ² (2.618…) times as
      high as it's wide. The title takes two lines at most; the summary, the room left, cut with … (rpFitCards,
@@ -246,7 +298,7 @@ HEAD = f'''
   .grid-card.golden .row-note {{ white-space: normal; }}  /* ("No conversations yet": whole, on phones too) */
   .grid-card.golden .grid-card-body {{ flex: 1 1 0; min-height: 0; overflow: hidden; }}
   .grid-card-text {{ display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }}
-  .grid-card.golden .grid-card-button {{ flex: none; }}
+  .grid-card.golden .grid-card-foot {{ flex: none; }}
   .card-link {{
     color: var(--q-primary); font-size: .85rem; font-weight: 500; cursor: pointer; width: fit-content;
     border-radius: 6px;
@@ -523,13 +575,23 @@ HEAD = f'''
   /* A conversation's title, on its card: two lines at most, then "…" */
   .conversation-title {{ display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
   /* Two rows at most: the cards past the second row of .item-grid are hidden. A row holds
-     floor((width + 14) / 164) cards, from .item-grid's minmax(150px, 1fr) and 14px gap: keep in step. */
+     floor((width + gap) / (150 + gap)) cards, from .item-grid's minmax(150px, 1fr) and its gap (14px; on phones,
+     10px: below): keep in step. */
   .home-grid {{ container: home-grid / inline-size; width: 100%; }}
-  @container home-grid (width < 314px) {{ .item-grid > :nth-child(n+3) {{ display: none; }} }}
-  @container home-grid (314px <= width < 478px) {{ .item-grid > :nth-child(n+5) {{ display: none; }} }}
-  @container home-grid (478px <= width < 642px) {{ .item-grid > :nth-child(n+7) {{ display: none; }} }}
-  @container home-grid (642px <= width < 806px) {{ .item-grid > :nth-child(n+9) {{ display: none; }} }}
-  @container home-grid (width >= 806px) {{ .item-grid > :nth-child(n+11) {{ display: none; }} }}
+  @media (min-width: 600px) {{
+    @container home-grid (width < 314px) {{ .item-grid > :nth-child(n+3) {{ display: none; }} }}
+    @container home-grid (314px <= width < 478px) {{ .item-grid > :nth-child(n+5) {{ display: none; }} }}
+    @container home-grid (478px <= width < 642px) {{ .item-grid > :nth-child(n+7) {{ display: none; }} }}
+    @container home-grid (642px <= width < 806px) {{ .item-grid > :nth-child(n+9) {{ display: none; }} }}
+    @container home-grid (width >= 806px) {{ .item-grid > :nth-child(n+11) {{ display: none; }} }}
+  }}
+  @media (max-width: 599px) {{
+    @container home-grid (width < 310px) {{ .item-grid > :nth-child(n+3) {{ display: none; }} }}
+    @container home-grid (310px <= width < 470px) {{ .item-grid > :nth-child(n+5) {{ display: none; }} }}
+    @container home-grid (470px <= width < 630px) {{ .item-grid > :nth-child(n+7) {{ display: none; }} }}
+    @container home-grid (630px <= width < 790px) {{ .item-grid > :nth-child(n+9) {{ display: none; }} }}
+    @container home-grid (width >= 790px) {{ .item-grid > :nth-child(n+11) {{ display: none; }} }}
+  }}
 
   /* "Sent to the AI" / "Not sent to the AI" tags */
   .audience {{
@@ -574,6 +636,7 @@ HEAD = f'''
 .creator-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; width: 100%; }}
   .character-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px;
                      width: 100%; align-items: start; }}
+  @media (max-width: 599px) {{ .character-grid {{ gap: 10px; }} }}  /* (on phones: as .item-grid's) */
   .creator-card, .character-card {{
     background: var(--surface); border: 1px solid var(--line); border-radius: 14px; cursor: pointer;
     transition: border-color .15s; min-width: 0;

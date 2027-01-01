@@ -2,9 +2,9 @@
 
     /characters                 their folders (folders_page.py), each folding open onto its characters' cards,
                                 then the characters in none. Each card is as high as the others, whatever
-                                it holds (the golden ratio's: theme.py): its conversation count, its summary
-                                cut to fit, a New chat button at the bottom (whose persona picker shows the
-                                personas' folders);
+                                it holds (the golden ratio's: theme.py): its summary cut to fit; at the
+                                bottom, its conversations' count (an icon and a number, a link to them) and
+                                New chat (an icon: whose persona picker shows the personas' folders);
                                 Import reads a character card (PNG, JSON or CharX, V1 to V3: see cards.py)
                                 and opens the new character's editor; Export (in each character's ⋮ menu)
                                 writes one as a PNG (V2)
@@ -239,14 +239,12 @@ class CharactersSection(ProfileSection[Character]):
         row = super().card(character)
         count = self._counts.get(character.id, 0)
         row.subtitle = ''
-        if count:
-            row.link = Link(plural(count, 'conversation'), icon='forum', marker='conversations-link',
-                            handler=lambda: ui.navigate.to(f'/conversations?character={character.id}'))
-        else:
-            row.note = 'No conversations yet'
+        if count:  # (at the bottom, small, beside New chat: the line under the title left to the summary)
+            row.count = Link(str(count), icon='forum', marker='conversations-link', hint=plural(count, 'conversation'),
+                             handler=lambda: ui.navigate.to(f'/conversations?character={character.id}'))
         row.body = character.summary.strip()
         row.golden = True  # (all as high: the summary cut where the card ends)
-        row.button = Link('New chat', icon='add_comment', marker='new-chat',
+        row.button = Link('New chat', icon='add_comment', marker='new-chat', icon_only=True,
                           handler=lambda: self.new_chat(character))
         return row
 
@@ -419,8 +417,9 @@ class CharactersSection(ProfileSection[Character]):
 
     def identity_side(self, character: Character) -> Callable[[], None]:
         """Its card as it shows: on the Characters page, or in a catalog (as others see it, when sharing can run
-        here): a toggle, kept on this device. Drawn by the pages' own code, at a phone's width (where cards are
-        the narrowest: what fits there fits everywhere), nothing in it clickable (inert); again as the fields
+        here): a toggle, kept on this device. Drawn by the pages' own code, as wide as the cards are on those
+        pages on this screen (theme.py; in the folders' padding, if there are folders), nothing in it clickable
+        (inert); again as the fields
         change (once they've been still a moment) or the picture does. Under it, the picture's buttons."""
         sharing = self.sharing if self.sharing is not None and self.sharing.sharing is not None else None
         views = {'list': 'Characters page', 'catalog': 'Catalog'} if sharing is not None else {'list': 'Characters page'}
@@ -433,7 +432,9 @@ class CharactersSection(ProfileSection[Character]):
         @ui.refreshable
         def preview() -> None:
             shown = toggle.value if len(views) > 1 else 'list'
-            with ui.element('div').classes('card-preview').props('inert').mark(f'card-preview-{shown}'):
+            inset = ' inset' if shown == 'list' and self.folders.list() else ''  # (as the Characters page's cards)
+            with ui.element('div').classes(f'card-preview {shown}{inset}').props('inert') \
+                    .mark(f'card-preview-{shown}'):
                 if shown == 'catalog':
                     character_card(
                         key='preview', title=character.title or 'Untitled',

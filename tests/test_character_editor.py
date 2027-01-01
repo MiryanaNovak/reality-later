@@ -11,6 +11,7 @@ from PIL import Image
 
 from rpapp.characters import CharacterStore, new_character
 from rpapp.descriptions import MAX_SUMMARY_BYTES, pictures_in
+from rpapp.folders import FolderStore
 from rpapp.lorebooks import lore_book_store, new_lore_book
 from rpapp.ui.app import build_root
 
@@ -239,10 +240,15 @@ async def test_the_cards_are_all_as_high(page, tmp_path):
     assert any('grid-card-body' in e.classes for e in empty.descendants())  # (even empty: the button stays down)
     [title] = [e for e in card.descendants() if 'grid-card-title' in e.classes]
     assert title.props['title'] == 'Seraphina'
-    with user.scope(marker=f'row-{sera.id}'):
-        await user.should_see('1 conversation')
-    with user.scope(marker=f'row-{hale.id}'):
-        await user.should_see('No conversations yet')
+    with user.scope(marker=f'row-{sera.id}'):  # (at the bottom, beside New chat: an icon and a number)
+        [count] = user.find(marker='conversations-link').elements
+        assert count.props['aria-label'] == count.props['title'] == '1 conversation'
+        assert [e.text for e in count.descendants() if isinstance(e, ui.label)] == ['1']
+    with user.scope(marker=f'row-{hale.id}'):  # (none: New chat alone, its icon)
+        await user.should_not_see(marker='conversations-link')
+        [new_chat] = user.find(marker='new-chat').elements
+        assert new_chat.props['aria-label'] == 'New chat' and not new_chat.props.get('label')
+        assert any('grid-card-foot' in e.classes for e in new_chat.ancestors())
 
     await user.open('/personas')  # (theirs aren't: nothing under their picture but their names)
     await user.should_see(marker=f'row-{mira.id}')
@@ -277,7 +283,7 @@ async def test_the_card_preview(page, tmp_path):
     with user.scope(marker='card-preview-list'):
         await user.should_see('Seraphina')
         await user.should_see('A guardian of the forest.')
-        await user.should_see('No conversations yet')
+        await user.should_not_see(marker='conversations-link')  # (none yet)
     identity = next(e for e in user.client.layout.descendants() if 'card-identity' in e.classes)
     assert any('summary' in e._markers for e in identity.descendants())  # (in Identity)
     assert 'Not sent to the AI' in [e.text for e in user.find(marker='audience-legend').elements.pop().descendants()
@@ -298,8 +304,23 @@ async def test_the_card_preview(page, tmp_path):
         await user.should_see(marker='state-not-added')
         await user.should_see(marker='character-preview-tag-slow-burn')  # (its tags as a catalog has them)
     assert 'inert' in one(user, 'card-preview-catalog').props
+    user.navigate.to('/characters')  # (elsewhere, then back: the same page isn't built again)
+    await user.should_see(marker='new-folder')
     user.navigate.to(f'/characters/{sera.id}/edit')
     await user.should_see(marker='card-preview-catalog')  # (the one chosen, kept)
+    await user.should_not_see(marker='card-preview-list')
+
+    # As wide as the cards on those pages, on this screen (theme.py): the Characters page's inside the folders'
+    # padding once there are folders
+    one(user, 'card-preview-view').set_value('list')
+    await user.should_see(marker='card-preview-list')
+    assert 'inset' not in one(user, 'card-preview-list').classes
+    FolderStore(tmp_path, 'characters', exists=store.exists).create('Guardians')
+    user.navigate.to('/characters')
+    await user.should_see('Guardians')
+    user.navigate.to(f'/characters/{sera.id}/edit')
+    await until(lambda: any('card-preview-list' in e._markers and 'inset' in e.classes
+                            for e in user.client.layout.descendants()))
 
 
 async def test_a_persona_keeps_its_picture(tmp_path):

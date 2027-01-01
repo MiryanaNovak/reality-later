@@ -50,6 +50,8 @@ class Link:
     handler: Callable[[], Any]  # may be async
     icon: str = ''
     marker: str = ''            # for tests
+    hint: str = ''              # what it is, in words: a tooltip, and for screen readers (a count: "3 conversations")
+    icon_only: bool = False     # a button: its icon alone (its label: its tooltip, and for screen readers)
 
 
 @dataclass
@@ -71,7 +73,8 @@ class Row:
     warning: str = ''       # a problem to point out, shown in red
     link: Link | None = None    # a clickable line under the title
     body: str = ''          # grid cards: a text under the title (in full; with `golden`, as much as fits, then …)
-    button: Link | None = None  # grid cards: a button at the bottom
+    button: Link | None = None  # grid cards: a button at the bottom (on the right)
+    count: Link | None = None   # grid cards: beside it, on the left, small: an icon and a number (its `hint` says what)
     golden: bool = False    # grid cards: all as high, whatever they hold (the golden ratio's: see theme.py)
 
 
@@ -252,12 +255,26 @@ def _card_text(item: T, row: Row, actions: Sequence[Action[T]]) -> None:
                 ui.label(row.body).classes('grid-card-text')
     elif row.body:
         ui.label(row.body).classes('grid-card-body')
-    if row.button:
-        ui.button(row.button.label, icon=row.button.icon or None, on_click=row.button.handler) \
-            .props('outline dense').classes('grid-card-button').on('click.stop', js_handler=NO_BUBBLE) \
-            .mark(row.button.marker or f'button-{slug(row.button.label)}')
+    if row.button or row.count:
+        with ui.row().classes('grid-card-foot items-center no-wrap gap-2'):
+            if row.count:
+                _link(row.count, classes='card-count')
+            if row.button:
+                _button(row.button)
     else:
         ui.element('div').classes('pb-2')
+
+
+def _button(link: Link) -> None:
+    """A card's button: its label and icon, as wide as the card; or its icon alone, on the right."""
+    marker = link.marker or f'button-{slug(link.label)}'
+    if link.icon_only:
+        ui.button(icon=link.icon, on_click=link.handler) \
+            .props(f'outline dense aria-label="{link.label}"').classes('grid-card-icon-button ml-auto') \
+            .on('click.stop', js_handler=NO_BUBBLE).tooltip(link.label).mark(marker)
+    else:
+        ui.button(link.label, icon=link.icon or None, on_click=link.handler).props('outline dense') \
+            .classes('grow').on('click.stop', js_handler=NO_BUBBLE).mark(marker)
 
 
 def actions_menu(item: T, actions: Sequence[Action[T]], *, lazy: bool = False) -> None:
@@ -318,11 +335,13 @@ def thumb_link(picture: ui.element, handler: Callable[[], Any], label: str) -> u
         .on('keydown.enter', handler).on('keydown.enter.stop', js_handler=NO_BUBBLE).mark('thumb-link')
 
 
-def _link(link: Link) -> None:
-    with ui.row().classes('items-center no-wrap gap-1 card-link') \
+def _link(link: Link, *, classes: str = '') -> None:
+    with ui.row().classes(f'items-center no-wrap gap-1 card-link {classes}') \
             .on('click', link.handler).on('click.stop', js_handler=NO_BUBBLE) \
             .on('keydown.enter', link.handler).on('keydown.enter.stop', js_handler=NO_BUBBLE) \
-            .props('tabindex=0 role=link').mark(link.marker or f'link-{slug(link.label)}'):
+            .props('tabindex=0 role=link').mark(link.marker or f'link-{slug(link.label)}') as row:
+        if link.hint:
+            row.props(f'aria-label="{link.hint}" title="{link.hint}"')
         if link.icon:
             ui.icon(link.icon, size='1.05em')
         ui.label(link.label)

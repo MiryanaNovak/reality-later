@@ -96,7 +96,7 @@ async def test_new_chat_from_a_character_card(setup):
     await user.open('/characters')
     with user.scope(marker=f'row-{seraphina.id}'):
         await user.should_see('Guardian of the glade.\nGentle, but fierce when needed.')  # (cut to fit, in a browser)
-        await user.should_see('No conversations yet')
+        await user.should_not_see(marker='conversations-link')  # (none yet)
         user.find(marker='new-chat').click()
     await user.should_see(marker='persona-picker')
     with user.scope(marker='persona-picker'):
@@ -162,7 +162,8 @@ async def test_conversation_count_link_focuses_the_character(setup):
 
     await user.open('/characters')
     with user.scope(marker=f'row-{kestrel.id}'):
-        await user.should_see('2 conversations')
+        [count] = user.find(marker='conversations-link').elements
+        assert count.props['aria-label'] == '2 conversations'
         user.find(marker='conversations-link').click()
     await user.should_see(marker=f'group-{kestrel.id}')
     groups = {m: e for e in user.find(ui.expansion).elements for m in e._markers if m.startswith('group-')}
