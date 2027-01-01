@@ -269,6 +269,7 @@ HEAD = f'''
   .grid-card-title {{ font-weight: 600; width: 100%; overflow-wrap: anywhere; line-height: 1.3; }}
   .dialog-card {{ width: min(480px, calc(100vw - 32px)); max-width: none; border-radius: 14px; padding: 20px; gap: 14px; }}
   .browse-list {{ max-height: 55vh; overflow-y: auto; }}
+  .browse-list.steady {{ height: 55vh; flex-wrap: nowrap; }}  /* (the list searched: its place doesn't move) */
   .offscreen {{ position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }}
 
   /* Chat */

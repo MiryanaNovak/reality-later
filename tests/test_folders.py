@@ -228,6 +228,32 @@ async def test_searching_through_all(page):
     await user.should_not_see('Nell, detective')
 
 
+async def test_the_pickers_search(page, tmp_path):
+    """Once there are enough to choose from, a search field: through them all, folders or not, saying which
+    folder each one found is in."""
+    user, folders, p = page
+    store = PersonaStore(tmp_path)
+    for n in range(4):
+        store.save(new_persona(f'Extra {n}'))
+    fantasy = folders.create('Fantasy')
+    folders.put(p['Ash'].id, fantasy.id)
+    CharacterStore(tmp_path).save(new_character('Seraphina'))
+    await user.open('/characters')
+    user.find(marker='new-chat').click()
+    await user.should_see(marker='persona-picker-search')
+    user.find(marker='persona-picker-search').type('ranger')
+    await user.should_see(marker=f'link-{p["Ash"].id}')
+    await user.should_not_see(marker=f'picker-folder-{fantasy.id}')  # (found: in a list of their own)
+    with user.scope(marker=f'link-{p["Ash"].id}'):
+        await user.should_see('In Fantasy')
+    await user.should_not_see(marker=f'link-{p["Nell"].id}')
+    user.find(marker='persona-picker-search').clear().type('zzz')
+    await user.should_see('No persona matches “zzz”.')
+    user.find(marker='persona-picker-search').clear()
+    await user.should_see(marker=f'picker-folder-{fantasy.id}')  # (the folders again)
+    await user.should_see(marker=f'link-{p["Nell"].id}')
+
+
 async def test_the_new_chats_picker(page, tmp_path):
     user, folders, p = page
     fantasy, empty = folders.create('Fantasy'), folders.create('Empty one')
@@ -239,6 +265,9 @@ async def test_the_new_chats_picker(page, tmp_path):
     await user.should_see(marker='persona-picker')
     await user.should_see(marker=f'picker-folder-{fantasy.id}')
     await user.should_not_see(marker=f'picker-folder-{empty.id}')  # (nothing to choose in it)
+    await user.should_not_see(marker='persona-picker-search')  # (a few: no search field)
+    await user.should_not_see(marker=f'link-{p["Ash"].id}')  # (in its folder, folded: built as it's opened)
+    user.find(marker=f'picker-folder-{fantasy.id}').elements.pop().set_value(True)
     assert inside(user, f'picker-folder-{fantasy.id}', f'link-{p["Ash"].id}')
     assert not inside(user, f'picker-folder-{fantasy.id}', f'link-{p["Nell"].id}')  # (in none: after them)
     user.find(marker=f'link-{p["Ash"].id}').click()

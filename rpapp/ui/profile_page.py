@@ -26,7 +26,7 @@ Deleting a profile used by conversations warns about them in the confirm dialog.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal
 from urllib.parse import quote
@@ -237,9 +237,11 @@ class ProfileSection(Generic[P]):
 
     # -- for other pages ---------------------------------------------------------------
 
-    def links(self, items: list[P], on_click: Callable[[P], Any] | None = None, *, current: str | None = None) -> None:
+    def links(self, items: list[P], on_click: Callable[[P], Any] | None = None, *, current: str | None = None,
+              captions: Callable[[P], Iterable[str]] | None = None) -> None:
         """A compact list of items with their picture. Clicking one opens its editor, or calls `on_click`.
-        `current`: the id of the one chosen now (a chat's persona), marked so."""
+        `current`: the id of the one chosen now (a chat's persona), marked so. `captions`: more lines under an
+        item's name (its folder, when searched...)."""
         def clicked(item: P) -> Any:
             return on_click(item) if on_click else ui.navigate.to(self.collection.edit_path(item))
 
@@ -257,6 +259,8 @@ class ProfileSection(Generic[P]):
                         ui.item_label(item.title)
                         if item.name and item.name != item.title:
                             ui.item_label(item.name).props('caption')
+                        for line in captions(item) if captions is not None else ():
+                            ui.item_label(line).props('caption')
                     if item.id == current:
                         row.props('active aria-current=true')
                         with ui.item_section().props('side'):

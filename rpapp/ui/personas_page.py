@@ -7,7 +7,7 @@
 
 Folders are only for keeping personas in order: the AI never knows of them. A folder's ⋮ menu renames or
 deletes it (its personas stay, in no folder); a persona's puts it in a folder, or takes it out. The new
-chat's persona picker (folders_page.folder_links) shows them the same way.
+chat's persona picker (folders_page.choose_in_folders) shows them the same way.
 """
 from __future__ import annotations
 

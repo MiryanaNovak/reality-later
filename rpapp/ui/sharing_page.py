@@ -70,10 +70,11 @@ from ..publishing.store import (CardQuery, CardRow, CatalogInfo, Delivery, Filte
                                 normalize_relay_url)
 from ..settings import MAX_HIDDEN, Settings, SettingsStore
 from .form import Form, keep_typed
-from .list_view import plural, thumbnail
+from .list_view import plural
 from .sharing_cards import (ADDED, DOWNLOADING, NEWER, NOT_ADDED, YOURS, CharacterState, TagActions, character_card,
                             creator_card, tag_chips)
 from .tags_field import TagsField
+from .folders_page import choose_in_folders
 from .widgets import (Dialog, browser_languages, confirm, current_path, file_picker, not_found, page_bar, panel,
     rebuild_page, time_ago)
 
@@ -81,6 +82,7 @@ if TYPE_CHECKING:
     from ..characters import Character, CharacterStore
     from ..publishing.sharing import Fetch
     from ..publishing.store import Source
+    from .profile_page import ProfileSection
 
 log = logging.getLogger(__name__)
 
@@ -405,7 +407,7 @@ class SharingSection:
         self.card_fingerprint: Callable[[Character], str] | None = None
         self.card_export: Callable[[Character], bytes] | None = None
         self.publish_character: Callable[[Character], Awaitable[Any]] | None = None  # (its publishing popup)
-        self.character_picture: Callable[[Character], str] = lambda c: ''  # (its picture's URL: '' for none)
+        self.character_section: ProfileSection[Character] | None = None  # (the Characters page's: their folders...)
         if sharing is not None:
             _SECTIONS['app'] = self
             if not any(getattr(r, 'path', None) == PICTURES_ROUTE for r in app.routes):
@@ -1598,17 +1600,17 @@ class SharingSection:
                                              'doesn\'t work yet. The app tries again while it runs.')
 
     async def pick_character_dialog(self) -> None:
-        """Publish a character: your characters, to choose one (those published marked, and those edited since);
-        then the publishing popup."""
-        if self.characters is None or self.publish_character is None:
+        """Publish a character: your characters, to choose one, in their folders, searched (folders_page's picker,
+        as for a chat's persona): those published marked, and those edited since; then the publishing popup."""
+        section = self.character_section
+        if section is None or self.publish_character is None:
             return
         sharing = self.sharing
         me = self.my_key()
         own = {c.uuid: c for c in await sharing.call(sharing.store.catalog_cards, me.public_key)} if me else {}
-        characters = sorted(self.characters.list(), key=lambda c: (c.title or '').lower())
         marks: dict[str, str] = {}
         known: dict[tuple[str, str], bool] = {}
-        for character in characters:
+        for character in section.store.list():
             entry = own.get(character.shared_uuid or '')
             if entry is None:
                 continue
@@ -1616,42 +1618,11 @@ class SharingSection:
             changed = await changed_since(character, entry, source, fingerprint=self.card_fingerprint,
                                           export=self.card_export, known=known)
             marks[character.id] = 'Edited since published' if changed else 'Published'
-
-        with ui.context.client.layout, Dialog() as dialog, \
-                ui.card().classes('dialog-card pick-card').mark('pick-dialog'):
-            ui.label('Publish a character').classes('panel-title')
-            search = ui.input(placeholder='Search your characters').props('clearable outlined dense autofocus') \
-                .classes('w-full').mark('pick-search')
-            with search.add_slot('prepend'):
-                ui.icon('search')
-
-            @ui.refreshable
-            def listed() -> None:
-                words = (search.value or '').strip().lower()
-                shown = [c for c in characters if words in (c.title or '').lower()]
-                if not shown:
-                    ui.label('No character matches.' if characters else 'You have no characters yet.') \
-                        .classes('muted').mark('pick-empty')
-                    return
-                with ui.list().props('separator').classes('w-full pick-list').mark('pick-list'):
-                    for c in shown[:200]:
-                        with ui.item(on_click=lambda c=c: dialog.submit(c)).mark(f'pick-{c.id}'):
-                            with ui.item_section().props('avatar'):
-                                thumbnail(c.title or '?', self.character_picture(c))
-                            with ui.item_section().classes('min-w-0'):
-                                ui.item_label(c.title or 'Untitled').classes('break-words')
-                                if mark := marks.get(c.id):
-                                    ui.item_label(mark).props('caption')
-            listed()
-            search.on_value_change(lambda: listed.refresh())
-            with ui.row().classes('w-full justify-end'):
-                ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
-        chosen = await dialog
-        try:
-            dialog.delete()
-        except (ValueError, KeyError):
-            pass
-        if chosen is not None:
+        chosen = await choose_in_folders(section, title='Publish a character', marker='pick-dialog',
+                                         question='Which one? Publishing one again makes a new version of it.',
+                                         captions=lambda c: [marks[c.id]] if c.id in marks else [],
+                                         empty='You have no characters yet.')
+        if chosen is not None and not isinstance(chosen, str):
             await self.publish_character(chosen)
 
     async def _own_state(self, c: CardEntry) -> tuple[str, str]:

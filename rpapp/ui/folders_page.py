@@ -13,14 +13,17 @@ AI never knows of them.
 
 The folders open are kept while you go to an item and back (for the browser tab), and in a cookie (for the
 device: opened.py). A closed folder's cards are built only as it's first opened: those you don't look at cost
-nothing (a phone takes long to draw a hundred cards). folder_links() is the same, folded, for choosing one:
-choose_persona(), the persona picker of a new chat, and of a chat's ⋮ › Change persona.
+nothing (a phone takes long to draw a hundred cards).
+
+choose_in_folders() is the same for choosing one, in a dialog: the folders folded (their items built as they're
+first opened), a search through them all. The persona picker of a new chat, and of a chat's ⋮ › Change persona
+(choose_persona()); Publish a character (sharing_page.py).
 """
 from __future__ import annotations
 
 import asyncio
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Literal
 
 from nicegui import events, ui
@@ -45,6 +48,12 @@ EMOJI = ('🐉 🧙 🧝 🧛 🧜 🦄 🏰 👑 '
          '❤️ 💋 🌹 💍 🥀 🎭 🍷 ☕ '
          '🐺 🦊 🐱 🐾 🌙 ⭐ 🔥 🌸 '
          '🌊 🌲 🍄 🏝️ 🏫 🏙️ 🎮 📚').split()
+
+
+# Lists as long as this get a search field (the list pages, the pickers): shorter ones fit on the screen
+SEARCH_FROM = 8
+# At most this many found shown in a picker: more, a word more narrows it
+MAX_FOUND = 200
 
 
 def emoji_name(emoji: str) -> str:
@@ -113,7 +122,7 @@ class FolderPage:
         known = {item.id for item in items}
         folder_of = {member: folder for folder in folders for member in folder.members if member in known}
         query = (search.value or '').strip().lower()
-        search.set_visibility(len(items) >= 8 or bool(query))
+        search.set_visibility(len(items) >= SEARCH_FROM or bool(query))
 
         if query:  # (through them all, folders or not)
             text = self.section.collection.search or (lambda item: item.label)
@@ -385,50 +394,92 @@ class FolderPage:
         self.opened.set(folder_id, is_open)
 
 
-def folder_links(section: ProfileSection[P], on_click: Callable[[P], Any], *, current: str | None = None) -> None:
-    """The section's items to choose from: each folder (folded, but for the one holding `current`, the id of the one
-    chosen now: marked so) with its own, then those in none."""
+async def choose_in_folders(section: ProfileSection[P], *, title: str, marker: str, question: str = '',
+                            note: str = '', current: str | None = None,
+                            captions: Callable[[P], Iterable[str]] | None = None, empty: str = '',
+                            create: tuple[str, str] | None = None) -> P | str | None:
+    """One of the section's items to choose, in a dialog: its folders (folded, but for the one holding `current`,
+    the id of the one chosen now: marked so), each with its own, then those in none; a search field once there are
+    SEARCH_FROM, through them all (saying which folder each one found is in).
+
+    Returns the item chosen; 'create' (there's none: the `create` button, (label, icon), pressed); None (Cancel).
+    `question`, `note`: lines under the title; `captions`: more lines under an item's name; `empty`: said when
+    there's none. `marker`: the dialog's (and, after it: -note, -search, -none when nothing matches)."""
     items = section.store.list()
     folders = section.folders.list() if section.folders is not None else []
     url = picture_url(section.folders) if section.folders is not None else str
     known = {item.id for item in items}
-    filed: set[str] = set()
-    with ui.column().classes('w-full gap-2'):
+    folder_of = {member: folder for folder in folders for member in folder.members if member in known}
+
+    def lines(item: P) -> list[str]:
+        return list(captions(item)) if captions is not None else []
+
+    def found_lines(item: P) -> list[str]:
+        folder = folder_of.get(item.id)
+        return [*lines(item), *([f'In {folder.name}'] if folder is not None else [])]
+
+    def folded() -> None:
         for folder in folders:
-            members = [item for item in items if item.id in folder.members and item.id in known]
-            filed |= {item.id for item in members}
-            if not members:
+            members = [item for item in items if folder_of.get(item.id) is folder]
+            if not members:  # (nothing to choose in it)
                 continue
-            with ui.expansion(value=current in {item.id for item in members}) \
-                    .classes('w-full picker-folder').mark(f'picker-folder-{folder.id}') as expansion:
-                with expansion.add_slot('header'):
-                    with ui.item_section().props('avatar'):
-                        folder_icon(folder, section.folders, url, size='small')
-                    with ui.item_section():
-                        ui.item_label(folder.name)
-                        ui.item_label(plural(len(members), section.noun)).props('caption')
-                section.links(members, on_click=on_click, current=current)
-        unfiled = [item for item in items if item.id not in filed]
+            expansion = ui.expansion(value=current in {item.id for item in members}) \
+                .classes('w-full picker-folder').mark(f'picker-folder-{folder.id}')
+            with expansion.add_slot('header'):
+                with ui.item_section().props('avatar'):
+                    folder_icon(folder, section.folders, url, size='small')
+                with ui.item_section():
+                    ui.item_label(folder.name)
+                    ui.item_label(plural(len(members), section.noun)).props('caption')
+
+            def fill(expansion: ui.expansion = expansion, members: list = members) -> None:
+                """What the folder holds, built the first time it's open."""
+                if not expansion.default_slot.children:
+                    with expansion:
+                        section.links(members, on_click=dialog.submit, current=current, captions=lines)
+            expansion.on_value_change(lambda e, fill=fill: fill() if e.value else None)
+            if expansion.value:
+                fill()
+        unfiled = [item for item in items if item.id not in folder_of]
         if unfiled:
-            section.links(unfiled, on_click=on_click, current=current)
+            section.links(unfiled, on_click=dialog.submit, current=current, captions=lines)
 
-
-async def choose_persona(personas: ProfileSection[P], *, title: str, current: str | None = None,
-                         note: str = '') -> P | str | None:
-    """Which persona to be (a new chat's, or another for a chat: `current`, the one it has), in a dialog: the persona
-    chosen, 'create' (there's none yet: Create a persona), or None (Cancel). `note`: a line under the question."""
-    with ui.context.client.layout, Dialog() as dialog, \
-            ui.card().classes('dialog-card').mark('persona-picker'):
+    with ui.context.client.layout, Dialog() as dialog, ui.card().classes('dialog-card').mark(marker):
         ui.label(title).classes('panel-title')
-        if personas.store.list():
-            ui.label('Who will you be? Choose a persona.').classes('muted')
+        if items:
+            if question:
+                ui.label(question).classes('muted')
             if note:
-                ui.label(note).classes('muted text-sm').mark('persona-picker-note')
-            with ui.column().classes('w-full browse-list'):
-                folder_links(personas, on_click=dialog.submit, current=current)  # (in their folders, if any)
+                ui.label(note).classes('muted text-sm').mark(f'{marker}-note')
+            search = ui.input(placeholder=f'Search your {section.noun}s') \
+                .props('clearable outlined dense debounce=250').classes('w-full').mark(f'{marker}-search')
+            with search.add_slot('prepend'):
+                ui.icon('search')
+            search.set_visibility(len(items) >= SEARCH_FROM)
+
+            @ui.refreshable
+            def listed() -> None:
+                query = (search.value or '').strip().lower()
+                if not query:
+                    folded()
+                    return
+                found = [item for item in items if query in section.search_text(item).lower()]
+                if not found:
+                    ui.label(f'No {section.noun} matches “{query}”.').classes('muted').mark(f'{marker}-none')
+                    return
+                section.links(found[:MAX_FOUND], on_click=dialog.submit, current=current, captions=found_lines)
+                if len(found) > MAX_FOUND:
+                    ui.label(f'The first {MAX_FOUND} of {len(found)}: a word more narrows it.') \
+                        .classes('muted text-sm')
+
+            steady = ' steady' if len(items) >= SEARCH_FROM else ''  # (searched: the dialog keeps its size)
+            with ui.column().classes('w-full gap-2 browse-list' + steady):
+                listed()
+            search.on_value_change(lambda: listed.refresh())
         else:
-            ui.label('You need a persona first: who you are in the chat.').classes('muted')
-            ui.button('Create a persona', icon='face', on_click=lambda: dialog.submit('create'))
+            ui.label(empty).classes('muted')
+            if create is not None:
+                ui.button(create[0], icon=create[1], on_click=lambda: dialog.submit('create'))
         with ui.row().classes('w-full justify-end'):
             ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat')
     choice = await dialog
@@ -437,6 +488,16 @@ async def choose_persona(personas: ProfileSection[P], *, title: str, current: st
     except (ValueError, KeyError):  # the browser tab was closed meanwhile
         return None
     return choice
+
+
+async def choose_persona(personas: ProfileSection[P], *, title: str, current: str | None = None,
+                         note: str = '') -> P | str | None:
+    """Which persona to be (a new chat's, or another for a chat: `current`, the one it has), in a dialog: the persona
+    chosen, 'create' (there's none yet: Create a persona), or None (Cancel). `note`: a line under the question."""
+    return await choose_in_folders(personas, title=title, marker='persona-picker',
+                                   question='Who will you be? Choose a persona.', note=note, current=current,
+                                   empty='You need a persona first: who you are in the chat.',
+                                   create=('Create a persona', 'face'))
 
 
 def _delete(dialog: ui.dialog) -> None:

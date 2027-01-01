@@ -109,8 +109,7 @@ def build_root(data_dir: str | Path, *, access: Access | None = None,
     shared.card_fingerprint = characters.card_fingerprint  # (My publications: whether a card's character
     shared.card_export = lambda c: characters.export_card(c)[0]  # changed since it was published)
     shared.publish_character = characters.publish  # (My publications › Publish a character)
-    shared.character_picture = lambda c: characters.image_url(c.image) \
-        if c.image and characters.store.images.path(c.image) else ''
+    shared.character_section = characters  # (Publish a character: yours, in their folders)
     if shared.sharing is not None:  # (shared cards downloaded become characters, as the Import button does)
         shared.sharing.importer = characters.import_shared
         try:

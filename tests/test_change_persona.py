@@ -97,7 +97,9 @@ async def test_from_the_chat_menu(tmp_path):
             await user.should_not_see(marker='persona-picker-note')  # (the greeting alone: written again)
             with user.scope(marker=f'link-{mira.id}'):
                 await user.should_see(marker='current')  # the one it has
-            user.find(marker=f'link-{kai.id}').click()  # (in its folder)
+            await user.should_not_see(marker=f'link-{kai.id}')  # (in its folder, folded: built as it's opened)
+            user.find(marker=f'picker-folder-{folders.list()[0].id}').elements.pop().set_value(True)
+            user.find(marker=f'link-{kai.id}').click()
         await user.should_see('Seraphina, with you as Kai')
         await user.should_see('Seraphina kneels beside Kai.')
         assert user.find(marker='chat-input').elements.pop().props['placeholder'] == 'Write as Kai…'

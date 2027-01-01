@@ -169,6 +169,10 @@ async def test_a_character_downloaded_and_its_new_version(user, marie, tom, tmp_
     character = characters[0]
     await user.open('/following')
     await user.should_see(marker='state-added', retries=SLOW)
+    with tom.store._write():  # (had 10 s ago, looked at 5 s ago: not in the second its new version comes)
+        tom.store._db.execute('UPDATE cards SET added_at = added_at - 10, updated_at = updated_at - 10 '
+                              'WHERE publisher = ?', (marie.own_key(),))
+    tom.store.set_seen(marie.own_key(), at=int(time.time()) - 5)
     await user.open(f'/characters/{character.id}')
     await user.should_see('From a shared character by', retries=SLOW)
     await user.should_see(marker='character-shared-card', retries=SLOW)

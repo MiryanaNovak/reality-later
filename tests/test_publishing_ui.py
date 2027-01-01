@@ -18,6 +18,7 @@ from fake_relay import FakeRelay  # noqa: E402
 
 from rpapp.cards import card_data, card_png, read_card  # noqa: E402
 from rpapp.characters import CharacterStore, new_character  # noqa: E402
+from rpapp.folders import FolderStore  # noqa: E402
 from rpapp.publishing import catalog_format as cf  # noqa: E402
 from rpapp.publishing import identity, nostr  # noqa: E402
 from rpapp.publishing.seeder import TorrentSession  # noqa: E402
@@ -822,22 +823,31 @@ async def test_your_catalog(user, sharing, relay, tmp_path):
 
 
 async def test_publish_a_character_from_my_publications(user, tmp_path, sharing, relay):
-    """My publications › Publish a character: one of yours chosen (searched), its publishing popup; then the
-    list, with it (the page stays), and it's marked published when choosing again."""
+    """My publications › Publish a character: yours, in their folders (as for a chat's persona), searched through
+    them all; its publishing popup; then the list, with it (the page stays), and it's marked published when
+    choosing again."""
     sharing.create_identity()
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
+    for n in range(8):  # (enough for the search field)
+        store.save(new_character(f'Extra {n}'))
+    bards = FolderStore(tmp_path, 'characters', exists=store.exists).create('Bards')
+    FolderStore(tmp_path, 'characters', exists=store.exists).put(character.id, bards.id)
     await user.open('/publications')
     await user.should_see(marker='published-no-cards', retries=SLOW)
     await user.should_not_see(marker='publications-publish')  # (offered once: by the empty list)
     user.find(marker='published-no-cards-publish-a-character').click()
     await user.should_see(marker='pick-dialog')
-    await user.should_see(marker=f'pick-{character.id}')
-    user.find(marker='pick-search').type('nobody')
-    await user.should_see(marker='pick-empty')
-    user.find(marker='pick-search').clear().type('aria')
-    await user.should_see(marker=f'pick-{character.id}')
-    user.find(marker=f'pick-{character.id}').click()
+    await user.should_see(marker=f'picker-folder-{bards.id}')
+    await user.should_not_see(marker=f'link-{character.id}')  # (in its folder, folded: not built yet)
+    await user.should_see('Extra 0')  # (those in no folder: after the folders)
+    user.find(marker='pick-dialog-search').type('nobody')
+    await user.should_see(marker='pick-dialog-none')
+    user.find(marker='pick-dialog-search').clear().type('wandering')  # (its summary's words too)
+    await user.should_see(marker=f'link-{character.id}')
+    with user.scope(marker=f'link-{character.id}'):
+        await user.should_see('In Bards')
+    user.find(marker=f'link-{character.id}').click()
     await user.should_see(marker='publish-name')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
@@ -850,7 +860,8 @@ async def test_publish_a_character_from_my_publications(user, tmp_path, sharing,
 
     user.find(marker='publications-publish').click()
     await user.should_see(marker='pick-dialog')
-    with user.scope(marker=f'pick-{character.id}'):
+    user.find(marker=f'picker-folder-{bards.id}').elements.pop().set_value(True)  # (opened: built now)
+    with user.scope(marker=f'link-{character.id}'):
         await user.should_see('Published')
 
 
