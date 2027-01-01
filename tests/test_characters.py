@@ -102,7 +102,7 @@ async def test_create_and_edit(setup):
     await user.should_see('Name, Scenario, First messages, Example dialogues, Tracked about {{user}}, Lorebooks')
     await user.should_see('Title, Picture, Tags, Summary, Description')
     assert len(user.find(marker='audience-ai').elements) == 6   # intro, Scenario, First and example, Tracked, Lore
-    assert len(user.find(marker='audience-you').elements) == 3  # intro, Summary, Description
+    assert len(user.find(marker='audience-you').elements) == 2  # intro, Description (Summary: in Identity, each field saying it)
     await user.should_see('The AI never sees it.')
     message_box(user, 0).set_value('*She smiles.* "You\'re awake."')
     by_label(user, ui.select)['Add a lorebook'].set_value(eldoria.id)

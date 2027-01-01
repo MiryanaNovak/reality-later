@@ -326,7 +326,7 @@ async def test_offered_after_an_import(page, fake_model):
     hale = store.load(hale.id)
     assert (hale.first_messages, hale.example_dialogues, hale.reformat_offer) == ([STYLED], [EXAMPLE_STYLED], False)
     await user.open(f'/characters/{hale.id}/edit')
-    await user.should_see(marker='part-summary')
+    await user.should_see(marker='summary')
     assert not found(user, 'reformat-offer')  # (once is enough)
 
     # Declined: not offered again. Already in your format: not offered at all.
@@ -340,7 +340,7 @@ async def test_offered_after_an_import(page, fake_model):
     await user.find(ui.upload).elements.pop().handle_uploads([card(name='Ivy', first_mes=STYLED,
                                                                    mes_example=f'<START>\n{EXAMPLE_STYLED}')])
     await user.should_see('Imported "Ivy"')
-    await user.should_see(marker='part-summary')
+    await user.should_see(marker='summary')
     assert not found(user, 'reformat-offer')
     [ivy] = [c for c in store.list() if c.title == 'Ivy']
     assert not store.load(ivy.id).reformat_offer

@@ -206,7 +206,7 @@ async def test_importing_from_the_characters_page(tmp_path):
         await user.should_see('Character. Changes save automatically.')  # (its editor, opened)
         [character] = CharacterStore(tmp_path).list()
         assert character.example_dialogues and [b.name for b in books.list()] == ['Eldoria']
-        await user.should_see(marker='part-summary')
+        await user.should_see(marker='summary')
         assert user.find(marker='page-title').elements.pop().text == 'Seraphina'
 
         await user.open('/characters')

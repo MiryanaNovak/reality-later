@@ -26,7 +26,7 @@ PRONOUN_LABELS = {key: label for key, (label, _) in PRONOUNS.items()}
 
 
 class PersonasSection(ProfileSection[Persona]):
-    title_hint = 'Only for you: how the persona is listed in this app'
+    title_hint = 'Not sent to the AI: how the persona is listed in this app'
     name_hint = 'Sent to the AI: what it calls you in a chat. {{user}} stands for it.'
     lore_books_caption = ('Background the AI gets only when it matters: an entry is sent when one of its keywords '
                           'comes up in a chat where you use this persona (or every time, for entries set so).')

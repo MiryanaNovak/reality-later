@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
 
 class ProfileSection(Generic[P]):
+    identity_classes = 'profile-identity'  # (Identity's grid: beside its fields, identity_side())
     # Texts a subclass can change
     title_hint = 'Only shown in this app'
     name_hint = 'Used in the chat'
@@ -194,8 +195,7 @@ class ProfileSection(Generic[P]):
         def changed() -> None:
             self.store.save_soon(item)
             title.text = item.title or 'Untitled'
-            if not item.image:
-                picture.refresh()  # the initials follow the title while there's no picture
+            side_changed()  # (the initials follow the title while there's no picture; a preview, what it shows)
 
         title = self.pages.item_header(item, f'{self.noun.capitalize()}. Changes save automatically.',
                                        menu=self.item_menu(item), back=back)
@@ -203,9 +203,9 @@ class ProfileSection(Generic[P]):
         form = Form(on_change=changed)
 
         with panel('Identity'):
-            with ui.element('div').classes('profile-identity'):
-                with ui.column().classes('items-center gap-2'):
-                    picture = self._picture_editor(item)
+            with ui.element('div').classes(self.identity_classes):
+                with ui.column().classes('items-center gap-2 min-w-0'):
+                    side_changed = self.identity_side(item)
                 with ui.column().classes('gap-3 min-w-0'):
                     form.text(item, 'title', 'Title', hint=self.title_hint)
                     form.text(item, 'name', 'Name', hint=self.name_hint)
@@ -219,6 +219,12 @@ class ProfileSection(Generic[P]):
             self._lore_book_editor(item)
 
         self.last_panels(item, form)
+
+    def identity_side(self, item: P) -> Callable[[], None]:
+        """Beside the Identity fields: its picture, to change (a persona's). Returns what to do when a field
+        changed."""
+        picture = self._picture_editor(item)
+        return lambda: None if item.image else picture.refresh()
 
     @contextmanager
     def part(self, key: str, title: str, *, short: str = '', about: str = '', audience: Audience | None = None,
@@ -268,7 +274,15 @@ class ProfileSection(Generic[P]):
 
     # -- shared parts of the editor ----------------------------------------------------
 
-    def _picture_editor(self, item: P) -> ui.refreshable:
+    def _picture_editor(self, item: P, *, shown: bool = True,
+                        after: Callable[[], None] | None = None) -> ui.refreshable:
+        """The picture (`shown`: else only its buttons, under a preview that shows it) and its buttons: add or
+        change it, reframe it, remove it. `after`: called once it changed."""
+        def changed() -> None:
+            picture.refresh()
+            if after is not None:
+                after()
+
         async def handle_file(e: events.UploadEventArguments) -> None:
             try:
                 self.store.set_picture(item, await e.file.read())
@@ -276,7 +290,7 @@ class ProfileSection(Generic[P]):
                 ui.notify(str(err), type='negative')
                 return
             self.store.save(item)  # right away, so the old picture's files can go
-            picture.refresh()
+            changed()
             await reframe(new=True)
 
         async def reframe(new: bool = False) -> None:
@@ -284,24 +298,25 @@ class ProfileSection(Generic[P]):
             if frame is not None:
                 self.store.frame_picture(item, frame)
                 self.store.save(item)
-                picture.refresh()
+                changed()
 
         def remove() -> None:
             self.store.remove_picture(item)
             self.store.save(item)
-            picture.refresh()
+            changed()
 
         picker = file_picker(handle_file, accept='image/*').mark('picture-upload')
 
         @ui.refreshable
         def picture() -> None:
-            with ui.element('div').classes('profile-picture'):
-                if item.image:
-                    ui.image(self.image_url(item.image)) \
-                        .props(f'ratio=1 fit=cover alt="Picture of {item.title.replace(chr(34), "")}"') \
-                        .classes('w-full h-full')
-                else:
-                    ui.label(initials(item.title)).classes('grid-card-initials')
+            if shown:
+                with ui.element('div').classes('profile-picture'):
+                    if item.image:
+                        ui.image(self.image_url(item.image)) \
+                            .props(f'ratio=1 fit=cover alt="Picture of {item.title.replace(chr(34), "")}"') \
+                            .classes('w-full h-full')
+                    else:
+                        ui.label(initials(item.title)).classes('grid-card-initials')
             with ui.row().classes('gap-1 justify-center'):
                 ui.button('Change picture' if item.image else 'Add picture', icon='image').props('outline dense') \
                     .classes('px-2').on('click', js_handler=picker.js_open)

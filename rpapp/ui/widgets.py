@@ -78,7 +78,7 @@ def markdown_html(text: str, extras: tuple[str, ...]) -> str:
 Audience = Literal['ai', 'you']
 AUDIENCES: dict[str, tuple[str, str]] = {  # icon, text
     'ai': ('smart_toy', 'Sent to the AI'),
-    'you': ('person', 'Only for you'),
+    'you': ('person', 'Not sent to the AI'),  # (for people: you, and whoever gets it if you publish it)
 }
 
 
@@ -99,7 +99,7 @@ def panel(title: str, caption: str = '', *, audience: Audience | None = None) ->
 
 
 def audience_legend(ai: str, you: str) -> None:
-    """Two lines for the top of an editor: what's sent to the AI, and what's only for you."""
+    """Two lines for the top of an editor: what's sent to the AI, and what isn't."""
     with ui.element('div').classes('audience-legend').mark('audience-legend'):
         audience_tag('ai')
         ui.label(ai).classes('text-sm')
@@ -108,7 +108,7 @@ def audience_legend(ai: str, you: str) -> None:
 
 
 def audience_tag(audience: Audience) -> ui.row:
-    """A small tag: "Sent to the AI" or "Only for you"."""
+    """A small tag: "Sent to the AI" or "Not sent to the AI"."""
     icon, text = AUDIENCES[audience]
     with ui.row().classes(f'audience audience-{audience} items-center no-wrap gap-1') \
             .mark(f'audience-{audience}') as tag:

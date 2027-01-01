@@ -64,7 +64,7 @@ async def test_what_it_shows(page):
 
     user.find(marker='edit-character').click()  # (its editor)
     await user.should_see('Character. Changes save automatically.')
-    await user.should_see(marker='part-summary')
+    await user.should_see(marker='summary')
     user.find(marker='bar-back').click()  # (back: its page)
     await user.should_see(marker='character-identity')
 
@@ -198,7 +198,7 @@ async def test_from_a_chat_and_back(page):
     user.find(marker='character-picture').click()  # (their picture, beside their message)
     await user.should_see(marker='character-identity')
     user.find(marker='edit-character').click()  # (its editor, then back: their page, still from the chat)
-    await user.should_see(marker='part-summary')
+    await user.should_see(marker='summary')
     user.find(marker='bar-back').click()
     await user.should_see(marker='character-identity')
     user.find(marker='bar-back').click()

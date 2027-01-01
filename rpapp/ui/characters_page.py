@@ -12,13 +12,15 @@
                                 published or downloaded (sharing_page.py), its description as it shows,
                                 and its conversations (conversations_page.py), with New chat; Edit opens
                                 its editor. A card opens it
-    /characters/<id>/edit       its editor (the cards' ⋮ › Edit, New, Duplicate): picture, title, name and
-                                tags; then, each folding away (open or not as last left on this device), its
-                                summary, description, scenario, first messages, example dialogues, what the
-                                memory keeps about you (tracked_editor.py), lorebooks, and the connection
-                                and prompt its chats use (chat_settings.py); each part says
-                                whether the AI gets it. Its ⋮ menu: Publish to shared cards (sharing_page.py),
-                                when sharing cards can run here
+    /characters/<id>/edit       its editor (the cards' ⋮ › Edit, New, Duplicate): its card as it shows, on
+                                the Characters page or in a catalog (a toggle, kept on this device; nothing
+                                in it clickable), under it its picture's buttons; beside it its title, name,
+                                summary and tags. Then, each folding away (open or not as last left on this
+                                device), its description, scenario, first messages, example dialogues, what
+                                the memory keeps about you (tracked_editor.py), lorebooks, and the
+                                connection and prompt its chats use (chat_settings.py); each part says
+                                whether the AI gets it. Its ⋮ menu: Publish (sharing_page.py), when sharing
+                                can run here
 
 The summary is plain text, as much as a shared card's catalog entry holds; the description, Markdown with
 basic HTML and pictures of its own (descriptions.py): written, or seen as it shows (Write, Preview). Too big
@@ -31,6 +33,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import weakref
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -48,14 +51,16 @@ from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, has_pictures, inlin
 from ..folders import FolderStore
 from ..lorebooks import LoreBook
 from ..personas import Persona
-from ..publishing.catalog_format import MAX_CARD_TAGS, MAX_FILE_BYTES
+from ..publishing.catalog_format import MAX_CARD_TAGS, MAX_FILE_BYTES, normalize_tags
 from ..reformat import KINDS, Kind, default_rules, to_reformat
 from ..safe_html import description_html
 from ..storage import JsonStore
 from .collection_page import safe_file_name
 from .form import Form, merged_values, text_stats
 from .tags_field import TagsField
-from .list_view import Link, Row, initials, plural
+from .list_view import Action, Link, Row, initials, plural, render_card
+from .opened import Chosen
+from .sharing_cards import NOT_ADDED, TagActions, character_card
 from .chat_page import MARKDOWN as CHAT_MARKDOWN
 from .chat_page import message_html
 from .chat_settings import ChatChoices, character_panel, new_chat_settings
@@ -85,7 +90,8 @@ SUMMARY_TOO_LONG = (f'Too long: {MAX_SUMMARY_BYTES // 1024} KB at most, as share
 
 
 class CharactersSection(ProfileSection[Character]):
-    title_hint = 'Only for you: how the character is listed in this app'
+    title_hint = 'Not sent to the AI: how the character is listed in this app'
+    identity_classes = 'profile-identity card-identity'  # (its card's preview beside the fields: wider)
     name_hint = 'Sent to the AI: the character\'s name in the chat. {{char}} stands for it.'
     lore_books_caption = ('Background the AI gets only when it matters: an entry is sent when one of its keywords '
                           'comes up in a chat with this character (or every time, for entries set so).')
@@ -94,7 +100,7 @@ class CharactersSection(ProfileSection[Character]):
     foldable = True
     import_max_size = IMPORT_MAX_BYTES  # (cards from other apps can be big: cards.py)
     open_imported = True  # (a card imported from a file, with Import: its editor opens. Not one downloaded.)
-    fold_default = {'summary', 'description', 'scenario', 'first-messages'}
+    fold_default = {'description', 'scenario', 'first-messages'}
 
     def __init__(self, store: CharacterStore, lore_books: JsonStore[LoreBook],
                  conversations: ConversationStore, personas: ProfileSection[Persona], *,
@@ -411,23 +417,58 @@ class CharactersSection(ProfileSection[Character]):
 
         row()
 
+    def identity_side(self, character: Character) -> Callable[[], None]:
+        """Its card as it shows: on the Characters page, or in a catalog (as others see it, when sharing can run
+        here): a toggle, kept on this device. Drawn by the pages' own code, at a phone's width (where cards are
+        the narrowest: what fits there fits everywhere), nothing in it clickable (inert); again as the fields
+        change (once they've been still a moment) or the picture does. Under it, the picture's buttons."""
+        sharing = self.sharing if self.sharing is not None and self.sharing.sharing is not None else None
+        views = {'list': 'Characters page', 'catalog': 'Catalog'} if sharing is not None else {'list': 'Characters page'}
+        chosen = Chosen('rp_card_preview', tuple(views))
+        view = chosen.get() if chosen.get() in views else 'list'
+        if len(views) > 1:
+            toggle = ui.toggle(views, value=view, on_change=lambda e: (chosen.set(e.value), preview.refresh())) \
+                .props('no-caps dense unelevated').classes('view-toggle').mark('card-preview-view')
+
+        @ui.refreshable
+        def preview() -> None:
+            shown = toggle.value if len(views) > 1 else 'list'
+            with ui.element('div').classes('card-preview').props('inert').mark(f'card-preview-{shown}'):
+                if shown == 'catalog':
+                    character_card(
+                        key='preview', title=character.title or 'Untitled',
+                        picture=self.image_url(character.image) if self.store.images.path(character.image) else '',
+                        summary=character.summary, tags=normalize_tags(character.tags), state=NOT_ADDED,
+                        actions=TagActions(search=lambda _: None, block=lambda _: None), on_open=lambda: None,
+                        creator=(sharing.creator_name() or 'Your creator name', lambda: None))
+                else:
+                    self._counts = self.conversations.count_by('character')
+                    render_card(character, self.card(character), key='preview',
+                                actions=[Action('Edit', lambda _: None)])
+
+        preview()
+        self._picture_editor(character, shown=False, after=lambda: preview.refresh())
+        quiet = {'changed': 0.0}  # (when a field last changed: drawn again once they've been still 0.4 s)
+
+        def redraw() -> None:
+            if quiet['changed'] and time.monotonic() - quiet['changed'] >= 0.4:
+                quiet['changed'] = 0.0
+                preview.refresh()
+        ui.timer(0.2, redraw)
+        return lambda: quiet.update(changed=time.monotonic())
+
     def identity_fields(self, character: Character, form: Form) -> None:
         def put(values: list[str] | None) -> None:
             character.tags = merged_values([], values or [], ',')  # ("fantasy, elf": two, whichever event first)
 
+        self._summary_editor(character, form)
         local = self.sharing.local_tags if self.sharing is not None else None
         field = TagsField('Tags', character.tags, local=local, marker='character-tags',
-                          hint=f'Only for you, and in its card: Enter after each, or commas between them. '
-                               f'{MAX_CARD_TAGS} at most, e.g. fantasy, romance, slow-burn.')
+                          hint=f'Not sent to the AI (they go in its card, though): Enter after each, or commas '
+                               f'between them. {MAX_CARD_TAGS} at most, e.g. fantasy, romance, slow-burn.')
         form.bind(field.chips, get=lambda: list(character.tags), set=put)
 
     def panels(self, character: Character, form: Form) -> None:
-        with self.part('summary', 'Summary', short='A sentence or two, on its card', audience='you',
-                       about='What the character is about, to help you pick them: shown on their card in the '
-                             'list, and in your catalog when you publish it. Plain text: formatting and '
-                             'pictures go in the Description. The AI never sees it.'):
-            self._summary_editor(character, form)
-
         with self.part('description', 'Description', short='As long as you like, with formatting and pictures',
                        audience='you',
                        about='All you want to say about the character, for people: their story, art, tips for '
@@ -494,10 +535,14 @@ class CharactersSection(ProfileSection[Character]):
         field = form.bind(ui.textarea('Summary', placeholder='e.g. A centuries-old guardian who protects travellers '
                                                              'lost in her forest.'), get=lambda: character.summary,
                           set=put)
-        field.props(f'autogrow maxlength={MAX_SUMMARY_BYTES} input-style="min-height: 4rem"').mark('summary')
+        field.props(f'autogrow maxlength={MAX_SUMMARY_BYTES} '  # (a long one scrolls: Identity stays short)
+                    f'input-style="min-height: 4rem; max-height: 12rem; overflow-y: auto"').mark('summary')
         if utf8_size(character.summary) > MAX_SUMMARY_BYTES:  # (from before: said until it's shortened)
             field.error = SUMMARY_TOO_LONG
-        count = ui.label(stats(character.summary)).classes('muted text-sm -mt-2').mark('summary-stats')
+        field.props['hint'] = ('Not sent to the AI: a sentence or two on what the character is about, on its card '
+                               '(here, and in your catalog if you publish it). Plain text: formatting and pictures '
+                               'go in the Description.')
+        count = ui.label(stats(character.summary)).classes('muted text-xs').mark('summary-stats')
         field.on_value_change(lambda e: count.set_text(stats(e.value or '')))
 
     def _description_editor(self, character: Character, form: Form) -> None:

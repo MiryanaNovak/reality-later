@@ -1910,6 +1910,15 @@ class SharingSection:
 
     # --- publishing -------------------------------------------------------------------------------
 
+    def creator_name(self) -> str:
+        """The name others see your characters under: your catalog's, or the one you'll publish under ('': none
+        yet)."""
+        me = self.my_key()
+        info = self.sharing.store.catalog(me.public_key) if me is not None and self.sharing is not None else None
+        if info is not None and info.held and info.name:
+            return info.name
+        return self._settings().sharing.publisher_name
+
     def my_key(self) -> Identity | None:
         if self.sharing is None:
             return None

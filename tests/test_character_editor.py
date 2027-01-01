@@ -14,8 +14,7 @@ from rpapp.descriptions import MAX_SUMMARY_BYTES, pictures_in
 from rpapp.lorebooks import lore_book_store, new_lore_book
 from rpapp.ui.app import build_root
 
-PARTS = ['summary', 'description', 'scenario', 'first-messages', 'example-dialogues', 'lore-books',
-         'model-and-prompt']
+PARTS = ['description', 'scenario', 'first-messages', 'example-dialogues', 'lore-books', 'model-and-prompt']
 
 
 def png(color=(30, 90, 60)) -> bytes:
@@ -53,16 +52,17 @@ async def test_the_parts_fold_but_identity(page, tmp_path):
     await user.open(f'/characters/{sera.id}/edit')
     await user.should_see('Identity')
     opened = {key: one(user, f'part-{key}').value for key in PARTS}
-    assert opened == {'summary': True, 'description': True, 'scenario': True, 'first-messages': True,
+    assert opened == {'description': True, 'scenario': True, 'first-messages': True,
                       'example-dialogues': False, 'lore-books': False, 'model-and-prompt': False}
     assert not [e for e in user.find(ui.expansion).elements if 'Identity' in str(e.props.get('label'))]
+    assert not [e for e in user.client.layout.descendants() if 'part-summary' in e._markers]  # (in Identity now)
 
-    one(user, 'part-summary').set_value(False)  # (as left: so it is for the next character too)
+    one(user, 'part-description').set_value(False)  # (as left: so it is for the next character too)
     one(user, 'part-example-dialogues').set_value(True)
     user.navigate.to(f'/characters/{hale.id}/edit')
     await user.should_see('Hale')
     await until(lambda: one(user, 'part-scenario').value is True)
-    assert (one(user, 'part-summary').value, one(user, 'part-example-dialogues').value) == (False, True)
+    assert (one(user, 'part-description').value, one(user, 'part-example-dialogues').value) == (False, True)
 
     book = new_lore_book('Ashfall Isles')  # (a missing lorebook: its part open, to see it)
     hale.add_lorebook(book.id, book.name)
@@ -82,7 +82,7 @@ async def test_the_parts_open_are_kept_for_the_device(page, monkeypatch):
     await user.open(f'/characters/{sera.id}/edit')
     await user.should_see('Identity')
     one(user, 'part-description').set_value(False)
-    assert ran == ['document.cookie = "rp_character_sections=first-messages.scenario.summary; path=/; '
+    assert ran == ['document.cookie = "rp_character_sections=first-messages.scenario; path=/; '
                    'max-age=34560000; samesite=lax"']
 
 
@@ -247,3 +247,68 @@ async def test_the_cards_are_all_as_high(page, tmp_path):
     await user.open('/personas')  # (theirs aren't: nothing under their picture but their names)
     await user.should_see(marker=f'row-{mira.id}')
     assert 'golden' not in one(user, f'row-{mira.id}').classes
+
+
+# --- Identity: its card as it shows ---------------------------------------------------------------
+
+def field(user, label: str) -> ui.input:
+    """The text field with this label."""
+    [found] = [e for e in user.client.layout.descendants() if isinstance(e, ui.input) and e.props.get('label') == label]
+    return found
+
+
+def inside(user, outer: str, inner: str) -> bool:
+    """Whether the element marked `inner` is in the one marked `outer`."""
+    return any(inner in e._markers for e in one(user, outer).descendants())
+
+
+async def test_the_card_preview(page, tmp_path):
+    """Its card, on the Characters page or in a catalog (a toggle): as the fields change, nothing in it clickable;
+    the summary in Identity, beside it."""
+    user, store, sera, _ = page
+    sera.summary = 'A guardian of the forest.'
+    sera.tags = ['Slow Burn', 'fantasy']
+    store.save(sera)
+    await user.open(f'/characters/{sera.id}/edit')
+    await user.should_see(marker='card-preview-list')
+    preview = one(user, 'card-preview-list')
+    assert 'inert' in preview.props  # (nothing in it reacts: New chat shows, isn't a button)
+    assert inside(user, 'card-preview-list', 'row-preview') and inside(user, 'card-preview-list', 'new-chat')
+    with user.scope(marker='card-preview-list'):
+        await user.should_see('Seraphina')
+        await user.should_see('A guardian of the forest.')
+        await user.should_see('No conversations yet')
+    identity = next(e for e in user.client.layout.descendants() if 'card-identity' in e.classes)
+    assert any('summary' in e._markers for e in identity.descendants())  # (in Identity)
+    assert 'Not sent to the AI' in [e.text for e in user.find(marker='audience-legend').elements.pop().descendants()
+                                    if isinstance(e, ui.label)]
+
+    one(user, 'summary').set_value('Kind, but fierce.')
+    field(user, 'Title').set_value('Seraphina of the Glade')
+    await until(lambda: one(user, 'card-preview-list') is not preview)  # (drawn again, once still a moment)
+    with user.scope(marker='card-preview-list'):
+        await user.should_see('Seraphina of the Glade')
+        await user.should_see('Kind, but fierce.')
+
+    one(user, 'card-preview-view').set_value('catalog')  # (as others would see it, published)
+    await user.should_see(marker='card-preview-catalog')
+    with user.scope(marker='card-preview-catalog'):
+        await user.should_see('Seraphina of the Glade')
+        await user.should_see('Your creator name')  # (none yet)
+        await user.should_see(marker='state-not-added')
+        await user.should_see(marker='character-preview-tag-slow-burn')  # (its tags as a catalog has them)
+    assert 'inert' in one(user, 'card-preview-catalog').props
+    user.navigate.to(f'/characters/{sera.id}/edit')
+    await user.should_see(marker='card-preview-catalog')  # (the one chosen, kept)
+
+
+async def test_a_persona_keeps_its_picture(tmp_path):
+    from rpapp.personas import PersonaStore, new_persona
+    mira = new_persona('Mira')
+    PersonaStore(tmp_path).save(mira)
+    async with user_simulation(build_root(tmp_path)) as user:
+        await user.open(f'/personas/{mira.id}')
+        await user.should_see('Identity')
+        assert [e for e in user.client.layout.descendants() if 'profile-picture' in e.classes]
+        assert not [e for e in user.client.layout.descendants() if 'card-preview' in e.classes]
+        assert field(user, 'Title').props['hint'] == 'Not sent to the AI: how the persona is listed in this app'

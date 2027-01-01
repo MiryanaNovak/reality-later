@@ -246,7 +246,7 @@ async def test_pictures_open_their_pages(setup, monkeypatch):  # noqa: F811
         user.find(marker='thumb-link').click()
     await user.should_see(marker='character-identity')
     user.find(marker='edit-character').click()  # (through their editor: still back here)
-    await user.should_see(marker='part-summary')
+    await user.should_see(marker='summary')
     user.find(marker='bar-back').click()
     await user.should_see(marker='character-identity')
     user.find(marker='bar-back').click()

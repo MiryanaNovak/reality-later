@@ -211,6 +211,11 @@ HEAD = f'''
   }}
   .profile-identity {{ display: grid; grid-template-columns: 1fr; gap: 18px; width: 100%; }}
   @media (min-width: 600px) {{ .profile-identity {{ grid-template-columns: 180px 1fr; }} }}
+  /* A character's Identity: its card as it shows (characters_page.identity_side), at a phone's width, where
+     cards are the narrowest; nothing in it reacts (inert: not even to the mouse passing over) */
+  @media (min-width: 600px) {{ .profile-identity.card-identity {{ grid-template-columns: 220px 1fr; }} }}
+  .card-preview {{ width: 170px; pointer-events: none; user-select: none; }}
+  .card-preview .grid-card, .card-preview .character-card {{ cursor: default; }}
   .profile-picture {{
     width: 180px; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--tint);
     display: flex; align-items: center; justify-content: center;
@@ -526,7 +531,7 @@ HEAD = f'''
   @container home-grid (642px <= width < 806px) {{ .item-grid > :nth-child(n+9) {{ display: none; }} }}
   @container home-grid (width >= 806px) {{ .item-grid > :nth-child(n+11) {{ display: none; }} }}
 
-  /* "Sent to the AI" / "Only for you" tags */
+  /* "Sent to the AI" / "Not sent to the AI" tags */
   .audience {{
     font-size: .75rem; font-weight: 600; line-height: 1.6; border-radius: 999px; padding: 0 9px 0 7px;
     white-space: nowrap; flex: none;

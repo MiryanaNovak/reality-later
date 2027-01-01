@@ -49,7 +49,7 @@ async def test_descriptions(page):  # noqa: F811
     characters.save(sera)
     for path in (f'/characters/{sera.id}', f'/characters/{sera.id}/edit'):  # (as it shows, and its preview)
         await user.open(path)
-        await user.should_see(marker='character-description' if path.endswith(sera.id) else 'part-summary')
+        await user.should_see(marker='character-description' if path.endswith(sera.id) else 'summary')
         view = one(user, 'character-description' if path.endswith(sera.id) else 'description-preview')
         assert isinstance(view, MarkdownView) and '<pre><code>print("light")' in view.props['innerHTML']
         assert not any(isinstance(e, ui.markdown) for e in user.client.layout.descendants())
