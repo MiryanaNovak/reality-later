@@ -16,6 +16,9 @@ from fake_relay import FakeRelay  # noqa: E402
 from test_sharing import Apps, card, draft, noted, ready  # noqa: E402
 
 from rpapp.characters import CharacterStore  # noqa: E402
+from rpapp.conversations import ConversationStore  # noqa: E402
+from rpapp.folders import FolderStore  # noqa: E402
+from rpapp.personas import PersonaStore, new_persona  # noqa: E402
 from rpapp.publishing import catalog_format as cf  # noqa: E402
 from rpapp.settings import SettingsStore  # noqa: E402
 from rpapp.ui.app import build_root  # noqa: E402
@@ -199,6 +202,75 @@ async def test_a_character_downloaded_and_its_new_version(user, marie, tom, tmp_
     await user.should_see('Its creator withdrew it', retries=SLOW)
     await user.open(f'/creator/{marie.own_key()}/{aria.entry.uuid}')
     await user.should_see('This character isn\'t in the catalog here', retries=SLOW)
+
+
+async def test_a_new_version_replaces_the_character_or_is_kept_too(user, marie, tom, tmp_path):
+    """Download the new version ▾: Replace the character you have (in place: its conversations, folder... kept;
+    asked first once you edited it) or Keep both (another character)."""
+    aria = await publish(marie, 'Aria the Wanderer')
+    await tom.refresh_notes()
+    got = await tom.follow(marie.own_key())
+    await wait_for(lambda: not got.running)
+    page = f'/creator/{marie.own_key()}/{aria.entry.uuid}'
+    await user.open(page)
+    await user.should_see(marker='card-add', retries=SLOW)
+    user.find(marker='card-add').click()
+    await user.should_see('Added as', retries=SLOW)
+    store = CharacterStore(tmp_path / 'tom')
+    [character] = store.list()
+    bards = FolderStore(tmp_path / 'tom', 'characters', exists=store.exists).create('Bards')
+    FolderStore(tmp_path / 'tom', 'characters', exists=store.exists).put(character.id, bards.id)
+    mira = new_persona('Mira')
+    PersonaStore(tmp_path / 'tom').save(mira)
+    chat = ConversationStore(tmp_path / 'tom').start(character, mira)
+
+    async def new_version(scenario: str):
+        made = await marie.publish(draft('Aria the Wanderer', card_description=f'{scenario} (new)'),
+                                   card('Aria the Wanderer', scenario=scenario), card_uuid=aria.entry.uuid)
+        await noted(marie, made.catalog.seq)
+        got = await tom.get_catalog(marie.own_key())
+        await wait_for(lambda: not got.running)
+        return made
+
+    second = await new_version('Aria plays the lute.')
+    user.navigate.to('/characters')  # (elsewhere, then back: built again)
+    await user.should_see(marker='new-folder')
+    user.navigate.to(page)
+    await user.should_see(marker='card-newer', retries=SLOW)
+    with user.scope(marker='card-replace'):
+        await user.should_see('Replace "Aria the Wanderer"')
+        await user.should_see('Its conversations go on with the new version.')
+    user.find(marker='card-replace').click()  # (not edited: no question)
+    await user.should_see('Replaced "Aria the Wanderer" by its new version', retries=SLOW)
+    await user.should_not_see(marker='card-newer', retries=SLOW)
+    await user.should_see('Added as', retries=SLOW)
+    [replaced] = store.list()  # (the same character, updated in place)
+    assert replaced.id == character.id and replaced.scenario == 'Aria plays the lute.'
+    assert FolderStore(tmp_path / 'tom', 'characters', exists=store.exists).get(bards.id).members == [character.id]
+    assert [c.id for c in ConversationStore(tmp_path / 'tom').list()] == [chat.id]
+    records = tom.store.downloads(character_id=character.id)
+    assert [r.sha256 for r in records] == [second.entry.sha256]  # (the version it was: forgotten)
+    await user.open(f'/characters/{character.id}')
+    await user.should_see(marker='character-not-edited', retries=SLOW)
+
+    replaced.scenario = 'Aria sings, my way.'  # (edited since: Replace asks first)
+    store.save(replaced)
+    await new_version('Aria dances.')
+    await user.open(page)
+    await user.should_see(marker='card-newer', retries=SLOW)
+    with user.scope(marker='card-replace'):
+        await user.should_see('You edited it: your changes will be lost.')
+    user.find(marker='card-replace').click()
+    await user.should_see(marker='confirm-dialog')
+    await user.should_see('You edited it since you downloaded it: your changes will be lost.')
+    with user.scope(marker='confirm-dialog'):
+        user.find(kind=ui.button, content='Cancel').click()
+    await user.should_not_see(marker='confirm-dialog')
+    assert store.get(character.id).scenario == 'Aria sings, my way.'  # (nothing replaced)
+
+    user.find(marker='card-keep-both').click()
+    await wait_for(lambda: len(store.list()) == 2)
+    assert sorted(c.scenario for c in store.list()) == ['Aria dances.', 'Aria sings, my way.']
 
 
 async def test_blocking_and_unblocking(user, marie, tom):

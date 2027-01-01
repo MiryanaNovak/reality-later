@@ -921,6 +921,12 @@ class SharingStore:
                                     f'ORDER BY downloaded_at DESC, sha256', args)
             return tuple(Download(**dict(r)) for r in rows)
 
+    def forget_downloads(self, publisher: str, uuid: str, character_id: str, *, but: str) -> None:
+        """A character replaced by a card's new version (`but`: its file's sha256): the versions it was, forgotten."""
+        with self._write():
+            self._db.execute('DELETE FROM downloads WHERE publisher = ? AND uuid = ? AND character_id = ? '
+                             'AND sha256 != ?', (publisher, uuid, character_id, but))
+
     def downloaded_cards(self) -> set[tuple[str, str]]:
         """(publisher, uuid) of every card downloaded, any version."""
         with self._lock:

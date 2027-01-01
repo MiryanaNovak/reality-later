@@ -82,7 +82,8 @@ async def check(report: Report) -> bool:
                     return False
                 added: list[bytes] = []
 
-                def importer(file_name: str, data: bytes, languages: tuple[str, ...]) -> tuple[str, str, str]:
+                def importer(file_name: str, data: bytes, languages: tuple[str, ...],
+                             replace: str = '') -> tuple[str, str, str]:
                     added.append(data)
                     return 'checking', 'added', ''
                 downloader.importer = importer

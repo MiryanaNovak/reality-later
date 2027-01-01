@@ -52,9 +52,9 @@ class Importer:
     def __init__(self) -> None:
         self.added: list[tuple[str, bytes]] = []
 
-    def __call__(self, file_name: str, content: bytes, languages=()) -> tuple[str, str, str]:
+    def __call__(self, file_name: str, content: bytes, languages=(), replace: str = '') -> tuple[str, str, str]:
         self.added.append((file_name, content))
-        return f'char-{len(self.added)}', f'Imported ({len(self.added)})', f'fingerprint-{len(self.added)}'
+        return replace or f'char-{len(self.added)}', f'Imported ({len(self.added)})', f'fingerprint-{len(self.added)}'
 
 
 async def until(condition, seconds: float = 20.0, what='it') -> None:

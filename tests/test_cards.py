@@ -183,6 +183,9 @@ def test_saving_a_card(tmp_path):
     other = {**BOOK, 'entries': BOOK['entries'][:1]}  # same name, other entries
     third = save_card(read_card('x.json', as_json(v2(name='Hale', character_book=other))), characters, books)
     assert third.book.name == 'Eldoria (Hale)' and len(books.list()) == 2
+    fourth = save_card(read_card('x.json', as_json(v2(name='Hale', character_book=other))), characters, books)
+    assert fourth.book_reused and fourth.book.id == third.book.id  # (found under the name it was given)
+    assert len(books.list()) == 2
 
 
 def test_a_picture_this_app_cant_read(tmp_path):
@@ -432,3 +435,50 @@ async def test_the_import_button_takes_big_cards(tmp_path):
 def test_sizes_said():
     from rpapp.ui.widgets import size_text
     assert [size_text(n) for n in (1024 ** 3, 100_000_000, 512 * 1024, 10)] == ['1 GB', '95.4 MB', '512 KB', '10 bytes']
+
+
+# --- a shared card's new version, in place of the character it was added as -------------------------
+
+def test_a_new_version_replaces_the_character_in_place(tmp_path):
+    """What the card holds replaced; what's this computer's kept (id, connection, prompt, the lorebooks you
+    linked); its lorebook linked in place of the previous version's (which stays); old pictures gone."""
+    from rpapp.conversations import ConversationStore
+    from rpapp.personas import PersonaStore
+    from rpapp.ui.characters_page import CharactersSection
+    from rpapp.ui.personas_page import PersonasSection
+    books = lore_book_store(tmp_path)
+    store = CharacterStore(tmp_path)
+    conversations = ConversationStore(tmp_path)
+    section = CharactersSection(store, books, conversations, PersonasSection(PersonaStore(tmp_path), books))
+    first = png_card(('chara', v2(name='Seraphina', scenario='She guards.', character_book=BOOK)), color='green')
+    made, _, _ = section.import_shared('seraphina.png', first, ('en',))
+    character = store.get(made)
+    old_book = character.lorebooks[0]
+    mine = new_lore_book('My notes')
+    books.save(mine)
+    character.add_lorebook(mine.id, mine.name)  # (linked by you: stays)
+    character.prompt = None
+    store.save(character)
+    old_picture = character.image
+
+    second_book = {**BOOK, 'entries': BOOK['entries'][:1]}  # (other entries, same name)
+    second = png_card(('chara', v2(name='Seraphina', scenario='She guards, and sings.', tags=['fantasy'],
+                                   character_book=second_book)), color='blue')
+    again, said, fingerprint = section.import_shared('seraphina.png', second, ('en',), replace=made)
+    assert again == made and said.startswith('Replaced "Seraphina" by its new version')
+    assert 'in place of "Eldoria"' in said and '(still in your Lorebooks)' in said
+    replaced = store.get(made)
+    assert 'Scenario: She guards, and sings.' in replaced.scenario and 'She guards.' not in replaced.scenario
+    assert replaced.tags == ['fantasy']
+    assert replaced.reformat_offer and fingerprint == section.card_fingerprint(replaced)
+    assert [ref.name for ref in replaced.lorebooks] == ['Eldoria (Seraphina)', 'My notes']  # (its place kept)
+    assert books.get(old_book.id) is not None  # (the previous version's: still in Lorebooks)
+    assert replaced.image != old_picture and store.images.path(old_picture) is None  # (its old picture: gone)
+    assert len(store.list()) == 1
+
+    # The same lorebook again: linked as it was; the character gone meanwhile: added as a new one
+    _, said, _ = section.import_shared('seraphina.png', second, ('en',), replace=made)
+    assert 'with its lorebook "Eldoria (Seraphina)" as it was' in said
+    store.delete(made)
+    other, said, _ = section.import_shared('seraphina.png', second, ('en',), replace=made)
+    assert other != made and 'it\'s a new one' in said

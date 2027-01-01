@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Any
 from nicegui import Client, events, ui
 
 from ..cards import (IMPORT_MAX_BYTES, Card, card_data, card_png, card_png_size, megabytes, read_card, save_card,
-                     store_pictures)
+                     store_book, store_pictures)
 from ..characters import Character, CharacterStore, new_character
 from ..conversations import ConversationStore
 from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, card_line, has_pictures, inlining_growth,
@@ -200,11 +200,60 @@ class CharactersSection(ProfileSection[Character]):
             return ()
         return [('Publish', lambda: self.publish(character), False)]
 
-    def import_shared(self, file_name: str, content: bytes, languages: Iterable[str]) -> tuple[str, str, str]:
-        """A shared card downloaded (publishing/sharing.py's importer): added as a new character, like Import;
-        its card's fingerprint then, to tell whether it's edited since."""
+    def import_shared(self, file_name: str, content: bytes, languages: Iterable[str],
+                      replace: str = '') -> tuple[str, str, str]:
+        """A shared card downloaded (publishing/sharing.py's importer): added as a new character, like Import; or
+        (`replace`: a character's id, one downloaded from that card before) its new version, in that character's
+        place (_replaced()). Its card's fingerprint then, to tell whether it's edited since."""
+        old = self._existing(replace) if replace else None
+        if old is not None:
+            said = self._replaced(old, read_card(file_name, content, languages=list(languages)))
+            return old.id, said, self.card_fingerprint(old)
         character, said = self.import_card(file_name, content, languages=languages)
+        if replace:
+            said += ' (the character it was to replace is gone: it\'s a new one)'
         return character.id, said, self.card_fingerprint(character)
+
+    def _existing(self, character_id: str) -> Character | None:
+        try:
+            return self.store.get(character_id) if self.store.exists(character_id) else None
+        except ValueError:  # (a damaged file: not replaced)
+            return None
+
+    # What a card's new version replaces in the character it was downloaded as: all the card holds
+    REPLACED = ('title', 'name', 'summary', 'description', 'scenario', 'first_messages', 'example_dialogues', 'tags',
+                'tracked', 'image', 'image_full', 'image_frame', 'shared_uuid')
+
+    def _replaced(self, character: Character, card: Card) -> str:
+        """A card's new version, in the character it was downloaded as: what the card holds (REPLACED) replaced;
+        kept, what's this computer's: its id (its conversations, its folder), its connection and prompt, the
+        lorebooks you linked. The card's lorebook: linked in place of its previous version's (one of the same
+        name: also named "Name (title)" when added), which stays in Lorebooks. What to say about it."""
+        store_pictures(card, self.store)
+        before = set(character.pictures())
+        new = card.character
+        for field in self.REPLACED:
+            setattr(character, field, getattr(new, field))
+        character.reformatted, character.reformat_offer = [], True  # (new texts: reformatting offered again)
+        said = f'Replaced "{character.title}" by its new version ({card.version} card)'
+        if card.book is not None:
+            name = card.book.name
+            book, reused = store_book(card.book, character.title, self.lore_books)
+            previous = next((ref for ref in character.lorebooks if ref.id != book.id and (
+                (current := self._lore_book(ref.id)) is not None and
+                (current.name == name or current.name.startswith(f'{name} (')))), None)
+            if previous is not None:
+                character.replace_lorebook(previous.id, book.id, book.name)
+                said += f', its lorebook "{book.name}" in place of "{previous.name}" (still in your Lorebooks)'
+            elif any(ref.id == book.id for ref in character.lorebooks):
+                said += f', with its lorebook "{book.name}" as it was'
+            else:
+                character.add_lorebook(book.id, book.name)
+                said += f', with its lorebook "{book.name}"' + (' (one you had)' if reused else '')
+        self.store.save(character)
+        for picture in before - set(character.pictures()):  # (the previous version's, if nothing else uses them)
+            self.store.release_image(picture)
+        return said + '.'
 
     async def publish(self, character: Character) -> None:
         """The card file is the one Export makes (with the card's UUID in it); the character is saved with that

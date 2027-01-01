@@ -168,6 +168,7 @@ class Fetch:
     character_id: str = ''
     message: str = ''
     languages: tuple[str, ...] = ()
+    replace: str = ''  # the character this version replaces, updated in place ('': added as another)
     task: asyncio.Task | None = field(default=None, repr=False)
 
     @property
@@ -175,9 +176,10 @@ class Fetch:
         return self.stage not in ('done', 'failed')
 
 
-# Adds a card file as a character: (file name, content, the user's languages) → (character id, what was done,
-# its card's fingerprint as added). Called on the event loop, like the app's own Import.
-Importer = Callable[[str, bytes, tuple[str, ...]], tuple[str, str, str]]
+# Adds a card file as a character: (file name, content, the user's languages, replace=the id of a character to
+# update in place instead, or '') → (character id, what was done, its card's fingerprint as added). Called on the
+# event loop, like the app's own Import.
+Importer = Callable[..., tuple[str, str, str]]
 
 
 class Sharing:
@@ -1042,14 +1044,15 @@ class Sharing:
 
     # --- downloading cards --------------------------------------------------------------------------
 
-    def download(self, publisher: str, uuid: str, *, languages: Iterable[str] = ()) -> Fetch:
-        """Download a card (its latest version) and add it as a new character, in the background."""
+    def download(self, publisher: str, uuid: str, *, languages: Iterable[str] = (), replace: str = '') -> Fetch:
+        """Download a card (its latest version) and add it as a new character, in the background; or, `replace`
+        (a character's id: one downloaded from it before), update that character in place with it."""
         fetch = self.fetches.get((publisher, uuid))
         if fetch is not None and fetch.running:
             return fetch
         if self.importer is None:
             raise SharingError('Cards can\'t be added as characters here.')
-        fetch = Fetch(publisher, uuid, languages=tuple(languages))
+        fetch = Fetch(publisher, uuid, languages=tuple(languages), replace=replace)
         fetch.task = asyncio.create_task(self._download(fetch))
         self.fetches[(publisher, uuid)] = fetch
         return fetch
@@ -1093,7 +1096,8 @@ class Sharing:
                 await asyncio.to_thread(got.unlink, missing_ok=True)
             raise
         try:
-            character_id, message, fingerprint = self.importer(c.file_name, content, fetch.languages)
+            character_id, message, fingerprint = self.importer(c.file_name, content, fetch.languages,
+                                                               replace=fetch.replace)
         except Exception as e:  # noqa: BLE001 (cards.CardError: not a card this app reads; or the disk)
             if got is not None:
                 await asyncio.to_thread(got.unlink, missing_ok=True)
@@ -1101,6 +1105,8 @@ class Sharing:
         await self.call(self.store.record_download, Download(
             publisher=fetch.publisher, uuid=c.uuid, sha256=c.sha256, file_name=c.file_name, infohash=c.infohash,
             character_id=character_id, fingerprint=fingerprint, downloaded_at=int(time.time())))
+        if fetch.replace and character_id == fetch.replace:  # (the version it had: no longer its)
+            await self.call(self.store.forget_downloads, fetch.publisher, c.uuid, character_id, but=c.sha256)
         if self.share_downloads:
             async with self._files_lock:
                 if got is not None:

@@ -11,8 +11,9 @@ Settings › Sharing (its technical part).
                                  characters as their catalog comes (downloaded in the background); following them,
                                  their link, blocking them
     /creator/{key}/{uuid}        one character: its picture, summary, details. Someone else's: adding it to your
-                                 characters (downloading it), a newer version. Yours: how its file is shared,
-                                 withdrawing it
+                                 characters (downloading it); a newer version: replacing the one you have by it
+                                 (in place: asked first if you edited it), or keeping both. Yours: how its file
+                                 is shared, withdrawing it
     /publications                My publications: your creator name and about text, your key, your link, where your
                                  catalog stands; Publish a character; the characters you published
     /blocked                     the creators you blocked (from the filters)
@@ -66,8 +67,8 @@ from ..publishing.nostr import to_npub
 from ..publishing.seeder import DEFAULT_PORT, ROUTER_WAIT, NetworkStatus, TorrentStatus
 from ..publishing.sharing import (DEFAULT_RELAYS, RETRY_AFTER, CatalogGet, NoCatalogFound, PublicationDraft, Published,
                                   Sharing, SharingError, torrent_problem)
-from ..publishing.store import (CardQuery, CardRow, CatalogInfo, Delivery, Filters, PublisherQuery, PublisherRow,
-                                normalize_relay_url)
+from ..publishing.store import (CardQuery, CardRow, CatalogInfo, Delivery, Download, Filters, PublisherQuery,
+                                PublisherRow, normalize_relay_url)
 from ..settings import MAX_HIDDEN, Settings, SettingsStore
 from .form import Form, keep_typed
 from .list_view import plural
@@ -1323,9 +1324,12 @@ class SharingSection:
                             ui.icon(icon, size='1.3em', color='negative' if icon == 'error_outline' else 'primary')
                             ui.label(text if icon != 'cloud_off' else 'Its file isn\'t shared from this computer '
                                      '(Settings › Sharing).').classes('break-words')
+                if newer and character is not None:  # (replace the one you have, or keep both: you choose)
+                    self._new_version_menu(character, record, add)
+                    return
                 label = 'Download the new version' if newer else 'Add it again' if record else 'Add to my characters'
-                ui.button(label, icon='download', on_click=add).props('flat dense' if record and not newer else '') \
-                    .mark('card-add')
+                ui.button(label, icon='download', on_click=lambda: add()) \
+                    .props('flat dense' if record and not newer else '').mark('card-add')
                 if record is None:
                     ui.label('Its file comes from those who share it (BitTorrent), and is checked: it must be the one '
                              'its catalog lists. Then it\'s a new character of yours. Those it comes from see this '
@@ -1334,12 +1338,13 @@ class SharingSection:
                     ui.label('Added again, it\'s a new character: the one you have stays as it is.') \
                         .classes('text-sm muted')
 
-        async def add() -> None:
+        async def add(replace: str = '') -> None:
             try:
-                sharing.download(row.publisher, e.uuid, languages=browser_languages())
+                sharing.download(row.publisher, e.uuid, languages=browser_languages(), replace=replace)
             except SharingError as error:
                 ui.notify(str(error), type='negative')
                 return
+            shown['asked'] = True  # (what was done: said once it's done)
             await look()
             body.refresh()
 
@@ -1347,10 +1352,54 @@ class SharingSection:
         body()
 
         async def tick() -> None:
-            if _fetch_key(sharing.fetches.get(place)) != shown['key']:
+            fetch = sharing.fetches.get(place)
+            if _fetch_key(fetch) != shown['key']:
                 await look()
                 body.refresh()
+            if shown.get('asked') and fetch is not None and fetch.stage == 'done':
+                shown['asked'] = False
+                ui.notify(fetch.message or 'Done.', type='positive', multi_line=True)  # ("Replaced ... by ...")
         ui.timer(0.5, tick)
+
+    def _new_version_menu(self, character: Character, record: Download,
+                          add: Callable[[str], Awaitable[None]]) -> None:
+        """A newer version of a card you downloaded: Download the new version ▾, to choose. Replace the character
+        you have by it (its conversations go on with it; asked first if you edited it since, as your changes would
+        go), or keep both (it's added as another character)."""
+        edited = self._edited_since(character, record)
+
+        async def replace() -> None:
+            if edited is not False and not await confirm(
+                    f'Replace "{character.title}"?',
+                    'It\'s replaced by the new version; its conversations go on with it. The version you have can\'t '
+                    'be downloaded again: catalogs keep only the latest.', 'Replace',
+                    warning='You edited it since you downloaded it: your changes will be lost.' if edited else
+                            'If you edited it since you downloaded it, your changes will be lost.'):
+                return
+            await add(character.id)
+
+        with ui.dropdown_button('Download the new version', icon='download', auto_close=True) \
+                .props('no-caps').mark('card-add'):
+            with ui.item(on_click=replace).mark('card-replace'), ui.item_section():
+                ui.item_label(f'Replace "{character.title}"')
+                if edited:
+                    ui.item_label('You edited it: your changes will be lost.').props('caption') \
+                        .classes('text-negative')
+                else:
+                    ui.item_label('Its conversations go on with the new version.').props('caption')
+            with ui.item(on_click=lambda: add('')).mark('card-keep-both'), ui.item_section():
+                ui.item_label('Keep both')
+                ui.item_label('Added as another character: this one stays as it is.').props('caption')
+
+    def _edited_since(self, character: Character, record: Download) -> bool | None:
+        """Whether a downloaded character was edited since (None: can't be told: downloaded before this was
+        kept, or its card can't be made)."""
+        if not record.fingerprint or self.card_fingerprint is None:
+            return None
+        try:
+            return self.card_fingerprint(character) != record.fingerprint
+        except Exception:  # noqa: BLE001 (a damaged lorebook...: can't tell)
+            return None
 
     def _character(self, character_id: str) -> Character | None:
         if self.characters is None or not character_id:

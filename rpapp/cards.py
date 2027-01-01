@@ -229,21 +229,27 @@ def save_card(card: Card, characters: CharacterStore, lore_books: JsonStore[Lore
     store_pictures(card, characters)
     imported = Imported(character)
     if card.book is not None:
-        book = card.book
-        books = lore_books.list()
-        same = next((b for b in books if b.name == book.name and same_book(b, book)), None)
-        if same is not None:
-            imported.book, imported.book_reused = same, True
-        else:
-            names = {b.name for b in books}
-            if book.name in names:
-                base = f'{book.name} ({character.title})'
-                book.name = next(n for n in (base, *(f'{base} {i}' for i in range(2, 1000))) if n not in names)
-            lore_books.save(book)
-            imported.book = book
+        imported.book, imported.book_reused = store_book(card.book, character.title, lore_books)
         character.add_lorebook(imported.book.id, imported.book.name)
     characters.save(character)
     return imported
+
+
+def store_book(book: LoreBook, title: str, lore_books: JsonStore[LoreBook]) -> tuple[LoreBook, bool]:
+    """A card's lorebook, saved: (the book, whether it's one you had). One with the same name and entries as yours
+    isn't added twice (nor as one added before under a name of this kind: "Name (…)"); one with the same name but
+    other entries is added as "Name (the character's title)"."""
+    books = lore_books.list()
+    same = next((b for b in books if (b.name == book.name or b.name.startswith(f'{book.name} ('))
+                 and same_book(b, book)), None)
+    if same is not None:
+        return same, True
+    names = {b.name for b in books}
+    if book.name in names:
+        base = f'{book.name} ({title})'
+        book.name = next(n for n in (base, *(f'{base} {i}' for i in range(2, 1000))) if n not in names)
+    lore_books.save(book)
+    return book, False
 
 
 def store_pictures(card: Card, characters: CharacterStore) -> None:
