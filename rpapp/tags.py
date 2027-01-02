@@ -67,6 +67,17 @@ def _by_key() -> dict[str, KnownTag]:
     return {tag_key(t.tag): t for c in categories() for t in c.tags}
 
 
+def kind_of(tag: str) -> str:
+    """Which of a character's tag fields a tag belongs in (characters.py): 'gender' or 'pov' (the app's own tags of
+    those categories), 'original', or '' (the others: franchises, names, any other)."""
+    k = known(tag)
+    if k is None:
+        return ''
+    if tag_key(k.tag) == tag_key('original'):
+        return 'original'
+    return next((c.id for c in categories() if c.id in ('gender', 'pov') and k in c.tags), '')
+
+
 def known(tag: str) -> KnownTag | None:
     """The app's own tag this one is (but for its spelling), if it's one."""
     return _by_key().get(tag_key(tag))

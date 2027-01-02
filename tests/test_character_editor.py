@@ -2,6 +2,7 @@
 (written, or as it shows, with its own pictures), and the warning when its card is too big to be published."""
 import asyncio
 import io
+import json
 
 import pytest
 from nicegui import ui
@@ -115,6 +116,48 @@ async def test_tags(page):
     tags.set_value(['dark-fantasy', 'slow-burn', 'Steampunk, Heist'])  # (typed at once, with a comma)
     await until(lambda: store.load(sera.id).tags == ['dark-fantasy', 'slow-burn', 'steampunk', 'heist'])
     assert tags.value == ['dark-fantasy', 'slow-burn', 'steampunk', 'heist']
+
+
+async def test_tags_by_kind_in_identity(page):
+    """Its tags asked by kind, in Identity (as the Publish popup asks them): each kept where it's put; an app's
+    own gender or POV tag typed among the others goes to its toggle; the card's preview shows them all."""
+    user, store, sera, _ = page
+    await user.open(f'/characters/{sera.id}/edit')
+    await user.should_see(marker='character-tag-rows')
+    identity = next(e for e in user.client.layout.descendants() if 'card-identity' in e.classes)
+    assert any('character-tag-rows' in e._markers for e in identity.descendants())
+    one(user, 'character-tag-female').selected = True
+    one(user, 'character-franchise').set_value(['Call of Duty'])
+    one(user, 'character-character-name').set_value(['Simon Ghost Riley'])
+    one(user, 'character-tags').set_value(['angst', 'female-pov'])  # (an app's POV tag: to its toggle)
+    await until(lambda: one(user, 'character-tag-female-pov').selected)
+    await until(lambda: store.load(sera.id).tags == ['angst'])
+    saved = store.load(sera.id)
+    assert (saved.gender, saved.pov, saved.franchise, saved.character_names) == \
+        (['female'], ['female-pov'], ['call-of-duty'], ['simon-ghost-riley'])
+    assert saved.all_tags() == ['call-of-duty', 'simon-ghost-riley', 'female', 'female-pov', 'angst']
+    assert one(user, 'character-tags').value == ['angst'] and one(user, 'character-franchise').value == ['call-of-duty']
+
+    one(user, 'character-tag-original').selected = True  # (from no franchise: it goes)
+    await until(lambda: store.load(sera.id).original and store.load(sera.id).franchise == [])
+    assert one(user, 'character-franchise').value == []
+
+
+async def test_old_tags_sorted_by_kind(tmp_path):
+    """A character saved before its tags were asked by kind: the app's own gender and POV tags, and `original`,
+    found among them, where they belong."""
+    store = CharacterStore(tmp_path)
+    old = new_character('Hale')
+    store.save(old)
+    path = next(tmp_path.rglob(f'{old.id}.json'))
+    data = json.loads(path.read_text(encoding='utf-8'))
+    for kind in ('gender', 'pov', 'franchise', 'original', 'character_names'):
+        data.pop(kind, None)
+    data['tags'] = ['Male', 'mystery', 'any-pov', 'original', 'victorian']
+    path.write_text(json.dumps(data), encoding='utf-8')
+    hale = store.load(old.id)
+    assert (hale.gender, hale.pov, hale.original, hale.tags) == (['male'], ['any-pov'], True, ['mystery', 'victorian'])
+    assert hale.all_tags() == ['original', 'male', 'any-pov', 'mystery', 'victorian']
 
 
 async def test_the_search_looks_in_summaries_and_tags(tmp_path):

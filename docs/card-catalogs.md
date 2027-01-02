@@ -268,6 +268,11 @@ and hide cards. Reality Later ships one: [`rpapp/tags.json`](../rpapp/tags.json)
 (gender, POV, genre, setting, tropes, content warnings), each with a one-line hint. An app may offer them as
 tags are typed, and show their hints; the format doesn't require them.
 
+**Order.** A card's tags are kept in the order given, and apps show the first few where cards are listed: the
+most telling first. Reality Later asks them by kind and writes them in this order: the franchise the character
+is from (or `original`, from none), the character's name, its gender, the POV it's written for, then the
+others.
+
 
 ## catalog.sig
 

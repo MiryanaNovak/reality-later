@@ -11,7 +11,7 @@ from nicegui.testing import user_simulation
 from PIL import Image, PngImagePlugin
 
 from rpapp.cards import CardError, convert_book, plain_text, read_card, save_card, split_examples
-from rpapp.characters import CharacterStore
+from rpapp.characters import CharacterStore, new_character
 from rpapp.lorebooks import lore_book_store, new_lore_book
 from rpapp.ui.app import build_root
 
@@ -482,3 +482,20 @@ def test_a_new_version_replaces_the_character_in_place(tmp_path):
     store.delete(made)
     other, said, _ = section.import_shared('seraphina.png', second, ('en',), replace=made)
     assert other != made and 'it\'s a new one' in said
+
+
+def test_tags_by_kind_in_a_card():
+    """A card holds a character's tags as one list (other apps read it so), and this app's extension which went
+    where; a card from elsewhere: the app's own gender and POV tags, and `original`, sorted by what they are."""
+    from rpapp.cards import card_data
+    ghost = new_character('Ghost')
+    ghost.franchise, ghost.character_names = ['call-of-duty'], ['simon-ghost-riley']
+    ghost.gender, ghost.pov, ghost.tags = ['male'], ['female-pov'], ['angst']
+    data = card_data(ghost)
+    assert data['data']['tags'] == ['call-of-duty', 'simon-ghost-riley', 'male', 'female-pov', 'angst']
+    back = read_card('ghost.json', as_json(data)).character
+    assert (back.franchise, back.character_names, back.gender, back.pov, back.tags) == \
+        (['call-of-duty'], ['simon-ghost-riley'], ['male'], ['female-pov'], ['angst'])
+    elsewhere = read_card('x.json', as_json(v2(tags=['Female', 'original', 'Dark Fantasy', 'any pov']))).character
+    assert (elsewhere.gender, elsewhere.pov, elsewhere.original, elsewhere.tags) == \
+        (['female'], ['any-pov'], True, ['dark-fantasy'])

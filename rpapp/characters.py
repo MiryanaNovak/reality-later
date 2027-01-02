@@ -27,6 +27,7 @@ description starts empty).
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -36,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .descriptions import pictures_in
 from .fields import StateField
 from .profiles import Profile, ProfileStore
-from .publishing.catalog_format import normalize_tags
+from .publishing.catalog_format import normalize_tags, tag_key
 from .settings import ConnectionRef, PromptChoice
 
 
@@ -54,7 +55,16 @@ class Character(Profile):
     # For people only: on its card in the list, and in its catalog entry when it's published (descriptions.py).
     # The description (Profile's) is the long one.
     summary: str = ''
-    tags: list[str] = Field(default_factory=list)  # as shared cards have them: lowercase, 20 at most
+    # Its tags, as asked (docs/card-catalogs.md, Card tags; ui/tag_rows.py): its gender and the POV it's written
+    # for (the app's own tags of those kinds: tags.json), its franchise, or `original` (from none), the
+    # characters it is (their names), then any other. Written as shared cards write tags (lowercase, dashes).
+    # A card, a catalog: them all as one list (all_tags()); this app's own cards say which went where.
+    gender: list[str] = Field(default_factory=list)
+    pov: list[str] = Field(default_factory=list)
+    franchise: list[str] = Field(default_factory=list)
+    original: bool = False
+    character_names: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
     scenario: str = ''
     first_messages: list[str] = Field(default_factory=lambda: [''], min_length=1)
     # Each one a few lines like "{{user}}: ..." / "{{char}}: ...". Sent as examples of style, not as
@@ -86,15 +96,63 @@ class Character(Profile):
             data = {**data, 'summary': data.get('description') or '', 'description': '', 'format_version': 2}
         return data
 
-    @field_validator('tags')
+    @field_validator('tags', 'gender', 'pov', 'franchise', 'character_names')
     @classmethod
     def _normalized(cls, tags: list[str]) -> list[str]:
         return list(normalize_tags(tags))
+
+    @model_validator(mode='after')
+    def _sorted(self) -> Character:
+        """Saved before they were asked by kind (or imported from a card that says nothing of it): the app's own
+        gender and POV tags, and `original`, where they belong (sort_tags())."""
+        self.sort_tags()
+        return self
+
+    def sort_tags(self) -> None:
+        """The app's own gender and POV tags, and `original`, moved from the other tags (and from franchise and
+        names, where they don't belong either) to their fields (tags.kind_of()). (Written straight into the
+        model: assigning would validate it again, and so call this again.)"""
+        from .tags import kind_of
+        fields = {attr: list(getattr(self, attr)) for attr in ('gender', 'pov', 'franchise', 'character_names',
+                                                                'tags')}
+        original = self.original
+        for attr in ('tags', 'franchise', 'character_names'):
+            kept = []
+            for tag in fields[attr]:
+                kind = kind_of(tag)
+                if kind == 'original':
+                    original = True
+                elif kind:
+                    if tag_key(tag) not in {tag_key(t) for t in fields[kind]}:
+                        fields[kind].append(tag)
+                else:
+                    kept.append(tag)
+            fields[attr] = kept
+        if fields['franchise']:  # (from a franchise, or from none: not both)
+            original = False
+        self.__dict__.update(fields, original=original)
+
+    def all_tags(self) -> list[str]:
+        """Its tags as one list (a card's, a catalog's): ordered_tags()."""
+        return ordered_tags(self.franchise, self.original, self.character_names, self.gender, self.pov, self.tags)
 
     def pictures(self) -> set[str]:
         """Its picture's files, and those its description and its greetings show."""
         return super().pictures() | pictures_in(self.description) | \
             {name for g in self.first_messages for name in pictures_in(g)}
+
+
+def ordered_tags(franchise: Iterable[str], original: bool, names: Iterable[str], gender: Iterable[str],
+                 pov: Iterable[str], others: Iterable[str]) -> list[str]:
+    """A character's tags as one list (a card's, a catalog's), the telling ones first (a card shows the first
+    five): its franchise (or `original`), the characters it is, its gender, its POV, then the others."""
+    seen: set[str] = set()
+    out = []
+    for tag in (*franchise, *(['original'] if original else []), *names, *gender, *pov, *others):
+        if tag_key(tag) not in seen:
+            seen.add(tag_key(tag))
+            out.append(tag)
+    return out
 
 
 def new_character(title: str) -> Character:

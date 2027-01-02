@@ -87,7 +87,7 @@ from .characters import Character, CharacterStore, new_character
 from .descriptions import MAX_SUMMARY_BYTES, clip, first_sentence, inlined_pictures, with_stored_pictures
 from .fields import from_card, to_card
 from .lorebooks import AT_DEPTH, LoreBook, LoreEntry, new_lore_book
-from .publishing.catalog_format import normalize_tags
+from .publishing.catalog_format import normalize_tags, tag_key
 from .storage import JsonStore
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
@@ -95,7 +95,12 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # The most a card may unpack to. Compressed data can be made to unpack to gigabytes (a "zip
 # bomb"): it's read up to these sizes only, and refused beyond.
 SHARED_EXTENSION = 'reality_later'  # data.extensions.reality_later: {"card_uuid": its UUID as a shared card,
-                                    # "summary": its summary, "tracked": the fields its memory keeps}
+                                    # "summary": its summary, "tracked": the fields its memory keeps,
+                                    # "tag_fields": which of its tags went where (TAG_FIELDS)}
+# A character's tags, as asked (characters.py): a card's `tags` holds them all (as other apps read them), and this
+# app's own extension which went where: {"gender": [...], "pov": [...], "franchise": [...], "original": bool,
+# "character_names": [...]} (the others: the rest of `tags`).
+TAG_FIELDS = ('gender', 'pov', 'franchise', 'character_names')
 SHARED_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')  # (any version)
 # What a card file may unpack to: as much as a shared card's file may be (publishing/catalog_format.py's
 # MAX_FILE_BYTES, 100 MiB), so that any card within the format is one this app reads.
@@ -233,6 +238,23 @@ def save_card(card: Card, characters: CharacterStore, lore_books: JsonStore[Lore
         character.add_lorebook(imported.book.id, imported.book.name)
     characters.save(character)
     return imported
+
+
+def _sort_tags(character: Character, said: Any) -> None:
+    """A card's tags (all in `character.tags` as read) to the character's fields: as this app's own extension says
+    (`said`: TAG_FIELDS), the others left in `tags`; else the app's own gender and POV tags, and `original`, where
+    they belong (Character.sort_tags(): what else is a franchise or a name, a card from elsewhere doesn't say)."""
+    if isinstance(said, dict):
+        placed = set()
+        for field in TAG_FIELDS:
+            tags = [t for t in said.get(field) or [] if isinstance(t, str)] if isinstance(said.get(field), list) else []
+            setattr(character, field, tags)
+            placed |= {tag_key(t) for t in getattr(character, field)}
+        character.original = said.get('original') is True
+        if character.original:
+            placed.add(tag_key('original'))
+        character.tags = [t for t in character.tags if tag_key(t) not in placed]
+    character.sort_tags()
 
 
 def store_book(book: LoreBook, title: str, lore_books: JsonStore[LoreBook]) -> tuple[LoreBook, bool]:
@@ -456,6 +478,7 @@ def _to_app(fields: dict, version: str, picture: bytes | None, fallback_name: st
     else:
         character.summary = first_sentence(notes)
     character.tracked = from_card(shared.get('tracked')) if isinstance(shared, dict) else []
+    _sort_tags(character, shared.get('tag_fields') if isinstance(shared, dict) else None)
 
     book = None
     raw_book = fields.get('character_book')
@@ -622,6 +645,9 @@ def card_data(character: Character, books: list[LoreBook] = (), *,
         shared['card_uuid'] = character.shared_uuid
     if tracked := to_card(character.tracked):
         shared['tracked'] = tracked
+    if fields := {**{f: list(getattr(character, f)) for f in TAG_FIELDS if getattr(character, f)},
+                  **({'original': True} if character.original else {})}:
+        shared['tag_fields'] = fields
     data = {
         'name': character.name.strip() or character.title,
         'description': character.scenario.strip(),
@@ -633,7 +659,7 @@ def card_data(character: Character, books: list[LoreBook] = (), *,
         'system_prompt': '',
         'post_history_instructions': '',
         'alternate_greetings': greetings[1:],
-        'tags': list(character.tags),
+        'tags': character.all_tags(),
         'creator': '',
         'character_version': '',
         'extensions': {SHARED_EXTENSION: shared},

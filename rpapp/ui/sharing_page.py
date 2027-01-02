@@ -58,7 +58,6 @@ from fastapi.responses import FileResponse
 from nicegui import app, ui
 
 from ..cards import SafeguardError, check_shared_card, megabytes, png_text_chunks
-from .. import tags as known_tags
 from ..publishing import catalog_format as cf
 from ..publishing import runtime_problem, sentence
 from ..publishing.catalog_format import CardEntry, Rejected, tag_key
@@ -76,6 +75,7 @@ from .sharing_cards import (ADDED, DOWNLOADING, NEWER, NOT_ADDED, YOURS, Charact
                             creator_card, tag_chips)
 from .tags_field import TagsField
 from .folders_page import choose_in_folders
+from .tag_rows import TagRows, TagValues
 from .widgets import (Dialog, browser_languages, confirm, current_path, file_picker, not_found, page_bar, panel,
     rebuild_page, time_ago)
 
@@ -1727,97 +1727,6 @@ class SharingSection:
 
     # --- on a character's page --------------------------------------------------------------------
 
-    async def _card_tags(self, initial: list[str], texts: Callable[[], tuple[str, str]], *,
-                         watch: Iterable[ui.element] = ()) -> TagsField:
-        """The tags of a card to publish, asked by category, none required: its gender and POV (the app's own
-        tags, a tap each), its franchise (or `original`) and the character's name (typed, the tags of
-        the catalogs here offered), the tags its name and summary mention (`texts`, again when those in `watch`
-        are left), then all its tags, in the field returned. The rows only add to that field (and take away:
-        a tap again), so a card's tags stay one list, as its catalog holds them."""
-        known = await self.local_tags()
-        initial_keys = {cf.tag_key(t) for t in initial}
-        toggles: dict[str, ui.chip] = {}
-
-        def paint(chip: ui.chip) -> None:  # (filled when chosen: Quasar's own outline wins over any style)
-            if chip.selected:
-                chip.props(remove='outline').props('text-color=white')
-            else:
-                chip.props(remove='text-color').props('outline')
-
-        async def changed(_: list[str]) -> None:
-            for tag, chip in toggles.items():
-                if chip.selected != main.has(tag):
-                    chip.selected = main.has(tag)
-                    paint(chip)
-            offered.refresh()
-
-        def toggled(chip: ui.chip, tag: str) -> None:
-            paint(chip)
-            if chip.selected and not main.has(tag):
-                main.add(tag)
-            elif not chip.selected and main.has(tag):
-                main.remove(tag)
-
-        def toggle(tag: str, label: str, about: str) -> None:
-            chip = ui.chip(label, selectable=True, selected=cf.tag_key(tag) in initial_keys,
-                           on_selection_change=lambda e, t=tag: toggled(e.sender, t)) \
-                .props('dense').classes('tag-toggle').mark(f'publish-tag-{tag}')
-            paint(chip)
-            if about:
-                chip.tooltip(about)
-            toggles[tag] = chip
-
-        def adder(label: str, marker: str, hint: str) -> TagsField:
-            async def moved(tags: list[str]) -> None:
-                if tags:
-                    for tag in tags:
-                        main.add(tag)
-                    field.set_value([])
-            field = TagsField(label, local=lambda: known, on_change=moved, marker=marker, hint=hint,
-                              taken=lambda: main.value)
-            return field
-
-        with ui.column().classes('w-full gap-2 publish-tags').mark('publish-tag-rows'):
-            ui.label('Tags').classes('text-sm muted')
-            ui.label('They let people find your character, and hide it when it isn\'t for them. None is required: '
-                     'add those that fit.').classes('text-sm muted -mt-2')
-            for category_id in ('gender', 'pov'):
-                category = known_tags.category(category_id)
-                with ui.row().classes('w-full items-start no-wrap gap-2').mark(f'publish-tags-{category_id}'):
-                    ui.label(category.name).classes('tag-row-name pt-1')
-                    with ui.row().classes('gap-1 min-w-0'):
-                        for k in category.tags:
-                            toggle(k.tag, k.tag, k.hint)
-            adder('Franchise', 'publish-franchise', 'Game, show or book it is from (e.g. call-of-duty)')
-            with ui.row().classes('w-full items-center gap-2 -mt-1'):
-                original = known_tags.known('original')
-                toggle('original', 'original', original.hint if original else '')
-                ui.label('if it\'s not from any franchise').classes('text-sm muted')
-            adder('Character', 'publish-character-name', 'Name of the character (e.g. simon-ghost-riley)')
-
-            @ui.refreshable
-            def offered() -> None:
-                found = known_tags.in_text(*texts(), local=known, taken=main.value)
-                if not found:
-                    return
-                with ui.row().classes('w-full items-center gap-1').mark('publish-tags-offered'):
-                    ui.label('Its name and summary mention:').classes('text-sm muted mr-1')
-                    for s in found:
-                        chip = ui.chip(s.tag, icon='add', on_click=lambda t=s.tag: main.add(t)) \
-                            .props('dense outline clickable').mark(f'publish-offered-{s.tag}')
-                        if s.hint:
-                            chip.tooltip(s.hint)
-
-            offered_here = ui.element('div').classes('w-full')
-            main = TagsField('All its tags', initial, local=lambda: known, on_change=changed, marker='publish-tags',
-                             hint=f'Enter after each, or commas between them: {cf.MAX_CARD_TAGS} at most. The '
-                                  f'character\'s tags too.')
-            with offered_here:
-                offered()
-        for element in watch:
-            element.on('blur', offered.refresh)
-        return main
-
     async def character_note(self, character: Character, *, fingerprint: Callable[[Character], str] | None = None,
                              export: Callable[[Character], bytes] | None = None,
                              publish: Callable[[], object] | None = None) -> None:
@@ -2188,10 +2097,14 @@ class SharingSection:
             ui.label('What people read before downloading it: the character\'s summary (changed here, it\'s changed '
                      'there too). Its first line shows on its card; the rest on its page.') \
                 .classes('text-sm muted -mt-3')
-            tags = await self._card_tags(list(character.tags) or (list(last.tags) if last else []),
-                                         lambda: (fields['name'].value or '', fields['description'].value or ''),
-                                         watch=(fields['name'], fields['description']))
-            fields['tags'] = tags.chips
+            values = TagValues.of(character)
+            if not values.all() and last is not None:  # (none: the last version's, each where it belongs)
+                sorted_out = character.model_copy()
+                sorted_out.tags = list(last.tags)
+                values = TagValues.of(sorted_out)
+            fields['tags'] = TagRows(values, prefix='publish', local=self.local_tags,
+                                     texts=lambda: (fields['name'].value or '', fields['description'].value or ''),
+                                     watch=(fields['name'], fields['description']))
             with ui.row().classes('w-full items-center gap-x-6 gap-y-1'):
                 with ui.column().classes('gap-0'):
                     ui.label('Rated').classes('text-sm muted')
@@ -2272,18 +2185,19 @@ class SharingSection:
                 return failed('Say which language it\'s in.')
             draft = PublicationDraft(publisher_name=publisher, card_name=name,
                                      card_description=fields['description'].value or '',
-                                     card_tags=tuple(fields['tags'].value or ()), content_rating=rating,
+                                     card_tags=tuple(fields['tags'].values.all()), content_rating=rating,
                                      language=fields['language'].value)
-            before = (character.shared_uuid, character.summary, list(character.tags))
+            before = (character.shared_uuid, character.summary, TagValues.of(character))
 
             def undo() -> None:
-                character.shared_uuid, character.summary, character.tags = before
+                character.shared_uuid, character.summary = before[:2]
+                before[2].put(character)
 
             if not character.shared_uuid:  # (in the card file too: publishing it again makes a new version)
                 import uuid
                 character.shared_uuid = str(uuid.uuid4())
             character.summary = cf.tidy(draft.card_description).strip()
-            character.tags = list(cf.normalize_tags(draft.card_tags))
+            fields['tags'].values.put(character)  # (as asked here: each where it was put, in the card file too)
             fields['button'].props('loading')
             try:
                 content = await asyncio.to_thread(export, character)
@@ -2307,7 +2221,7 @@ class SharingSection:
                 return failed(f'It couldn\'t be published: {e}')
             finally:
                 fields['button'].props(remove='loading')
-            if (character.shared_uuid, character.summary, list(character.tags)) != before:
+            if (character.shared_uuid, character.summary, TagValues.of(character)) != before:
                 save(character)
             try:
                 current = self.settings.load()

@@ -51,13 +51,13 @@ from ..descriptions import (MAX_SUMMARY_BYTES, PICTURE_SPAN, card_line, has_pict
 from ..folders import FolderStore
 from ..lorebooks import LoreBook
 from ..personas import Persona
-from ..publishing.catalog_format import MAX_CARD_TAGS, MAX_FILE_BYTES, normalize_tags
+from ..publishing.catalog_format import MAX_FILE_BYTES, normalize_tags
 from ..reformat import KINDS, Kind, default_rules, to_reformat
 from ..safe_html import description_html
 from ..storage import JsonStore
 from .collection_page import safe_file_name
-from .form import Form, merged_values, text_stats
-from .tags_field import TagsField
+from .form import Form, text_stats
+from .tag_rows import TagRows, TagValues
 from .list_view import Action, Link, Row, initials, plural, render_card
 from .opened import Chosen
 from .sharing_cards import NOT_ADDED, TagActions, character_card
@@ -222,7 +222,8 @@ class CharactersSection(ProfileSection[Character]):
 
     # What a card's new version replaces in the character it was downloaded as: all the card holds
     REPLACED = ('title', 'name', 'summary', 'description', 'scenario', 'first_messages', 'example_dialogues', 'tags',
-                'tracked', 'image', 'image_full', 'image_frame', 'shared_uuid')
+                'gender', 'pov', 'franchise', 'original', 'character_names', 'tracked', 'image', 'image_full',
+                'image_frame', 'shared_uuid')
 
     def _replaced(self, character: Character, card: Card) -> str:
         """A card's new version, in the character it was downloaded as: what the card holds (REPLACED) replaced;
@@ -314,7 +315,7 @@ class CharactersSection(ProfileSection[Character]):
     # -- the editor ----------------------------------------------------------------------
 
     def search_text(self, character: Character) -> str:
-        return ' '.join((character.title, character.name, character.summary, *character.tags))
+        return ' '.join((character.title, character.name, character.summary, *character.all_tags()))
 
     # -- its page: to look at it ------------------------------------------------------------------------------
 
@@ -350,9 +351,9 @@ class CharactersSection(ProfileSection[Character]):
                     ui.label(initials(character.title)).classes('grid-card-initials')
             with ui.column().classes('gap-2 min-w-0'):
                 ui.label(character.title or 'Untitled').classes('character-title').mark('character-title')
-                if character.tags:
+                if tags := character.all_tags():
                     with ui.row().classes('gap-1').mark('character-tags'):
-                        for tag in character.tags:
+                        for tag in tags:
                             ui.label(tag).classes('tag-chip')
                 if character.summary.strip():
                     ui.label(character.summary.strip()).classes('character-summary').mark('character-summary')
@@ -488,7 +489,7 @@ class CharactersSection(ProfileSection[Character]):
                     character_card(
                         key='preview', title=character.title or 'Untitled',
                         picture=self.image_url(character.image) if self.store.images.path(character.image) else '',
-                        summary=character.summary, tags=normalize_tags(character.tags), state=NOT_ADDED,
+                        summary=character.summary, tags=normalize_tags(character.all_tags()), state=NOT_ADDED,
                         actions=TagActions(search=lambda _: None, block=lambda _: None), on_open=lambda: None,
                         creator=(sharing.creator_name() or 'Your creator name', lambda: None))
                 else:
@@ -508,15 +509,17 @@ class CharactersSection(ProfileSection[Character]):
         return lambda: quiet.update(changed=time.monotonic())
 
     def identity_fields(self, character: Character, form: Form) -> None:
-        def put(values: list[str] | None) -> None:
-            character.tags = merged_values([], values or [], ',')  # ("fantasy, elf": two, whichever event first)
+        """After the title and name: its summary, then its tags by kind (tag_rows.py: as the Publish popup asks
+        them), not sent to the AI, in its card."""
+        def put(values: TagValues) -> None:
+            values.put(character)
+            if form.on_change is not None:
+                form.on_change()
 
         self._summary_editor(character, form)
         local = self.sharing.local_tags if self.sharing is not None else None
-        field = TagsField('Tags', character.tags, local=local, marker='character-tags',
-                          hint=f'Not sent to the AI (they go in its card, though): Enter after each, or commas '
-                               f'between them. {MAX_CARD_TAGS} at most, e.g. fantasy, romance, slow-burn.')
-        form.bind(field.chips, get=lambda: list(character.tags), set=put)
+        TagRows(TagValues.of(character), prefix='character', local=local, on_change=put,
+                texts=lambda: (character.title, character.summary))
 
     def panels(self, character: Character, form: Form) -> None:
         with self.part('description', 'Description', short='As long as you like, with formatting and pictures',

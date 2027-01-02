@@ -250,8 +250,9 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
 
 
 async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
-    """Gender and POV a tap each, a franchise typed (a tag of the catalogs here offered, even mistyped), the tags
-    its summary mentions, Original character: all add to its one list of tags, which the taps follow."""
+    """Gender and POV a tap each, a franchise typed (a tag of the catalogs here offered, even mistyped), a name,
+    the tags its summary mentions, `original` (or a franchise: not both): each stays where it's put; the card
+    holds them all, the character each in its field."""
     store, character = aria(tmp_path)
     sharing.create_identity()
     await sharing.publish(PublicationDraft(publisher_name='Marie', card_name='Ghost', card_tags=('call-of-duty',),
@@ -260,35 +261,42 @@ async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
     await open_publishing(user, character)
     await through_the_wizard(user, make_key=False)
     await user.should_see(marker='publish-tags-gender')
-    tags = user.find(marker='publish-tags').elements.pop()
+    others = user.find(marker='publish-tags').elements.pop()
     female = user.find(marker='publish-tag-female').elements.pop()
     female.selected = True  # (a tap)
     user.find(marker='publish-tag-any-pov').elements.pop().selected = True
-    await until(lambda: tags.value == ['female', 'any-pov'])
+    await asyncio.sleep(0.1)
+    assert others.value == []  # (not among the others)
 
     franchise = user.find(marker='publish-franchise')
+    franchise_field = next(iter(franchise.elements))
     franchise.trigger('inputValue', 'calofduty')
     await user.should_see('Did you mean call-of-duty?')
     await user.should_see('1 character here')
     user.find(marker='publish-franchise-suggestion-call-of-duty').click()
-    await until(lambda: tags.value == ['female', 'any-pov', 'call-of-duty'])
-    assert franchise.elements.pop().value == []  # (moved to the card's tags)
+    await until(lambda: franchise_field.value == ['call-of-duty'])  # (it stays there)
     franchise.trigger('focusout')
     await asyncio.sleep(0.2)
-    assert tags.value == ['female', 'any-pov', 'call-of-duty']  # (nothing half-typed added with it)
+    assert franchise_field.value == ['call-of-duty']  # (nothing half-typed added with it)
+    set_value(user, 'publish-character-name', ['Aria'])
 
     set_value(user, 'publish-description', 'A bard in a dark fantasy, a slow burn.')
     user.find(marker='publish-description').trigger('blur')
     await user.should_see(marker='publish-offered-dark-fantasy')
     user.find(marker='publish-offered-dark-fantasy').click()
-    await until(lambda: 'dark-fantasy' in tags.value)
+    await until(lambda: others.value == ['dark-fantasy'])
     await user.should_not_see(marker='publish-offered-dark-fantasy')  # (taken)
 
+    set_value(user, 'publish-tags', ['dark-fantasy', 'Male'])  # (typed among the others: to its toggle)
+    male = user.find(marker='publish-tag-male').elements.pop()
+    await until(lambda: male.selected and others.value == ['dark-fantasy'])
+    male.selected = female.selected = False  # (taps again: taken away)
+
     original = user.find(marker='publish-tag-original').elements.pop()
-    original.selected = True
-    await until(lambda: 'original' in tags.value)
-    tags.set_value([t for t in tags.value if t not in ('original', 'female')])  # (taken away in the list)
-    await until(lambda: not original.selected and not female.selected)
+    original.selected = True  # (from no franchise: the franchise goes)
+    await until(lambda: franchise_field.value == [])
+    set_value(user, 'publish-franchise', ['call-of-duty'])  # (and back: `original` goes)
+    await until(lambda: not original.selected)
 
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
@@ -296,8 +304,10 @@ async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
     user.find(marker='publish-confirm').click()
     await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
     published = next(c for c in sharing.store.catalog_cards(sharing.own_key()) if c.title == 'Aria the Wanderer')
-    assert published.tags == ('any-pov', 'call-of-duty', 'dark-fantasy')
-    assert store.get(character.id).tags == ['any-pov', 'call-of-duty', 'dark-fantasy']
+    assert published.tags == ('call-of-duty', 'aria', 'any-pov', 'dark-fantasy')  # (the telling ones first)
+    saved = store.get(character.id)
+    assert (saved.franchise, saved.character_names, saved.gender, saved.pov, saved.original, saved.tags) == \
+        (['call-of-duty'], ['aria'], [], ['any-pov'], False, ['dark-fantasy'])
 
 
 async def test_another_picture(user, tmp_path, sharing, relay):
