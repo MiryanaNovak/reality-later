@@ -1,13 +1,11 @@
 """Publishing from the app's pages: the publisher key in Settings, a character's Publish dialog, and the page of
 a card of yours (rpapp/ui/sharing_page.py), with a relay of the tests' own and BitTorrent on 127.0.0.1 only."""
 import asyncio
-import hashlib
 import io
 import uuid as uuids
 
 import pytest
 from nicegui import ui
-from nicegui.elements.upload_files import SmallFileUpload
 from nicegui.testing import user_simulation
 from PIL import Image
 
@@ -16,7 +14,7 @@ pytest.importorskip('libtorrent', reason='libtorrent (sharing files) is installe
 
 from fake_relay import FakeRelay  # noqa: E402
 
-from rpapp.cards import card_data, card_png, read_card  # noqa: E402
+from rpapp.cards import read_card  # noqa: E402
 from rpapp.characters import CharacterStore, new_character  # noqa: E402
 from rpapp.folders import FolderStore  # noqa: E402
 from rpapp.publishing import catalog_format as cf  # noqa: E402
@@ -174,18 +172,24 @@ async def through_the_wizard(user, *, make_key=True):
     user.find(marker='wizard-key-next').click()
     await user.should_see(marker='wizard-sharing')
     user.find(marker='wizard-sharing-next').click()
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
 
 
 # --- publishing a character --------------------------------------------------------------------------
 
 async def test_publishing_a_character(user, tmp_path, sharing, relay):
     store, character = aria(tmp_path)
+    character.gender, character.tags = ['female'], ['fantasy', 'bard']
+    store.save(character)
     await open_publishing(user, character)
     await through_the_wizard(user)  # (the first time: what it means, the key made, how it's shared)
     await user.should_see('Step 4 of 4: Your character')
-    assert value_of(user, 'publish-name') == 'Aria the Wanderer'
-    assert value_of(user, 'publish-description') == 'A wandering bard.'
+    with user.scope(marker='publish-preview'):  # (its card, as others will see it: nothing of it edited here)
+        await user.should_see('Aria the Wanderer')
+        await user.should_see('A wandering bard.')
+        await user.should_see('Your creator name')  # (none yet)
+    for gone in ('publish-name', 'publish-description', 'publish-tags', 'publish-picture-choose'):
+        await user.should_not_see(marker=gone)
     await user.should_not_see('Everything in the card becomes public')  # (said by the wizard's first step)
 
     user.find(marker='publish-confirm').click()
@@ -199,10 +203,6 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     assert language.options['el'] == 'Greek'
     user.find(marker='publish-confirm').click()
     await user.should_see('Say which language it\'s in.')
-    set_value(user, 'publish-tags', ['Fantasy'])
-    tags = user.find(marker='publish-tags')
-    tags.trigger('inputValue', 'bard')  # (typed, without Enter: added as the field is left for Publish)
-    tags.trigger('focusout')
     set_value(user, 'publish-language', 'en')
     user.find(marker='publish-confirm').click()
 
@@ -215,11 +215,11 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
 
     saved = store.get(character.id)
     assert saved.shared_uuid  # (given, and kept: publishing it again makes a new version)
-    assert (saved.summary, saved.tags) == ('A wandering bard.', ['fantasy', 'bard'])  # (the character's, as published)
+    assert (saved.summary, saved.tags) == ('A wandering bard.', ['fantasy', 'bard'])  # (as it was)
     me = sharing.identity().public_key
     [p] = sharing.store.catalog_cards(me)
     assert (p.uuid, p.title, p.published_name, p.tags, p.rating, p.language) == \
-        (saved.shared_uuid, 'Aria the Wanderer', 'Marie', ('fantasy', 'bard'), 'sfw', 'en')
+        (saved.shared_uuid, 'Aria the Wanderer', 'Marie', ('female', 'fantasy', 'bard'), 'sfw', 'en')
     assert sharing.store.source(p.uuid).character_id == character.id  # (what it was published from)
     await until(lambda: any(e['kind'] == cf.KIND_NOTE for e in relay.events.values()))  # (its note sent)
     assert SettingsStore(tmp_path).load().sharing.publisher_name == 'Marie'  # (next time's)
@@ -232,8 +232,11 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     await open_publishing(user, character)
     await user.should_see(marker='publish-new-version')
     await user.should_not_see(marker='wizard-card')
-    assert value_of(user, 'publish-publisher') == 'Marie' and value_of(user, 'publish-rating') == 'sfw'
-    assert value_of(user, 'publish-tags') == ['fantasy', 'bard']
+    with user.scope(marker='publish-as'):  # (your creator name: changed in My publications)
+        await user.should_see('Marie')
+        await user.should_see(marker='publish-change-creator')
+    await user.should_not_see(marker='publish-publisher')
+    assert value_of(user, 'publish-rating') == 'sfw'
     user.find(marker='publish-confirm').click()
     await user.should_see('was already published, unchanged', retries=SLOW)
     assert sharing.store.catalog(me).seq == seq  # (no new version of the catalog)
@@ -249,104 +252,53 @@ async def test_publishing_a_character(user, tmp_path, sharing, relay):
     assert newer.uuid == p.uuid and newer.sha256 != p.sha256 and sharing.store.catalog(me).seq > seq
 
 
-async def test_tags_asked_by_category(user, tmp_path, sharing, relay):
-    """Gender and POV a tap each, a franchise typed (a tag of the catalogs here offered, even mistyped), a name,
-    the tags its summary mentions, `original` (or a franchise: not both): each stays where it's put; the card
-    holds them all, the character each in its field."""
-    store, character = aria(tmp_path)
+async def test_the_checklist(user, tmp_path, sharing, relay):
+    """What the character lacks before it's published: its picture and summary (red ×), its tags by kind (yellow
+    !): warnings, not reasons not to publish. Set on its editor, they're ticked; Edit the character goes there."""
     sharing.create_identity()
-    await sharing.publish(PublicationDraft(publisher_name='Marie', card_name='Ghost', card_tags=('call-of-duty',),
-                                           language='en'), card_png(card_data(new_character('Ghost')), None),
-                          card_uuid=str(uuids.uuid4()), new_catalog=True)
-    await open_publishing(user, character)
-    await through_the_wizard(user, make_key=False)
-    await user.should_see(marker='publish-tags-gender')
-    others = user.find(marker='publish-tags').elements.pop()
-    female = user.find(marker='publish-tag-female').elements.pop()
-    female.selected = True  # (a tap)
-    user.find(marker='publish-tag-any-pov').elements.pop().selected = True
-    await asyncio.sleep(0.1)
-    assert others.value == []  # (not among the others)
-
-    franchise = user.find(marker='publish-franchise')
-    franchise_field = next(iter(franchise.elements))
-    franchise.trigger('inputValue', 'calofduty')
-    await user.should_see('Did you mean call-of-duty?')
-    await user.should_see('1 character here')
-    user.find(marker='publish-franchise-suggestion-call-of-duty').click()
-    await until(lambda: franchise_field.value == ['call-of-duty'])  # (it stays there)
-    franchise.trigger('focusout')
-    await asyncio.sleep(0.2)
-    assert franchise_field.value == ['call-of-duty']  # (nothing half-typed added with it)
-    set_value(user, 'publish-character-name', ['Aria'])
-
-    set_value(user, 'publish-description', 'A bard in a dark fantasy, a slow burn.')
-    user.find(marker='publish-description').trigger('blur')
-    await user.should_see(marker='publish-offered-dark-fantasy')
-    user.find(marker='publish-offered-dark-fantasy').click()
-    await until(lambda: others.value == ['dark-fantasy'])
-    await user.should_not_see(marker='publish-offered-dark-fantasy')  # (taken)
-
-    set_value(user, 'publish-tags', ['dark-fantasy', 'Male'])  # (typed among the others: to its toggle)
-    male = user.find(marker='publish-tag-male').elements.pop()
-    await until(lambda: male.selected and others.value == ['dark-fantasy'])
-    male.selected = female.selected = False  # (taps again: taken away)
-
-    original = user.find(marker='publish-tag-original').elements.pop()
-    original.selected = True  # (from no franchise: the franchise goes)
-    await until(lambda: franchise_field.value == [])
-    set_value(user, 'publish-franchise', ['call-of-duty'])  # (and back: `original` goes)
-    await until(lambda: not original.selected)
-
-    user.find(marker='publish-publisher').type('Marie')
-    set_value(user, 'publish-rating', 'sfw')
-    set_value(user, 'publish-language', 'en')
-    user.find(marker='publish-confirm').click()
-    await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
-    published = next(c for c in sharing.store.catalog_cards(sharing.own_key()) if c.title == 'Aria the Wanderer')
-    assert published.tags == ('call-of-duty', 'aria', 'any-pov', 'dark-fantasy')  # (the telling ones first)
-    saved = store.get(character.id)
-    assert (saved.franchise, saved.character_names, saved.gender, saved.pov, saved.original, saved.tags) == \
-        (['call-of-duty'], ['aria'], [], ['any-pov'], False, ['dark-fantasy'])
-
-
-async def test_another_picture(user, tmp_path, sharing, relay):
-    """The card's picture in the catalog: the character's (its initials, without one), or another chosen; a file
-    that isn't a picture is refused, and the one shown stays."""
+    accept_notice(tmp_path)
     store, character = aria(tmp_path)
+    character.summary = ''
+    store.save(character)
     await open_publishing(user, character)
-    await through_the_wizard(user)
-    await user.should_see('No picture: its initials, as on its card.')
-    await user.should_see('Choose one')
-    picker = user.find(marker='publish-picture-upload').elements.pop()
-    await picker.handle_uploads([SmallFileUpload(name='notes.txt', content_type='text/plain', _data=b'words')])
-    await user.should_see('isn\'t a picture this app can read')
-    await user.should_see('No picture: its initials, as on its card.')
-    await picker.handle_uploads([SmallFileUpload(name='portrait.png', content_type='image/png', _data=png())])
-    await user.should_see('Another picture: portrait.png (its middle square).')
-    await user.should_see(marker='publish-picture-own')
+    await user.should_see(marker='publish-checklist')
 
-    user.find(marker='publish-publisher').type('Marie')
+    def states() -> dict[str, str]:
+        found = {}
+        for e in user.find(marker='publish-checklist').elements.pop().descendants():
+            item = next((m for m in e._markers if m.startswith('publish-check-')), None)
+            if item:
+                found[item.removeprefix('publish-check-')] = next(m for m in e._markers if m.startswith('check-'))
+        return found
+    assert states() == {'picture': 'check-missing', 'summary': 'check-missing', 'gender': 'check-warning',
+                        'pov': 'check-warning', 'franchise': 'check-warning', 'character-name': 'check-warning'}
+    await user.should_see('None: its initials show instead.')
+
+    user.find(marker='publish-edit').click()  # (opened from its editor: it closes, there)
+    await user.should_not_see(marker='publish-dialog')
+    await user.should_see(marker='menu-publish')
+    character = store.get(character.id)
+    character.summary = 'A wandering bard.'
+    character.gender, character.pov, character.original = ['female'], ['any-pov'], True
+    character.character_names = ['aria']
+    store.save(character)  # (as if edited on its editor: opened again, with it)
+    await open_publishing(user, character)
+    await user.should_see(marker='publish-checklist')
+    assert states() == {'picture': 'check-missing', 'summary': 'check-ok', 'gender': 'check-ok', 'pov': 'check-ok',
+                        'franchise': 'check-ok', 'character-name': 'check-ok'}
+    with user.scope(marker='publish-check-franchise'):
+        await user.should_see('original')
+    with user.scope(marker='publish-preview'):  # (its tags in a card's order: the telling ones first)
+        await user.should_see(marker='character-preview-tag-original')
+        await user.should_see(marker='character-preview-tag-female')
+
+    user.find(marker='publish-publisher').type('Marie')  # (no picture: published all the same)
     set_value(user, 'publish-rating', 'sfw')
     set_value(user, 'publish-language', 'en')
     user.find(marker='publish-confirm').click()
     await user.should_see('Published "Aria the Wanderer" in your catalog', retries=SLOW)
     [p] = sharing.store.catalog_cards(sharing.identity().public_key)
-    assert p.picture == hashlib.sha256(cf.make_picture(png())).hexdigest()  # (the one chosen, made small)
-
-    # A new version, back to the character's own: its card's picture again
-    await open_publishing(user, character)
-    assert value_of(user, 'publish-language') == 'en'  # (the last version's, said then)
-    await picker_upload(user, png((200, 40, 40)))
-    await user.should_see('Another picture')
-    user.find(marker='publish-picture-own').click()
-    await user.should_see('No picture: its initials, as on its card.')
-    set_value(user, 'publish-name', 'Aria, again')
-    user.find(marker='publish-confirm').click()
-    await user.should_see('Published a new version', retries=SLOW)
-    [newer] = sharing.store.catalog_cards(sharing.identity().public_key)
-    card = (tmp_path / 'sharing' / 'files' / newer.file_name).read_bytes()
-    assert newer.picture == hashlib.sha256(cf.make_picture(card)).hexdigest() != p.picture
+    assert p.tags == ('original', 'aria', 'female', 'any-pov')
 
 
 async def test_the_characters_picture_as_it_is_framed(user, tmp_path, sharing, relay):
@@ -361,7 +313,7 @@ async def test_the_characters_picture_as_it_is_framed(user, tmp_path, sharing, r
     store.save(character)
     await open_publishing(user, character)
     await through_the_wizard(user)
-    await user.should_see('The character\'s picture, framed as in your list.')
+    await user.should_see('Its picture, square as it\'s framed.')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
     set_value(user, 'publish-language', 'en')
@@ -370,17 +322,6 @@ async def test_the_characters_picture_as_it_is_framed(user, tmp_path, sharing, r
     [p] = sharing.store.catalog_cards(sharing.identity().public_key)
     with Image.open(sharing.picture_path(p.picture)) as shown:
         assert shown.size[0] == shown.size[1] and shown.convert('RGB').getpixel((5, 5))[2] > 200  # (square, blue)
-
-
-def png(color=(30, 90, 60)) -> bytes:
-    out = io.BytesIO()
-    Image.new('RGB', (600, 800), color).save(out, 'PNG')
-    return out.getvalue()
-
-
-async def picker_upload(user, data: bytes, name: str = 'picture.png') -> None:
-    picker = user.find(marker='publish-picture-upload').elements.pop()
-    await picker.handle_uploads([SmallFileUpload(name=name, content_type='image/png', _data=data)])
 
 
 async def test_beyond_the_safeguards_said_first(user, tmp_path, sharing, relay, monkeypatch):
@@ -414,34 +355,23 @@ async def test_beyond_the_safeguards_said_first(user, tmp_path, sharing, relay, 
 
 
 async def test_what_the_format_refuses(user, tmp_path, sharing):
+    """What would make publishing fail, said in the checklist (a red ×, why) and by Publish, which refuses."""
     sharing.create_identity()
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
-    await user.open(f'/characters/{character.id}/edit')
-    user.find(marker='menu-publish').click()
-    await user.should_see(marker='publish-name')
-    user.find(marker='publish-publisher').type('Marie')
-    set_value(user, 'publish-rating', 'nsfw')
-    set_value(user, 'publish-language', 'en')
-    set_value(user, 'publish-description', 'é' * (cf.MAX_DESCRIPTION_BYTES // 2 + 1))
-    user.find(marker='publish-confirm').click()
-    await user.should_see('The summary is too long: 32 KB at most', retries=SLOW)
-    assert not store.get(character.id).shared_uuid  # (nothing published: no UUID kept)
-    assert character.shared_uuid == '' and character.summary == 'A wandering bard.'  # (nor the summary changed)
-
-
-async def test_the_card_starts_from_the_characters_summary_and_tags(user, tmp_path, sharing):
-    sharing.create_identity()
-    accept_notice(tmp_path)
-    store, character = aria(tmp_path)
-    character.tags = ['fantasy', 'Music']
+    character.summary = 'é' * (cf.MAX_DESCRIPTION_BYTES // 2 + 1)
     store.save(character)
     await user.open(f'/characters/{character.id}/edit')
     user.find(marker='menu-publish').click()
-    await user.should_see(marker='publish-name')
-    assert value_of(user, 'publish-description') == 'A wandering bard.'
-    assert value_of(user, 'publish-tags') == ['fantasy', 'music']
-    await user.should_see('the character\'s summary (changed here, it\'s changed there too)')
+    await user.should_see(marker='publish-checklist')
+    with user.scope(marker='publish-check-summary'):
+        await user.should_see('Too long to publish: 32.0 KB, 32 KB at most.')
+    user.find(marker='publish-publisher').type('Marie')
+    set_value(user, 'publish-rating', 'nsfw')
+    set_value(user, 'publish-language', 'en')
+    user.find(marker='publish-confirm').click()
+    await user.should_see('Summary: Too long to publish')
+    assert not store.get(character.id).shared_uuid and sharing.store.catalogs() == ()  # (nothing published)
 
 
 # --- the wizard, the first time --------------------------------------------------------------------------
@@ -551,14 +481,14 @@ async def test_the_port_kept_once_through(user, tmp_path, sharing):
     set_value(user, 'wizard-port', 7000)
     set_value(user, 'wizard-port-mapping', False)
     user.find(marker='wizard-sharing-next').click()
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
     settings = SettingsStore(tmp_path).load().sharing
     assert (settings.port, settings.port_mapping, settings.publishing_accepted) == (7000, False, NOTICE_VERSION)
     assert sharing.session.wanted_port == 7000 and sharing.session.settings['enable_upnp'] is False
 
     user.find(marker='wizard-cancel').click()  # (the card not published: but the wizard is through)
     await open_publishing(user, character)
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
     await user.should_not_see('Step 1 of')
 
 
@@ -593,7 +523,7 @@ async def test_published_by_you_and_changed_since(user, tmp_path, sharing, relay
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
     await open_publishing(user, character)
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
     set_value(user, 'publish-language', 'en')
@@ -633,7 +563,7 @@ async def test_your_publications_say_what_changed(user, tmp_path, sharing, relay
     accept_notice(tmp_path)
     store, character = aria(tmp_path)
     await open_publishing(user, character)
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
     set_value(user, 'publish-language', 'en')
@@ -858,7 +788,7 @@ async def test_publish_a_character_from_my_publications(user, tmp_path, sharing,
     with user.scope(marker=f'link-{character.id}'):
         await user.should_see('In Bards')
     user.find(marker=f'link-{character.id}').click()
-    await user.should_see(marker='publish-name')
+    await user.should_see(marker='publish-checklist')
     user.find(marker='publish-publisher').type('Marie')
     set_value(user, 'publish-rating', 'sfw')
     set_value(user, 'publish-language', 'en')
@@ -873,6 +803,11 @@ async def test_publish_a_character_from_my_publications(user, tmp_path, sharing,
     user.find(marker=f'picker-folder-{bards.id}').elements.pop().set_value(True)  # (opened: built now)
     with user.scope(marker=f'link-{character.id}'):
         await user.should_see('Published')
+    user.find(marker=f'link-{character.id}').click()
+    await user.should_see(marker='publish-checklist')
+    user.find(marker='publish-edit').click()  # (from My publications: to its editor)
+    await user.should_see(marker='menu-publish', retries=SLOW)
+    await user.should_not_see(marker='publish-dialog')
 
 
 async def test_a_relay_added_in_settings(user, sharing, relay):

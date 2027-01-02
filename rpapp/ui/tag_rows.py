@@ -82,7 +82,7 @@ class TagRows:
                 original = known_tags.known('original')
                 self._toggle('original', 'original', original.hint if original else '', self.values.original, prefix)
                 ui.label('if it\'s not from any franchise').classes('text-sm muted')
-            self.names = TagsField('Character', self.values.character_names, local=local,
+            self.names = TagsField('Character name', self.values.character_names, local=local,
                                    marker=f'{prefix}-character-name',
                                    on_change=lambda tags: self._typed('character_names', self.names, tags),
                                    hint='Name of the character (e.g. simon-ghost-riley)', taken=self.values.all)

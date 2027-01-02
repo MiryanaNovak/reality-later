@@ -26,8 +26,9 @@ A downloaded character says where it came from, on its page (character_note()): 
 since. One you published says whether it was edited since.
 
 Publishing starts from a character's ⋮ menu, or My publications › Publish a character (publish_dialog()): the
-character's name, summary, tags (asked by category), rating, language and picture; then the card file exported as
-for Export (with the card's UUID in it: publishing it again makes a new version). The first time, a wizard comes
+character as it is (title, summary, tags, picture: edited on its editor), its card as others will see it, a
+checklist of what it lacks, its rating and language; then the card file exported as for Export (with the card's
+UUID in it: publishing it again makes a new version). The first time, a wizard comes
 first: what publishing means (agreed to), the creator key (made or brought, and backed up), how files are shared
 (the port, the router).
 
@@ -47,7 +48,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -75,8 +76,7 @@ from .sharing_cards import (ADDED, DOWNLOADING, NEWER, NOT_ADDED, YOURS, Charact
                             creator_card, tag_chips)
 from .tags_field import TagsField
 from .folders_page import choose_in_folders
-from .tag_rows import TagRows, TagValues
-from .widgets import (Dialog, browser_languages, confirm, current_path, file_picker, not_found, page_bar, panel,
+from .widgets import (Dialog, browser_languages, confirm, current_path, not_found, page_bar, panel,
     rebuild_page, time_ago)
 
 if TYPE_CHECKING:
@@ -272,6 +272,53 @@ def catalog_text(got: CatalogGet | None, *, held: bool) -> tuple[str, str]:
     if got.stage == 'downloading':
         return 'downloading', f'Downloading their catalog… {int(got.progress * 100)}%'
     return 'search', 'Looking for a newer version of their catalog…' if held else 'Looking for their catalog…'
+
+
+@dataclass(frozen=True)
+class Check:
+    """An item of the Publish popup's checklist: `state` 'ok', 'missing' (red: worth fixing), 'warning' (yellow:
+    worth adding), or 'blocking' (red: it would fail; Publish says why)."""
+    key: str
+    label: str
+    state: str
+    said: str
+
+
+# Each state's look (an icon: its shape as well as its colour) and words (for screen readers)
+CHECK_LOOKS = {'ok': ('check_circle', 'positive'), 'missing': ('cancel', 'negative'),
+               'warning': ('error', 'warning'), 'blocking': ('cancel', 'negative')}
+CHECK_WORDS = {'ok': 'Done', 'missing': 'Missing', 'warning': 'Not set', 'blocking': 'To fix before publishing'}
+
+
+def _publishing_checks(character: Character) -> list[Check]:
+    """What the Publish popup says of a character before it's published: its picture, summary and tags by kind
+    (set, or not: only warnings), and what would make publishing fail (its title, its summary's size, its tags'
+    number: those only when they would)."""
+    checks = []
+    title = character.title.strip()
+    if not title or len(title) > cf.MAX_TITLE:
+        checks.append(Check('title', 'Title', 'blocking', 'None: give it one.' if not title else
+                            f'{len(title)} characters: {cf.MAX_TITLE} at most.'))
+    checks.append(Check('picture', 'Picture', 'ok', 'Its picture, square as it\'s framed.') if character.image else
+                  Check('picture', 'Picture', 'missing', 'None: its initials show instead.'))
+    summary = character.summary.strip()
+    size = len(summary.encode('utf-8'))
+    checks.append(
+        Check('summary', 'Summary', 'blocking', f'Too long to publish: {size / 1024:.1f} KB, '
+                                                f'{cf.MAX_DESCRIPTION_BYTES // 1024} KB at most.')
+        if size > cf.MAX_DESCRIPTION_BYTES else
+        Check('summary', 'Summary', 'ok', 'Its first line shows on its card.') if summary else
+        Check('summary', 'Summary', 'missing', 'None: people see nothing of it before downloading it.'))
+    for key, label, tags, none in (
+            ('gender', 'Gender tags', character.gender, 'None set.'),
+            ('pov', 'POV tags', character.pov, 'None set.'),
+            ('franchise', 'Franchise tags', [*character.franchise, *(['original'] if character.original else [])],
+             'Neither a franchise nor original.'),
+            ('character-name', 'Character name tags', character.character_names, 'None set.')):
+        checks.append(Check(key, label, 'ok', ', '.join(tags)) if tags else Check(key, label, 'warning', none))
+    if len(tags := character.all_tags()) > cf.MAX_CARD_TAGS:
+        checks.append(Check('tags', 'Tags', 'blocking', f'{len(tags)}: {cf.MAX_CARD_TAGS} at most.'))
+    return checks
 
 
 class _Turns:
@@ -1889,11 +1936,13 @@ class SharingSection:
                              save: Callable[[Character], None], *,
                              fingerprint: Callable[[Character], str] | None = None,
                              framed: Callable[[Character], bytes | None] | None = None) -> Published | None:
-        """Publish a character as a shared card in your catalog (from its editor's ⋮ menu): ask how it's shown,
-        then publish its card file (`export`) and open its page. `save` saves the character, given its card UUID
-        the first time; `fingerprint`, its card's, kept (to tell later whether it changed since); `framed`, its
-        picture's square, as it's framed in the app (the catalog's picture, unless another is chosen). What was
-        published, or None.
+        """Publish a character as a shared card in your catalog (from its editor's ⋮ menu, or My publications):
+        as it is (its title, summary, tags and picture: edited on its editor, Edit the character), its card as
+        others will see it, and a checklist of what it lacks (warnings only, but what would fail); its rating
+        and language asked. Then its card file (`export`) published, and its page opened. `save` saves the
+        character, given its card UUID the first time; `fingerprint`, its card's, kept (to tell later whether it
+        changed since); `framed`, its picture's square, as it's framed in the app (the catalog's picture). What
+        was published, or None.
 
         The first time (until it's been through once: settings.sharing.publishing_accepted), a wizard comes first:
         what publishing means (agreed to), the publisher key (made or imported, and backed up), how files are
@@ -1941,9 +1990,14 @@ class SharingSection:
             view.refresh()
 
         def navigation(next_label: str = 'Next', on_next: Callable[[], object] | None = None, *,
-                       marker: str = 'wizard-next') -> ui.button | None:
+                       marker: str = 'wizard-next', before: Callable[[], None] | None = None) -> ui.button | None:
+            """Cancel, Back, and `next_label` on the right; `before`, what comes first, on the left."""
             index = steps.index(state['step'])
-            with ui.row().classes('w-full justify-end gap-2'):
+            with ui.row().classes('w-full items-center justify-end gap-2'):
+                if before is not None:
+                    with ui.element('div').classes('nav-before'):  # (on phones: a line of its own, above)
+                        before()
+                    ui.space()
                 ui.button('Cancel', on_click=lambda: dialog.submit(None)).props('flat').mark('wizard-cancel')
                 if index > 0:
                     ui.button('Back', on_click=lambda: go(steps[index - 1])).props('flat').mark('wizard-back')
@@ -2074,37 +2128,52 @@ class SharingSection:
             navigation('Next', done, marker='wizard-sharing-next')
 
         async def card_step() -> None:
+            """Publishing it: as whom (your creator name: asked only the first time), its card as others will see
+            it, what it lacks (a checklist: warnings but what would fail), its rating and language."""
             key, _ = self._key_or_problem()
             last_row = await sharing.call(sharing.store.card, key.public_key, character.shared_uuid) \
                 if key and character.shared_uuid else None
             last = last_row.entry if last_row else None
             info = await sharing.own_catalog() if key else None
+            creator = (info.name if info and info.held else '') or settings.sharing.publisher_name or \
+                (last.published_name if last else '')
             if last is not None:
                 ui.label(f'You published it on {date_text(last.published_at)}: this is a new version of the same '
                          f'character.').classes('text-sm muted').mark('publish-new-version')
-            fields['name'] = ui.input('Character name', value=last.title if last else character.title) \
-                .props(f'outlined maxlength={cf.MAX_TITLE}').classes('w-full').mark('publish-name')
-            fields['publisher'] = ui.input(
-                'Your creator name', value=(info.name if info and info.held else '') or
-                settings.sharing.publisher_name or (last.published_name if last else '')) \
-                .props(f'outlined maxlength={cf.MAX_NAME}').classes('w-full').mark('publish-publisher')
-            ui.label('Your catalog\'s name: shown with all your characters. Names aren\'t unique: your key tells you '
-                     'apart.').classes('text-sm muted -mt-3')
-            fields['description'] = ui.textarea(
-                'Summary', value=character.summary.strip() or (last.description if last else '')) \
-                .props(f'outlined autogrow maxlength={cf.MAX_DESCRIPTION_BYTES}').classes('w-full') \
-                .mark('publish-description')
-            ui.label('What people read before downloading it: the character\'s summary (changed here, it\'s changed '
-                     'there too). Its first line shows on its card; the rest on its page.') \
-                .classes('text-sm muted -mt-3')
-            values = TagValues.of(character)
-            if not values.all() and last is not None:  # (none: the last version's, each where it belongs)
-                sorted_out = character.model_copy()
-                sorted_out.tags = list(last.tags)
-                values = TagValues.of(sorted_out)
-            fields['tags'] = TagRows(values, prefix='publish', local=self.local_tags,
-                                     texts=lambda: (fields['name'].value or '', fields['description'].value or ''),
-                                     watch=(fields['name'], fields['description']))
+            if creator:
+                with ui.row().classes('w-full items-baseline gap-2').mark('publish-as'):
+                    ui.label('As').classes('muted')
+                    ui.label(creator).classes('text-weight-medium break-all').mark('publish-creator')
+                    ui.link('Change', '/publications').classes('text-sm').mark('publish-change-creator') \
+                        .on('click', lambda: dialog.submit(None))  # (your creator name: My publications)
+                state['creator'] = creator
+            else:  # (the first time: your catalog's name, said once)
+                fields['publisher'] = ui.input('Your creator name') \
+                    .props(f'outlined maxlength={cf.MAX_NAME}').classes('w-full').mark('publish-publisher')
+                ui.label('Your catalog\'s name: shown with all your characters. Names aren\'t unique: your key tells '
+                         'you apart. (Changed later in My publications.)').classes('text-sm muted -mt-3')
+            checks = _publishing_checks(character)
+            with ui.row().classes('w-full items-start gap-4'):
+                picture = ''
+                section = self.character_section
+                if section is not None and character.image and section.store.images.path(character.image):
+                    picture = section.image_url(character.image)
+                with ui.element('div').classes('card-preview catalog').props('inert').mark('publish-preview'):
+                    character_card(
+                        key='preview', title=character.title or 'Untitled', picture=picture,
+                        summary=character.summary, tags=cf.normalize_tags(character.all_tags()), state=NOT_ADDED,
+                        actions=TagActions(search=lambda _: None, block=lambda _: None), on_open=lambda: None,
+                        creator=(creator or 'Your creator name', lambda: None))
+                with ui.column().classes('gap-2 min-w-48 flex-1').mark('publish-checklist'):
+                    for check in checks:
+                        icon, color = CHECK_LOOKS[check.state]
+                        with ui.row().classes('items-start no-wrap gap-2') \
+                                .mark(f'publish-check-{check.key}', f'check-{check.state}'):
+                            ui.icon(icon, color=color, size='1.25rem').classes('flex-none') \
+                                .props(f'aria-label="{CHECK_WORDS[check.state]}"')
+                            with ui.column().classes('gap-0 min-w-0'):
+                                ui.label(check.label).classes('text-sm text-weight-medium')
+                                ui.label(check.said).classes('text-xs muted break-words')
             with ui.row().classes('w-full items-center gap-x-6 gap-y-1'):
                 with ui.column().classes('gap-0'):
                     ui.label('Rated').classes('text-sm muted')
@@ -2117,111 +2186,70 @@ class SharingSection:
                     .props('outlined dense').classes('min-w-48').mark('publish-language')
             ui.label('Your own rating: NSFW characters only show to those who choose to see them. Its language: '
                      'people can choose to see only characters in the languages they read.').classes('text-sm muted -mt-3')
-            ui.label('Picture').classes('text-sm muted')
-
-            async def chosen(e) -> None:
-                data = await e.file.read()
-                if await asyncio.to_thread(thumbnail_url, data) is None:
-                    ui.notify('That file isn\'t a picture this app can read (try PNG, JPEG or WebP).',
-                              type='negative')
-                    return
-                state['picture'], state['picture_name'] = data, e.file.name or ''
-                await picture_part.refresh()
-
-            async def own_picture() -> None:
-                state['picture'] = None
-                await picture_part.refresh()
-
-            picker = file_picker(chosen, accept='image/*').mark('publish-picture-upload')
-
-            own = await asyncio.to_thread(framed, character) if framed and character.image else None
-            state['own_picture'] = own
-
-            @ui.refreshable
-            async def picture_part() -> None:
-                other = state['picture']
-                shown = other if other is not None else own if own is not None else content
-                url = await asyncio.to_thread(thumbnail_url, shown)
-                with ui.row().classes('w-full items-center no-wrap gap-3').mark('publish-picture'):
-                    if url:
-                        image = ui.element('img').classes('publish-thumb')
-                        image._props.update(src=url, alt='')
-                    with ui.column().classes('gap-1 min-w-0'):
-                        said = (f'Another picture: {state["picture_name"] or "chosen"} (its middle square).'
-                                if other is not None else
-                                'The character\'s picture, framed as in your list.' if character.image else
-                                'No picture: its initials, as on its card.')
-                        ui.label(said).classes('text-sm break-words').mark('publish-picture-said')
-                        with ui.row().classes('gap-1'):
-                            ui.button('Choose another' if other is not None or character.image else 'Choose one',
-                                      icon='image').props('outline dense').classes('px-2') \
-                                .on('click', js_handler=picker.js_open).mark('publish-picture-choose')
-                            if other is not None:
-                                ui.button('Use the character\'s', on_click=own_picture).props('flat dense') \
-                                    .classes('px-2').mark('publish-picture-own')
-
-            await picture_part()
-            ui.label('Shown in your catalog, square and small (512 pixels): people see it before downloading the '
-                     'card.').classes('text-sm muted')
+            state['own_picture'] = await asyncio.to_thread(framed, character) if framed and character.image else None
             fields['error'] = ui.label('').classes('text-negative text-sm break-words').mark('publish-error')
             fields['error'].set_visibility(False)
-            fields['button'] = navigation('Publish', publish, marker='publish-confirm')
+            fields['button'] = navigation(
+                'Publish', publish, marker='publish-confirm',
+                before=lambda: ui.button('Edit the character', icon='edit', on_click=edit_it).props('flat')
+                .mark('publish-edit'))
             fields['button'].props('icon=publish')
+
+        def edit_it() -> None:
+            """Back to its editor (closing this: from its editor's ⋮ menu, it's there already)."""
+            dialog.submit(None)
+            if current_path() != f'/characters/{character.id}/edit':
+                ui.navigate.to(f'/characters/{character.id}/edit')
 
         def failed(text: str) -> None:
             fields['error'].text = text
             fields['error'].set_visibility(True)
 
         async def publish(new_catalog: bool = False) -> None:
-            name, publisher = (fields['name'].value or '').strip(), (fields['publisher'].value or '').strip()
+            publisher = (fields['publisher'].value or '').strip() if 'publisher' in fields else \
+                state.get('creator', '')
             rating = fields['rating'].value
-            if not name:
-                return failed('Give the character a name.')
+            if blocking := [c for c in _publishing_checks(character) if c.state == 'blocking']:
+                return failed(' '.join(f'{c.label}: {c.said}' for c in blocking))
             if not publisher:
                 return failed('Give your creator name: it\'s shown with your characters.')
             if rating not in cf.RATINGS:
                 return failed('Rate it: SFW or NSFW.')
             if not fields['language'].value:
                 return failed('Say which language it\'s in.')
-            draft = PublicationDraft(publisher_name=publisher, card_name=name,
-                                     card_description=fields['description'].value or '',
-                                     card_tags=tuple(fields['tags'].values.all()), content_rating=rating,
-                                     language=fields['language'].value)
-            before = (character.shared_uuid, character.summary, TagValues.of(character))
-
-            def undo() -> None:
-                character.shared_uuid, character.summary = before[:2]
-                before[2].put(character)
-
-            if not character.shared_uuid:  # (in the card file too: publishing it again makes a new version)
+            draft = PublicationDraft(publisher_name=publisher, card_name=character.title.strip(),
+                                     card_description=character.summary, card_tags=tuple(character.all_tags()),
+                                     content_rating=rating, language=fields['language'].value)
+            first = not character.shared_uuid
+            if first:  # (in the card file too: publishing it again makes a new version)
                 import uuid
                 character.shared_uuid = str(uuid.uuid4())
-            character.summary = cf.tidy(draft.card_description).strip()
-            fields['tags'].values.put(character)  # (as asked here: each where it was put, in the card file too)
             fields['button'].props('loading')
             try:
                 content = await asyncio.to_thread(export, character)
                 source = (character.id, fingerprint(character)) if fingerprint is not None else None
                 published = await sharing.publish(draft, content, card_uuid=character.shared_uuid,
-                                                  picture=state['picture'] if state['picture'] is not None
-                                                  else state.get('own_picture'), source=source,
+                                                  picture=state.get('own_picture'), source=source,
                                                   new_catalog=new_catalog)
             except NoCatalogFound as e:
-                undo()
+                if first:
+                    character.shared_uuid = ''
                 fields['button'].props(remove='loading')
                 if await confirm('Publish in a new catalog?', str(e), 'Publish in a new catalog', danger=False):
                     await publish(new_catalog=True)
                 return
             except (Rejected, SharingError) as e:
-                undo()
+                if first:
+                    character.shared_uuid = ''
                 return failed(rejected_text(e) if isinstance(e, Rejected) else str(e))
             except Exception as e:  # (the disk, the card's picture...)
                 log.exception('Publishing %s failed', character.id)
-                undo()
+                if first:
+                    character.shared_uuid = ''
                 return failed(f'It couldn\'t be published: {e}')
             finally:
                 fields['button'].props(remove='loading')
-            if (character.shared_uuid, character.summary, TagValues.of(character)) != before:
+            if first:
                 save(character)
             try:
                 current = self.settings.load()

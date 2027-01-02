@@ -617,6 +617,9 @@ HEAD = f'''
   .wizard-list {{ list-style: disc; padding-left: 1.3em; margin: 0; }}
   .wizard-list li {{ margin: 4px 0; }}
   .publish-card {{ width: min(560px, calc(100vw - 24px)); max-height: 92vh; overflow-y: auto; }}
+  /* (Edit the character: on the buttons' line, on the left; on phones, on a line of its own above them) */
+  .nav-before {{ flex: 1 0 100%; }}
+  @media (min-width: 600px) {{ .nav-before {{ flex: 0 0 auto; }} }}
   .tag-row-name {{ min-width: 4.5rem; font-size: 0.875rem; color: var(--muted); }}
   /* The sharing pages' cards (sharing_cards.py) */
   .view-toggle {{ border: 1px solid var(--q-primary); border-radius: 8px; overflow: hidden; }}  /* (one control) */
